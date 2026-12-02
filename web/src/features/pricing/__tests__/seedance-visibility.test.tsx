@@ -61,8 +61,11 @@ const seedanceModel: PricingModel = {
   ],
 }
 
-function catalog(status: 'available' | 'disabled'): CatalogAvailabilityMap {
-  return { [seedanceName]: { status, checked_at: now.toISOString() } }
+function catalog(
+  status: 'available' | 'sold_out' | 'disabled',
+  checkedAt = now.toISOString()
+): CatalogAvailabilityMap {
+  return { [seedanceName]: { status, checked_at: checkedAt } }
 }
 
 beforeEach(() => {
@@ -226,9 +229,9 @@ it.each(
     await user.click(filters.getByTitle(group))
 
     for (const [name, initial] of [
-      [aurora.name, 'A'],
-      [aural.name, 'A'],
-      [zongheng.name, '\u7eb5'],
+      [aurora.name, 'AU'],
+      [aural.name, 'AU'],
+      [zongheng.name, '\u7eb5\u6a2a'],
     ]) {
       const heading = await screen.findByRole('heading', { name })
       expect(heading.textContent).toBe(initial)
@@ -236,6 +239,7 @@ it.each(
     }
     expect(screen.getAllByText('shared-motion')).toHaveLength(1)
     expect(screen.getByText('native-motion')).toBeVisible()
+    expect(screen.getByText('zongheng-motion')).toBeVisible()
     expect(screen.queryByText('normal-model')).not.toBeInTheDocument()
 
     await user.click(filters.getByTitle('All Groups'))
@@ -257,51 +261,86 @@ async function reload(availability: CatalogAvailabilityMap) {
 }
 
 describe.each(['card', 'table'])('%s Seedance visibility', (view) => {
-  it('hides unavailable Seedance models, counts and filters and restores them on refresh', async () => {
-    await renderPricing(catalog('disabled'), view)
-    expect(screen.queryByText(seedanceName)).toBeNull()
-    expect(screen.getByText('normal-model')).toBeVisible()
-    expect(
-      screen.getByText('This site currently has 1 models enabled')
-    ).toBeVisible()
-    expect(
-      within(screen.getByTitle('All Vendors')).getByText('1')
-    ).toBeVisible()
-    expect(
-      screen.queryByRole('button', { name: /Seedance-only vendor/ })
-    ).toBeNull()
-    expect(
-      screen.queryByRole('button', { name: /Seedance-only-tag/ })
-    ).toBeNull()
-    expect(
-      screen.queryByLabelText(
-        'Seedance catalog status: Upstream temporarily unavailable'
+  it.each(['disabled', 'sold_out'] as const)(
+    'hides models with a fresh %s status from counts and filters and restores them on refresh',
+    async (status) => {
+      await renderPricing(catalog(status), view)
+      expect(screen.queryByText(seedanceName)).toBeNull()
+      expect(screen.getByText('normal-model')).toBeVisible()
+      expect(
+        screen.getByText('This site currently has 1 models enabled')
+      ).toBeVisible()
+      expect(
+        within(screen.getByTitle('All Vendors')).getByText('1')
+      ).toBeVisible()
+      expect(
+        screen.queryByRole('button', { name: /Seedance-only vendor/ })
+      ).toBeNull()
+      expect(
+        screen.queryByRole('button', { name: /seedance-only-tag/i })
+      ).toBeNull()
+      expect(
+        screen.queryByLabelText(
+          'Seedance catalog status: Upstream temporarily unavailable'
+        )
+      ).toBeNull()
+      upstream = catalog('available')
+      await userEvent.setup().click(
+        screen.getByRole('button', {
+          name: 'Reload upstream status from gateway',
+        })
       )
-    ).toBeNull()
-    upstream = catalog('available')
-    await userEvent.setup().click(
-      screen.getByRole('button', {
-        name: 'Reload upstream status from gateway',
-      })
-    )
+      expect(await screen.findByText(seedanceName)).toBeVisible()
+      expect(
+        screen.getByText('This site currently has 2 models enabled')
+      ).toBeVisible()
+    }
+  )
+})
+
+it.each([
+  ['no catalog entry', {}],
+  [
+    'expired status',
+    catalog('disabled', new Date(now.getTime() - 180001).toISOString()),
+  ],
+] as const)(
+  'keeps Seedance visible with a %s as unknown',
+  async (_case, availability) => {
+    await renderPricing(availability)
     expect(await screen.findByText(seedanceName)).toBeVisible()
     expect(
       screen.getByText('This site currently has 2 models enabled')
     ).toBeVisible()
-  })
-})
+    expect(
+      within(screen.getByTitle('All Vendors')).getByText('2')
+    ).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: /Seedance-only vendor/ })
+    ).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: /seedance-only-tag/i })
+    ).toBeVisible()
+    expect(
+      screen.getByLabelText('Seedance catalog status: Unknown')
+    ).toBeVisible()
+  }
+)
 
-it('hides Seedance with no catalog result or a failed query until fresh availability recovers', async () => {
-  await renderPricing({})
-  expect(screen.queryByText(seedanceName)).toBeNull()
-  await reload(catalog('available'))
-  expect(await screen.findByText(seedanceName)).toBeVisible()
+it('keeps Seedance visible as unknown when the catalog query fails', async () => {
+  await renderPricing(catalog('disabled'))
   requestFails = true
   await reload(upstream)
-  await waitFor(() => expect(screen.queryByText(seedanceName)).toBeNull())
-  requestFails = false
-  await reload(catalog('available'))
   expect(await screen.findByText(seedanceName)).toBeVisible()
+  expect(
+    screen.getByText('This site currently has 2 models enabled')
+  ).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: /Seedance-only vendor/ })
+  ).toBeVisible()
+  expect(
+    screen.getByLabelText('Seedance catalog status: Unknown')
+  ).toBeVisible()
 })
 
 it('closes selected Seedance details when unavailable without reopening them after recovery', async () => {

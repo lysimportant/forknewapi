@@ -30,7 +30,7 @@ import type {
   YuanliuAvailabilityMap,
 } from '../types'
 
-/** Seedance 仅展示新鲜可用模型；Yuan 保留只隐藏已确认负向状态的行为。 */
+/** 目录仅覆盖已知状态；未知时保留已配置模型，仅隐藏明确不可用项。 */
 export function useVisibleModels(
   models: PricingModel[],
   availability: YuanliuAvailabilityMap,
@@ -43,15 +43,13 @@ export function useVisibleModels(
   const visibleModels = useMemo(
     () =>
       models.filter((model) => {
-        if (
-          isSeedanceModel(model, seedanceAvailability) &&
-          getCatalogAvailabilityStatus(
+        if (isSeedanceModel(model, seedanceAvailability)) {
+          const status = getCatalogAvailabilityStatus(
             seedanceAvailability[model.model_name],
             isSeedanceUnavailable,
             now
-          ) !== 'available'
-        ) {
-          return false
+          )
+          if (status === 'sold_out' || status === 'disabled') return false
         }
         if (!isYuanliuModel(model, availability)) return true
         const status = getCatalogAvailabilityStatus(
@@ -84,13 +82,12 @@ export function useVisibleModels(
         )
       }
       const seedanceEntry = seedanceAvailability[model.model_name]
-      if (
-        getCatalogAvailabilityStatus(
-          seedanceEntry,
-          isSeedanceUnavailable,
-          now
-        ) === 'available'
-      ) {
+      const seedanceStatus = getCatalogAvailabilityStatus(
+        seedanceEntry,
+        isSeedanceUnavailable,
+        now
+      )
+      if (seedanceStatus === 'sold_out' || seedanceStatus === 'disabled') {
         nextExpiry = Math.min(
           nextExpiry,
           Date.parse(seedanceEntry.checked_at ?? '') +

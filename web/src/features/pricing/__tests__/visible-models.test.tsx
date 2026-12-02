@@ -167,27 +167,36 @@ describe('Seedance visibility', () => {
     }
   }
 
-  it.each([
-    ['missing', {}],
-    ['disabled', catalog('disabled')],
-    ['sold out', catalog('sold_out')],
-    ['unknown', catalog('unknown')],
-    ['expired', catalog('available', 180001)],
-    [
-      'invalid timestamp',
-      { 'custom-video': { status: 'available', checked_at: 'invalid' } },
-    ],
-  ] satisfies [string, CatalogAvailabilityMap][])(
-    'hides a Seedance model when its catalog status is %s',
-    (_name, map) => {
+  it.each(['disabled', 'sold_out'] as const)(
+    'hides a configured Seedance model only when the catalog explicitly reports %s',
+    (status) => {
       const { result } = renderHook(() =>
-        useVisibleModels(seedanceModels, {}, false, map, false)
+        useVisibleModels(seedanceModels, {}, false, catalog(status), false)
       )
       expect(result.current).toEqual([])
     }
   )
 
-  it('hides a cached available Seedance model after query failure and restores it after recovery', () => {
+  it.each([
+    ['missing', {}],
+    ['unknown', catalog('unknown')],
+    ['expired negative status', catalog('disabled', 180001)],
+    [
+      'invalid timestamp',
+      { 'custom-video': { status: 'disabled', checked_at: 'invalid' } },
+    ],
+    ['future timestamp', catalog('sold_out', -60001)],
+  ] satisfies [string, CatalogAvailabilityMap][])(
+    'keeps a configured Seedance model visible when catalog status is %s',
+    (_name, map) => {
+      const { result } = renderHook(() =>
+        useVisibleModels(seedanceModels, {}, false, map, false)
+      )
+      expect(result.current).toEqual(seedanceModels)
+    }
+  )
+
+  it('keeps a cached Seedance model visible after query failure', () => {
     const map = catalog('available')
     const { result, rerender } = renderHook(
       (failed: boolean) =>
@@ -196,18 +205,18 @@ describe('Seedance visibility', () => {
     )
     expect(result.current).toEqual(seedanceModels)
     rerender(true)
-    expect(result.current).toEqual([])
+    expect(result.current).toEqual(seedanceModels)
     rerender(false)
     expect(result.current).toEqual(seedanceModels)
   })
 
-  it('automatically hides an available Seedance model when its catalog result expires', () => {
-    const map = catalog('available')
+  it('restores a hidden Seedance model after a confirmed negative result expires', () => {
+    const map = catalog('disabled')
     const { result } = renderHook(() =>
       useVisibleModels(seedanceModels, {}, false, map, false)
     )
-    expect(result.current).toEqual(seedanceModels)
-    act(() => vi.advanceTimersByTime(180001))
     expect(result.current).toEqual([])
+    act(() => vi.advanceTimersByTime(180001))
+    expect(result.current).toEqual(seedanceModels)
   })
 })

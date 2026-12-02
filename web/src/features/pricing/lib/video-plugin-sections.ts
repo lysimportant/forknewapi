@@ -68,12 +68,12 @@ export function getVideoPluginSections(
       section.models.push(model)
     } else {
       const name = plugin.name.trim()
-      const [initial] = name.toUpperCase()
+      const title = [...name.toUpperCase()].slice(0, 2).join('')
       sections.set(plugin.key, {
         plugin: {
           key: plugin.key,
           name,
-          title: initial,
+          title,
         },
         models: [model],
       })
