@@ -118,9 +118,9 @@ type Meta struct {
 }
 
 // ModelDiscovery 声明管理页读取上游目录的只读协议；未声明时使用插件模型列表。
-// Path 为渠道地址下的绝对路径，不含主机、查询参数或凭据，不改变生成路由和计费。
+// Path 为渠道地址下的绝对路径，不含主机、查询参数或凭据；globalstore 使用固定官方文档路径。目录发现不改变生成路由和计费。
 type ModelDiscovery struct {
-	Protocol     string            `json:"protocol"`               // openai、gemini 或 bailian，分别使用对应的目录与分页格式。
+	Protocol     string            `json:"protocol"`               // openai、gemini、bailian 或固定官方文档源 globalstore。
 	Path         string            `json:"path"`                   // 例如 /v1/models；宿主避免与渠道地址末尾的协议前缀重复。
 	AliasPrefix  string            `json:"aliasPrefix,omitempty"`  // 渠道模型导入的默认名称前缀，不注册路由。
 	Aliases      map[string]string `json:"aliases,omitempty"`      // 渠道模型导入的精确别名到上游 ID；不要求静态声明模型。
@@ -1468,11 +1468,14 @@ func normalizeV1Meta(meta *Meta) error {
 		meta.BaseURL = normalized
 	}
 	if discovery := meta.ModelDiscovery; discovery != nil {
-		if discovery.Protocol != "openai" && discovery.Protocol != "gemini" && discovery.Protocol != "bailian" {
-			return fmt.Errorf("plugin meta modelDiscovery protocol must be openai, gemini or bailian")
+		if discovery.Protocol != "openai" && discovery.Protocol != "gemini" && discovery.Protocol != "bailian" && discovery.Protocol != "globalstore" {
+			return fmt.Errorf("plugin meta modelDiscovery protocol must be openai, gemini, bailian or globalstore")
 		}
 		if !modelDiscoveryPathPattern.MatchString(discovery.Path) || strings.Contains(discovery.Path, "//") || len(discovery.Path) > 512 {
 			return fmt.Errorf("plugin meta modelDiscovery path must be a local absolute path without query or fragment")
+		}
+		if discovery.Protocol == "globalstore" && discovery.Path != "/api-reference/model-center" {
+			return fmt.Errorf("plugin meta modelDiscovery globalstore path must be /api-reference/model-center")
 		}
 		for segment := range strings.SplitSeq(discovery.Path, "/") {
 			if segment == "." || segment == ".." {

@@ -2048,3 +2048,59 @@ func TestDetectAllChannelUpstreamModelUpdatesRejectsExistingActiveTask(t *testin
 	require.Contains(t, recorder.Body.String(), existing.TaskID)
 	require.Contains(t, recorder.Body.String(), "A model update task is already running or queued")
 }
+
+func TestGlobalStoreModelDiscoveryParsesPublishedMediaTypesAndExactIDs(t *testing.T) {
+	index := []byte(`<html><body><h2>已发布模型</h2><table><thead><tr><th>分组</th><th>服务类型</th><th>模型</th></tr></thead><tbody>
+<tr><td>banana</td><td>图片模型</td><td><a href="/api-reference/model-center/image-gen/banana-pro">banana Pro</a></td></tr>
+<tr><td>grok</td><td>视频模型</td><td><a href="/api-reference/model-center/video-gen/grok">Grok Video</a></td></tr>
+<tr><td>voice</td><td>语音模型</td><td><a href="/api-reference/model-center/tts/voice">语音展示名</a></td></tr>
+</tbody></table></body></html>`)
+	pages, err := parseGlobalStoreModelCenterIndex(index)
+	require.NoError(t, err)
+	require.Equal(t, []globalStoreModelPage{
+		{Path: "/api-reference/model-center/image-gen/banana-pro", Type: "image"},
+		{Path: "/api-reference/model-center/video-gen/grok", Type: "video"},
+	}, pages)
+
+	details := [][]byte{
+		[]byte(`<article><h1>banana Pro</h1><pre><code>curl --request POST --data-raw '{"model":"bananapro","prompt":"x"}'</code></pre></article>`),
+		[]byte(`<article><h1>Grok Video</h1><pre><code>curl --request POST --data '{"model":"grok_video","prompt":"x"}'</code></pre></article>`),
+	}
+	models, err := parseGlobalStoreModelDetails(pages, details)
+	require.NoError(t, err)
+	assert.Equal(t, []taskPluginCatalogModel{
+		{ID: "bananapro", Type: "image"},
+		{ID: "grok_video", Type: "video"},
+	}, models)
+}
+
+func TestGlobalStoreModelDiscoveryRejectsEmptyMalformedAndIncompleteCatalogs(t *testing.T) {
+	validIndex := []byte(`<table><thead><tr><th>分组</th><th>服务类型</th><th>模型</th></tr></thead><tbody><tr><td>image</td><td>图片模型</td><td><a href="/api-reference/model-center/image-gen/one">展示名</a></td></tr></tbody></table>`)
+	tests := []struct {
+		name      string
+		index     []byte
+		details   [][]byte
+		wantError string
+	}{
+		{name: "empty supported catalog", index: []byte(`<table><thead><tr><th>分组</th><th>服务类型</th><th>模型</th></tr></thead><tbody><tr><td>voice</td><td>语音模型</td><td>音频</td></tr></tbody></table>`), wantError: "no supported"},
+		{name: "damaged table", index: []byte(`<html><body>已发布模型</body></html>`), wantError: "table is missing"},
+		{name: "missing exact model ID", index: validIndex, details: [][]byte{[]byte(`<article><h1>展示名</h1><pre><code>curl --data '{"prompt":"x"}'</code></pre></article>`)}, wantError: "no exact model field"},
+		{name: "duplicate exact model ID", index: []byte(`<table><thead><tr><th>分组</th><th>服务类型</th><th>模型</th></tr></thead><tbody><tr><td>image</td><td>图片模型</td><td><a href="/api-reference/model-center/image-gen/one">一个</a>, <a href="/api-reference/model-center/image-gen/two">另一个</a></td></tr></tbody></table>`), details: [][]byte{
+			[]byte(`<article><pre><code>curl --data '{"model":"same-id"}'</code></pre></article>`),
+			[]byte(`<article><pre><code>curl --data '{"model":"same-id"}'</code></pre></article>`),
+		}, wantError: "repeated exact model ID"},
+		{name: "damaged detail page", index: validIndex, details: [][]byte{[]byte(`<html><body>not a model reference</body></html>`)}, wantError: "article is missing"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			pages, err := parseGlobalStoreModelCenterIndex(test.index)
+			if test.wantError == "no supported" || test.wantError == "table is missing" {
+				require.ErrorContains(t, err, test.wantError)
+				return
+			}
+			require.NoError(t, err)
+			_, err = parseGlobalStoreModelDetails(pages, test.details)
+			require.ErrorContains(t, err, test.wantError)
+		})
+	}
+}

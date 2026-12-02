@@ -13,22 +13,6 @@ import (
 
 const globalstoreBaseURL = "https://saas.globalstore.ai/kyyReactApiServer"
 
-// globalstoreImageModels 是已迁出任务插件的 8 个图片模型；它们现在由 fork 的原生 GlobalStore
-// 图片渠道（ChannelTypeGlobalStore / relay/channel/globalstore）服务。插件必须不再声明它们，
-// 否则 ChannelTypeTaskPlugin 渠道会和原生图片渠道争抢同一批模型（下面有回归断言）。
-// gpt-image-2 在本 fork 是内置模型，原生渠道沿用 `globalstore/` 前缀，上游仍按原名下发。
-var globalstoreImageModels = []string{
-	"banana2", "bananapro", "banana_c1", "banana_c2",
-	"globalstore/gpt-image-2", "gpt-image-2.5", "seedream-5.0", "seedream_5.0Pro",
-}
-
-var globalstoreVideoModels = []string{
-	"sd_2.0_discount", "sd_2.0_fast_discount", "sd_2.0_mini_discount", "sd_2.5_discount",
-	"sd_2.0_special", "sd_2.0_fast_special", "sd_2.0_mini_special", "sd_2.5_special",
-	"seedance_2.0_nsfw_c1", "grok_video", "grok_1.5", "omni_720P",
-	"veo3.1-fast", "wan3.0", "wan3.0-Prime",
-}
-
 // globalstoreUsageKeys 是插件默认（视频）用量字段，管理员据此选「按次」或「清晰度 + 秒数」。
 var globalstoreUsageKeys = []string{
 	"count", "input_audios", "input_images", "input_videos", "seconds", "video_resolution",
@@ -100,43 +84,25 @@ func TestGlobalstoreContracts(t *testing.T) {
 
 	assert.Equal(t, "globalstore", plugin.Meta.Key)
 	assert.Equal(t, globalstoreBaseURL, plugin.Meta.BaseURL)
-	assert.Equal(t, "1.1.0", plugin.Meta.Version)
+	assert.Equal(t, "1.2.0", plugin.Meta.Version)
 	assert.Equal(t, []string{"saas.globalstore.ai:443"}, plugin.Meta.AllowedHosts)
 	assert.Equal(t, []string{"task-submit-no-retry@1"}, plugin.Meta.RequiredCapabilities)
 	assert.Equal(t, "per_task", plugin.Meta.FetchMode)
 	assert.Equal(t, "https://docs.globalstore.ai/zh", plugin.Meta.Website)
 
-	declared := append([]string(nil), plugin.Meta.Models...)
-	sort.Strings(declared)
-	expected := append([]string(nil), globalstoreVideoModels...)
-	sort.Strings(expected)
-	assert.Equal(t, expected, declared, "插件只声明 15 个视频模型；图片模型已迁到原生图片渠道")
+	assert.Empty(t, plugin.Meta.Models, "模型由公共目录发现，不逐模型维护静态清单")
+	assert.Equal(t, "channel", plugin.Meta.ModelRouting)
+	require.NotNil(t, plugin.Meta.ModelDiscovery)
+	assert.Equal(t, "globalstore", plugin.Meta.ModelDiscovery.Protocol)
 
-	require.Len(t, plugin.Meta.Protocols, 1)
-	assert.Equal(t, "openai_video", plugin.Meta.Protocols[0].Name)
-	assert.Equal(t, globalstoreVideoModels, plugin.Meta.Protocols[0].Models)
-	assert.Empty(t, plugin.Meta.Protocols[0].Supports, "标准视频入口不声明模式")
-
-	t.Run("no longer claims the image models", func(t *testing.T) {
-		for _, model := range globalstoreImageModels {
-			assert.NotContains(t, plugin.Meta.Models, model, "图片模型必须交给原生图片渠道")
-			_, responsesFound := registry.Generation().LookupEndpoint("POST", "/v1/responses", model)
-			assert.False(t, responsesFound, model)
-			_, videoFound := registry.Generation().LookupEndpoint("POST", "/v1/videos", model)
-			assert.False(t, videoFound, model)
-		}
-	})
-
-	t.Run("binds video models to the video endpoint only", func(t *testing.T) {
-		for _, model := range globalstoreVideoModels {
-			binding, found := registry.Generation().LookupEndpoint("POST", "/v1/videos", model)
-			require.True(t, found, model)
-			assert.Same(t, plugin, binding.Plugin)
-			assert.Equal(t, "openai_video", binding.Protocol)
-			_, responsesFound := registry.Generation().LookupEndpoint("POST", "/v1/responses", model)
-			assert.False(t, responsesFound, model)
-		}
-	})
+	require.Len(t, plugin.Meta.Protocols, 2)
+	protocols := make(map[string]jsplugin.ProtocolClaim, len(plugin.Meta.Protocols))
+	for _, protocol := range plugin.Meta.Protocols {
+		protocols[protocol.Name] = protocol
+		assert.Empty(t, protocol.Models, "%s 不应限定静态模型", protocol.Name)
+	}
+	assert.Contains(t, protocols, "openai_image")
+	assert.Contains(t, protocols, "openai_video")
 
 	t.Run("declares every usage fact with a description", func(t *testing.T) {
 		keys := make([]string, 0, len(plugin.Meta.UsageSchema))
@@ -148,15 +114,60 @@ func TestGlobalstoreContracts(t *testing.T) {
 		assert.Equal(t, globalstoreUsageKeys, keys, "默认 schema 只服务视频模型")
 	})
 
-	t.Run("leaves the default usage schema to the video models", func(t *testing.T) {
-		assert.Empty(t, plugin.Meta.UsageProfiles, "图片模型已迁出，插件不再需要按次 profile")
+	t.Run("keeps usage schemas by discovered media type", func(t *testing.T) {
+		assert.Len(t, plugin.Meta.UsageProfiles, 2)
 
-		schema, examples := plugin.Meta.UsageForModel("sd_2.5_special")
-		assert.Equal(t, plugin.Meta.UsageSchema, schema, "视频模型沿用默认 schema")
+		videoSchema, examples := plugin.Meta.UsageForModel("sd_2.5_special")
+		assert.Equal(t, plugin.Meta.UsageSchema, videoSchema, "known video models retain their existing default schema")
 		assert.Equal(t, plugin.Meta.UsageExamples, examples)
-		assert.Contains(t, schema, "seconds")
-		assert.Contains(t, schema, "video_resolution")
+		assert.Contains(t, videoSchema, "seconds")
+		assert.Contains(t, videoSchema, "video_resolution")
+
+		imageSchema, _ := plugin.Meta.UsageForModelType("Future-Image-Model-X", "image")
+		assert.Contains(t, imageSchema, "count")
 	})
+}
+
+// TestGlobalstoreDiscoveredModelsUseGenericTaskPath protects directory-discovered models.
+func TestGlobalstoreDiscoveredModelsUseGenericTaskPath(t *testing.T) {
+	plugin := loadGlobalstorePlugin(t)
+
+	for _, test := range []struct {
+		name      string
+		model     string
+		modelType string
+		body      map[string]any
+		wantBody  map[string]any
+	}{
+		{
+			name:      "image",
+			model:     "Future-Image-Model-X",
+			modelType: "image",
+			body:      map[string]any{"prompt": "a glass bird", "size": "1400x900", "quality": "ultra"},
+			wantBody:  map[string]any{"model": "Future-Image-Model-X", "prompt": "a glass bird", "size": "1400x900", "quality": "ultra"},
+		},
+		{
+			name:      "video",
+			model:     "Future-Video-Model-X",
+			modelType: "video",
+			body:      map[string]any{"prompt": "a drifting cloud", "seconds": float64(8), "aspect_ratio": "2.35:1", "quality": "cinema"},
+			wantBody:  map[string]any{"model": "Future-Video-Model-X", "prompt": "a drifting cloud", "duration": float64(8), "aspect_ratio": "2.35:1", "quality": "cinema"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := globalstoreSubmitContext(test.model, test.body)
+			if test.modelType == "image" {
+				ctx["action"] = "image_generation"
+			} else {
+				ctx["action"] = "text_to_video"
+			}
+			request := globalstoreObject(t, plugin, "buildSubmitRequest", ctx)
+
+			assert.Equal(t, globalstoreBaseURL+"/v2/model-center/tasks", request["url"])
+			assert.Equal(t, "POST", request["method"])
+			assert.Equal(t, test.wantBody, request["body"])
+		})
+	}
 }
 
 // TestGlobalstoreVideoSubmit 核实上游请求体、地址归一化与参数校验。
@@ -315,7 +326,6 @@ func TestGlobalstoreVideoValidation(t *testing.T) {
 		model string
 		body  map[string]any
 	}{
-		"unknown model":                {"nope", map[string]any{"prompt": "flower"}},
 		"missing prompt":               {"sd_2.0_discount", map[string]any{"seconds": 5}},
 		"blank prompt":                 {"sd_2.0_discount", map[string]any{"prompt": "  ", "seconds": 5}},
 		"duration below minimum":       {"sd_2.0_discount", map[string]any{"prompt": "flower", "seconds": 4}},
@@ -440,9 +450,7 @@ func TestGlobalstoreTaskResults(t *testing.T) {
 	})
 }
 
-// TestGlobalstoreImageUpstreamContract 保留图片模型的「上游请求体 + 参数校验」契约。
-// 图片的对外入口已改由 fork 的原生 GlobalStore 图片渠道（ChannelTypeGlobalStore）承载，
-// 因此这里只留不依赖宿主协议的用例，它们同时是 relay/channel/globalstore 适配器必须复现的上游字段契约。
+// TestGlobalstoreImageUpstreamContract 保留图片模型的上游请求体、编辑引用和参数校验契约。
 func TestGlobalstoreImageUpstreamContract(t *testing.T) {
 	plugin := loadGlobalstorePlugin(t)
 
@@ -453,6 +461,9 @@ func TestGlobalstoreImageUpstreamContract(t *testing.T) {
 
 		sized := globalstoreObject(t, plugin, "buildSubmitRequest", globalstoreSubmitContext("banana2", map[string]any{"prompt": "a cat", "size": "1024x1024"}))
 		assert.JSONEq(t, `{"model":"banana2","prompt":"a cat","size":"1024x1024"}`, globalstoreJSON(t, sized["body"]))
+
+		edit := globalstoreObject(t, plugin, "buildSubmitRequest", globalstoreSubmitContext("banana2", map[string]any{"prompt": "edit this", "image": "https://cdn.example/source.png"}))
+		assert.JSONEq(t, `{"model":"banana2","prompt":"edit this","reference_images":["https://cdn.example/source.png"],"aspect_ratio":"1:1","resolution":"1k"}`, globalstoreJSON(t, edit["body"]))
 
 		quality := globalstoreObject(t, plugin, "buildSubmitRequest", globalstoreSubmitContext("gpt-image-2.5", map[string]any{"prompt": "a cat"}))
 		assert.JSONEq(t, `{"model":"gpt-image-2.5","prompt":"a cat","aspect_ratio":"1:1","resolution":"1K","quality":"low"}`, globalstoreJSON(t, quality["body"]))

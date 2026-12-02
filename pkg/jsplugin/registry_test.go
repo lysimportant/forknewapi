@@ -1047,6 +1047,8 @@ func TestRegistryModelDiscovery(t *testing.T) {
 		{"openai", `modelDiscovery: {protocol: "openai", path: "/v1/models"},`, true},
 		{"gemini", `modelDiscovery: {protocol: "gemini", path: "/v1beta/models"},`, true},
 		{"bailian", `modelDiscovery: {protocol: "bailian", path: "/api/v1/models"},`, true},
+		{"globalstore", `modelDiscovery: {protocol: "globalstore", path: "/api-reference/model-center"},`, true},
+		{"globalstore arbitrary path rejected", `modelDiscovery: {protocol: "globalstore", path: "/models"},`, false},
 		{"null", `modelDiscovery: null,`, false},
 		{"unknown protocol", `modelDiscovery: {protocol: "unknown", path: "/models"},`, false},
 		{"unknown property", `modelDiscovery: {protocol: "openai", path: "/models", key: "value"},`, false},

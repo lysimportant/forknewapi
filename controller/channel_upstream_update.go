@@ -28,6 +28,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"golang.org/x/net/html"
 
 	"github.com/gin-gonic/gin"
 	"github.com/samber/lo"
@@ -597,10 +598,370 @@ func getTaskPluginModelDiscoveryPage(ctx context.Context, client *http.Client, r
 
 // fetchTaskPluginModelCatalog 获取 type-61 插件目录，最多 100 页、1 MiB、30 秒。
 // 未声明发现接口的旧插件返回静态目录；空目录或不完整分页显式报错，不回退或发布部分结果。
+const (
+	globalStoreModelCenterURL = "https://docs.globalstore.ai/api-reference/model-center"
+	// The fixed official page and all supported detail pages exceed the generic 1 MiB directory budget.
+	globalStoreModelCatalogMaxBytes = int64(4 << 20)
+)
+
+type globalStoreModelPage struct {
+	Path string
+	Type string
+}
+
+func globalStoreNodeText(node *html.Node) string {
+	var text strings.Builder
+	var visit func(*html.Node)
+	visit = func(current *html.Node) {
+		if current.Type == html.TextNode {
+			text.WriteString(current.Data)
+		}
+		for child := current.FirstChild; child != nil; child = child.NextSibling {
+			visit(child)
+		}
+	}
+	visit(node)
+	return strings.TrimSpace(text.String())
+}
+
+func globalStoreAttribute(node *html.Node, name string) string {
+	for _, attribute := range node.Attr {
+		if attribute.Key == name {
+			return attribute.Val
+		}
+	}
+	return ""
+}
+
+func parseGlobalStoreModelCenterIndex(body []byte) ([]globalStoreModelPage, error) {
+	document, err := html.Parse(strings.NewReader(string(body)))
+	if err != nil {
+		return nil, fmt.Errorf("invalid GlobalStore Model Center page: %w", err)
+	}
+	var modelTable *html.Node
+	matchingTables := 0
+	var findTables func(*html.Node)
+	findTables = func(node *html.Node) {
+		if node.Type == html.ElementNode && node.Data == "table" {
+			var headerCells []string
+			var findHeaders func(*html.Node)
+			findHeaders = func(child *html.Node) {
+				if child.Type == html.ElementNode && child.Data == "th" {
+					headerCells = append(headerCells, globalStoreNodeText(child))
+				}
+				for nested := child.FirstChild; nested != nil; nested = nested.NextSibling {
+					findHeaders(nested)
+				}
+			}
+			findHeaders(node)
+			if slices.Equal(headerCells, []string{"分组", "服务类型", "模型"}) {
+				matchingTables++
+				modelTable = node
+			}
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			findTables(child)
+		}
+	}
+	findTables(document)
+	if modelTable == nil || matchingTables != 1 {
+		return nil, errors.New("invalid GlobalStore Model Center page: published model table is missing or ambiguous")
+	}
+
+	pages := make([]globalStoreModelPage, 0)
+	seenPaths := make(map[string]struct{})
+	var walkRows func(*html.Node) error
+	walkRows = func(node *html.Node) error {
+		if node.Type == html.ElementNode && node.Data == "tr" {
+			var cells []*html.Node
+			for child := node.FirstChild; child != nil; child = child.NextSibling {
+				if child.Type == html.ElementNode && child.Data == "td" {
+					cells = append(cells, child)
+				}
+			}
+			if len(cells) > 0 {
+				if len(cells) != 3 {
+					return errors.New("invalid GlobalStore Model Center page: malformed published model row")
+				}
+				modelType := ""
+				switch globalStoreNodeText(cells[1]) {
+				case "图片模型":
+					modelType = "image"
+				case "视频模型":
+					modelType = "video"
+				default:
+					return nil
+				}
+				var links []*html.Node
+				var findLinks func(*html.Node)
+				findLinks = func(cell *html.Node) {
+					if cell.Type == html.ElementNode && cell.Data == "a" {
+						links = append(links, cell)
+					}
+					for child := cell.FirstChild; child != nil; child = child.NextSibling {
+						findLinks(child)
+					}
+				}
+				findLinks(cells[2])
+				if len(links) == 0 {
+					return errors.New("invalid GlobalStore Model Center page: supported model row has no detail links")
+				}
+				for _, link := range links {
+					path := globalStoreAttribute(link, "href")
+					parsed, parseErr := url.Parse(path)
+					if parseErr != nil || parsed.IsAbs() || parsed.Host != "" || parsed.RawQuery != "" || parsed.Fragment != "" || !strings.HasPrefix(parsed.Path, "/api-reference/model-center/") {
+						return errors.New("invalid GlobalStore Model Center page: model detail link is outside the official model-center path")
+					}
+					if _, exists := seenPaths[path]; exists {
+						return fmt.Errorf("invalid GlobalStore Model Center page: repeated model detail link %q", path)
+					}
+					seenPaths[path] = struct{}{}
+					pages = append(pages, globalStoreModelPage{Path: parsed.Path, Type: modelType})
+				}
+			}
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			if err := walkRows(child); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := walkRows(modelTable); err != nil {
+		return nil, err
+	}
+	if len(pages) == 0 {
+		return nil, errors.New("GlobalStore Model Center contains no supported image or video models")
+	}
+	if len(pages) > 100 {
+		return nil, errors.New("GlobalStore Model Center contains more than 100 supported model pages")
+	}
+	return pages, nil
+}
+
+func globalStoreRequestModel(code string) (string, error) {
+	for offset := 0; offset < len(code); {
+		index := strings.Index(code[offset:], "--data")
+		if index < 0 {
+			return "", errors.New("request body is missing")
+		}
+		index += offset + len("--data")
+		if strings.HasPrefix(code[index:], "-raw") {
+			index += len("-raw")
+		}
+		for index < len(code) && (code[index] == ' ' || code[index] == '\t' || code[index] == '\r' || code[index] == '\n') {
+			index++
+		}
+		if index >= len(code) || (code[index] != '\'' && code[index] != '"') {
+			offset = index
+			continue
+		}
+		quote := code[index]
+		index++
+		for index < len(code) && code[index] != '{' {
+			if code[index] == quote {
+				break
+			}
+			index++
+		}
+		if index >= len(code) || code[index] != '{' {
+			offset = index
+			continue
+		}
+		start := index
+		depth := 0
+		inString := false
+		escaped := false
+		for ; index < len(code); index++ {
+			char := code[index]
+			if inString {
+				if escaped {
+					escaped = false
+				} else if char == '\\' {
+					escaped = true
+				} else if char == '"' {
+					inString = false
+				}
+				continue
+			}
+			if char == '"' {
+				inString = true
+			} else if char == '{' {
+				depth++
+			} else if char == '}' {
+				depth--
+				if depth == 0 {
+					var request struct {
+						Model *string `json:"model"`
+					}
+					if err := common.Unmarshal([]byte(code[start:index+1]), &request); err != nil {
+						return "", fmt.Errorf("request example has invalid JSON: %w", err)
+					}
+					if request.Model == nil || strings.TrimSpace(*request.Model) == "" || strings.TrimSpace(*request.Model) != *request.Model {
+						return "", errors.New("request example has no exact model field")
+					}
+					return *request.Model, nil
+				}
+			}
+		}
+		return "", errors.New("request example has an incomplete JSON body")
+	}
+	return "", errors.New("request body is missing")
+}
+
+func parseGlobalStoreModelDetail(body []byte) (string, error) {
+	document, err := html.Parse(strings.NewReader(string(body)))
+	if err != nil {
+		return "", fmt.Errorf("invalid GlobalStore model detail page: %w", err)
+	}
+	var article *html.Node
+	var findArticle func(*html.Node)
+	findArticle = func(node *html.Node) {
+		if article == nil && node.Type == html.ElementNode && node.Data == "article" {
+			article = node
+			return
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			findArticle(child)
+		}
+	}
+	findArticle(document)
+	if article == nil {
+		return "", errors.New("invalid GlobalStore model detail page: article is missing")
+	}
+	models := make(map[string]struct{})
+	var findRequests func(*html.Node) error
+	findRequests = func(node *html.Node) error {
+		if node.Type == html.ElementNode && node.Data == "code" {
+			code := globalStoreNodeText(node)
+			if strings.Contains(code, "curl") && strings.Contains(code, "--data") {
+				model, err := globalStoreRequestModel(code)
+				if err != nil {
+					return err
+				}
+				models[model] = struct{}{}
+			}
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			if err := findRequests(child); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := findRequests(article); err != nil {
+		return "", fmt.Errorf("invalid GlobalStore model detail page: %w", err)
+	}
+	if len(models) != 1 {
+		return "", errors.New("invalid GlobalStore model detail page: request examples must declare exactly one model ID")
+	}
+	for model := range models {
+		return model, nil
+	}
+	return "", errors.New("invalid GlobalStore model detail page: model ID is missing")
+}
+
+func parseGlobalStoreModelDetails(pages []globalStoreModelPage, detailBodies [][]byte) ([]taskPluginCatalogModel, error) {
+	if len(pages) == 0 || len(pages) != len(detailBodies) {
+		return nil, errors.New("invalid GlobalStore Model Center: detail pages do not match the supported model directory")
+	}
+	models := make([]taskPluginCatalogModel, 0, len(pages))
+	seenIDs := make(map[string]struct{}, len(pages))
+	for index, page := range pages {
+		if page.Type != "image" && page.Type != "video" {
+			return nil, fmt.Errorf("invalid GlobalStore Model Center: unsupported media type %q", page.Type)
+		}
+		id, err := parseGlobalStoreModelDetail(detailBodies[index])
+		if err != nil {
+			return nil, fmt.Errorf("GlobalStore model detail %q: %w", page.Path, err)
+		}
+		if _, exists := seenIDs[id]; exists {
+			return nil, fmt.Errorf("invalid GlobalStore Model Center: repeated exact model ID %q", id)
+		}
+		seenIDs[id] = struct{}{}
+		models = append(models, taskPluginCatalogModel{ID: id, Type: page.Type})
+	}
+	return models, nil
+}
+
+func fetchGlobalStoreModelCatalog(channel *model.Channel, plugin *jsplugin.LoadedPlugin) (catalog channelUpstreamModelCatalog, err error) {
+	defer func() {
+		err = sanitizeFetchModelsError(err, "")
+	}()
+	baseClient, err := service.NewProxyHttpClient(channel.GetSetting().Proxy)
+	if err != nil {
+		return catalog, errors.New("模型获取的代理配置无效")
+	}
+	client := *baseClient
+	if client.Timeout <= 0 || client.Timeout > 30*time.Second {
+		client.Timeout = 30 * time.Second
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	remainingBytes := globalStoreModelCatalogMaxBytes
+	fetch := func(requestURL string) ([]byte, error) {
+		body, err := getTaskPluginModelDiscoveryPage(ctx, &client, requestURL, nil, remainingBytes)
+		if err != nil {
+			return nil, err
+		}
+		remainingBytes -= int64(len(body))
+		return body, nil
+	}
+	indexBody, err := fetch(globalStoreModelCenterURL)
+	if err != nil {
+		return catalog, err
+	}
+	pages, err := parseGlobalStoreModelCenterIndex(indexBody)
+	if err != nil {
+		return catalog, err
+	}
+	detailBodies := make([][]byte, 0, len(pages))
+	for _, page := range pages {
+		body, err := fetch("https://docs.globalstore.ai" + page.Path)
+		if err != nil {
+			return catalog, err
+		}
+		detailBodies = append(detailBodies, body)
+	}
+	catalogModels, err := parseGlobalStoreModelDetails(pages, detailBodies)
+	if err != nil {
+		return catalog, err
+	}
+	ids := lo.Map(catalogModels, func(item taskPluginCatalogModel, _ int) string { return item.ID })
+	models, unsupportedModels := ids, []string{}
+	if plugin.Meta.ModelRouting != "channel" {
+		models = intersectModelNames(ids, plugin.Meta.Models)
+		unsupportedModels = subtractModelNames(ids, plugin.Meta.Models)
+	}
+	aliases := plugin.Meta.ModelAliases
+	if plugin.Meta.ModelRouting == "channel" {
+		if plugin.Meta.ModelDiscovery.ModelTypes != nil {
+			catalogModels, unsupportedModels = filterTaskPluginModelCatalog(catalogModels, *plugin.Meta.ModelDiscovery)
+			models = lo.Map(catalogModels, func(item taskPluginCatalogModel, _ int) string { return item.ID })
+		}
+		aliases, err = taskPluginDiscoveryAliasesForCatalogWithReserved(catalogModels, *plugin.Meta.ModelDiscovery, ids)
+		if err != nil {
+			return catalog, err
+		}
+	}
+	modelTypes := make(map[string]string, len(catalogModels))
+	for _, item := range catalogModels {
+		modelTypes[item.ID] = item.Type
+	}
+	return channelUpstreamModelCatalog{
+		Models: models, Source: "plugin", UnsupportedModels: unsupportedModels,
+		ModelAliases: aliases, ModelTypes: modelTypes,
+	}, nil
+}
+
 func fetchTaskPluginModelCatalog(channel *model.Channel) (catalog channelUpstreamModelCatalog, err error) {
 	plugin, ok := jsplugin.DefaultRegistry.Get(channel.GetSetting().TaskPluginKey)
 	if !ok {
 		return catalog, fmt.Errorf("task plugin %q is not registered", channel.GetSetting().TaskPluginKey)
+	}
+	if plugin.Meta.ModelDiscovery != nil && plugin.Meta.ModelDiscovery.Protocol == "globalstore" {
+		return fetchGlobalStoreModelCatalog(channel, plugin)
 	}
 	if plugin.Meta.ModelDiscovery == nil {
 		return channelUpstreamModelCatalog{

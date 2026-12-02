@@ -80,28 +80,27 @@ const VIDEO_MODELS = {
   "wan3.0-Prime": { ratios: RATIOS_V2, resolutions: ["480p", "720p", "1080p"], duration: { min: 2, max: 30 }, defaultDuration: 5, refs: { images: 10, videos: 0, audios: 5 } },
 };
 
-const IMAGE_MODEL_IDS = Object.keys(IMAGE_MODELS);
-const VIDEO_MODEL_IDS = Object.keys(VIDEO_MODELS);
-
-/** 只声明视频入口；图片模型改由 fork 的原生 GlobalStore 图片渠道（ChannelTypeGlobalStore）服务。 */
+/** GlobalStore Model Center 统一异步任务入口，同时承载文档目录中的图片与视频模型。 */
 export const meta = {
   apiVersion: 1,
   key: "globalstore",
   name: "GlobalStore Model Center",
   icon: "GS",
   description: {
-    en: "GlobalStore v2 model-center video tasks through the OpenAI video API",
-    zh: "通过 OpenAI 视频接口接入 GlobalStore v2 模型中心视频任务",
+    en: "GlobalStore Model Center image and video tasks through OpenAI-compatible APIs",
+    zh: "通过 OpenAI 兼容接口接入 GlobalStore 模型中心图片与视频任务",
   },
-  version: "1.1.0",
+  version: "1.2.0",
   author: { name: "lysimportant/forknewapi" },
   website: "https://docs.globalstore.ai/zh",
   baseUrl: "https://saas.globalstore.ai/kyyReactApiServer",
   allowedHosts: ["saas.globalstore.ai:443"],
-  models: VIDEO_MODEL_IDS,
+  modelRouting: "channel",
+  models: [],
+  modelDiscovery: { protocol: "globalstore", path: "/api-reference/model-center", modelTypes: ["image", "video"] },
   fetchMode: "per_task",
   requiredCapabilities: ["task-submit-no-retry@1"],
-  protocols: [{ name: "openai_video", models: VIDEO_MODEL_IDS }],
+  protocols: ["openai_image", "openai_video"],
   // 默认用量 = 视频：管理员可选「按次」(count) 或「清晰度 + 秒数」计费。
   usageSchema: {
     count: {
@@ -113,7 +112,7 @@ export const meta = {
     seconds: {
       type: "number",
       unit: "second",
-      description: { en: "Requested video duration", zh: "请求视频时长" },
+      description: { en: "Video generation unit price", zh: "视频生成单价" },
     },
     input_images: {
       type: "number",
@@ -140,12 +139,32 @@ export const meta = {
     },
   },
   usageExamples: [
-    { label: "480p · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, video_resolution: "480p" } },
     { label: "720p · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, video_resolution: "720p" } },
-    { label: "1080p · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, video_resolution: "1080p" } },
-    { label: "2K · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, video_resolution: "2k" } },
-    { label: "4K · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, video_resolution: "4k" } },
     { label: "720p · 5s · 参考素材", facts: { count: 1, seconds: 5, input_images: 1, input_videos: 1, input_audios: 1, video_resolution: "720p" } },
+  ],
+  usageProfiles: [
+    {
+      modelTypes: ["image"],
+      schema: {
+        count: { type: "number", unit: "count", unitLabel: { en: "image", zh: "张" }, description: { en: "Image generation unit price", zh: "图片生成单价" } },
+      },
+      examples: [{ label: "1 image", facts: { count: 1 } }],
+    },
+    {
+      modelTypes: ["video"],
+      schema: {
+        count: { type: "number", unit: "count", unitLabel: { en: "video", zh: "个" }, description: { en: "Video generation unit price", zh: "视频按次单价" } },
+        seconds: { type: "number", unit: "second", description: { en: "Video generation unit price", zh: "视频生成单价" } },
+        input_images: { type: "number", unit: "count", unitLabel: { en: "image", zh: "张" }, description: { en: "Input image unit price", zh: "输入图片单价" } },
+        input_videos: { type: "number", unit: "count", unitLabel: { en: "video", zh: "段" }, description: { en: "Input video unit price", zh: "输入视频单价" } },
+        input_audios: { type: "number", unit: "count", unitLabel: { en: "audio", zh: "段" }, description: { en: "Input audio unit price", zh: "输入音频单价" } },
+        video_resolution: { enum: ["480p", "720p", "1080p", "2k", "4k"], enumLabels: { "2k": { en: "2K", zh: "2K" }, "4k": { en: "4K", zh: "4K" } }, description: { en: "Output video resolution", zh: "输出视频分辨率" } },
+      },
+      examples: [
+        { label: "720p · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, video_resolution: "720p" } },
+        { label: "720p · 5s · references", facts: { count: 1, seconds: 5, input_images: 1, input_videos: 1, input_audios: 1, video_resolution: "720p" } },
+      ],
+    },
   ],
 };
 
@@ -349,7 +368,7 @@ function collectInputs(request, metadata) {
   for (const url of mediaList(explicitReferences, "images")) referenceImages.push(url);
 
   const inputReference = mediaList(parameter(request, metadata, "input_reference"), "images");
-  const references = referenceImages.concat(inputReference);
+  const references = referenceImages.concat(inputReference, mediaList(parameter(request, metadata, "image"), "images"));
 
   const videos = mediaList(
     aliasValue([
@@ -514,12 +533,85 @@ function normalizeAspectRatio(value, supported) {
 }
 
 /** 按模型类型分派；提交、Responses 与计费共用这一条链路。 */
-function normalizeRequest(request, modelId) {
+function normalizeRequest(request, modelId, modelType) {
   if (!request || typeof request !== "object" || Array.isArray(request)) throw new Error("request body must be an object");
   const metadata = requestMetadata(request);
   if (IMAGE_MODELS[modelId]) return normalizeImageRequest(request, metadata, modelId);
   if (VIDEO_MODELS[modelId]) return normalizeVideoRequest(request, metadata, modelId);
-  throw new Error("unsupported GlobalStore model");
+  if (modelType === "image" || modelType === "video") return normalizeDiscoveredRequest(request, metadata, modelId, modelType);
+  throw new Error("unsupported GlobalStore model type");
+}
+
+/** Newly published IDs share the Model Center task contract; retain vendor-specific parameters. */
+function normalizeDiscoveredRequest(request, metadata, modelId, kind) {
+  const inputs = collectInputs(request, metadata);
+  if (!inputs.texts.length) throw new Error("prompt is required");
+  if (kind === "image" && (inputs.first.length || inputs.last.length || inputs.videos.length || inputs.audios.length)) {
+    throw new Error("GlobalStore image models accept image references only");
+  }
+  const source = Object.assign({}, metadata, request);
+  delete source.metadata;
+  delete source.stream;
+  delete source.background;
+  delete source.content;
+  delete source.input;
+  source.model = modelId;
+  source.prompt = inputs.texts.join("\n");
+
+  const ratio = aliasValue([
+    { name: "aspect_ratio", value: parameter(request, metadata, "aspect_ratio"), conflict: "ratio" },
+    { name: "ratio", value: parameter(request, metadata, "ratio"), conflict: "aspect_ratio" },
+  ]);
+  if (ratio !== undefined) source.aspect_ratio = ratio;
+  delete source.ratio;
+
+  if (kind === "image") {
+    const n = parameter(request, metadata, "n");
+    if (n !== undefined && asInteger(n, "n") !== 1) throw new Error("n greater than 1 is not supported");
+    const responseFormat = parameter(request, metadata, "response_format");
+    if (responseFormat !== undefined && !["", "url"].includes(trimmed(responseFormat))) throw new Error("response_format must be url");
+    delete source.n;
+    delete source.response_format;
+    if (inputs.references.length) source.reference_images = inputs.references;
+    delete source.image;
+    delete source.images;
+    delete source.input_reference;
+    delete source.first_frame;
+    delete source.first_frame_image;
+    delete source.last_frame;
+    delete source.last_frame_image;
+    delete source.first_image;
+    delete source.last_image;
+    delete source.videos;
+    delete source.video;
+    delete source.reference_video;
+    delete source.audios;
+    delete source.audio;
+    delete source.reference_audio;
+    return { kind: kind, model: modelId, prompt: source.prompt, references: inputs.references, rawBody: source, count: 1 };
+  }
+
+  if (inputs.first.length > 1 || inputs.last.length > 1) throw new Error("first_image and last_image accept at most one URL each");
+  const rawDuration = aliasValue([
+    { name: "seconds", value: normalizeDurationAlias(parameter(request, metadata, "seconds")), conflict: "duration" },
+    { name: "duration", value: normalizeDurationAlias(parameter(request, metadata, "duration")), conflict: "seconds" },
+  ]);
+  const duration = rawDuration === undefined ? 5 : asInteger(rawDuration, "duration");
+  if (duration < 1 || duration > 3600) throw new Error("duration must be between 1 and 3600 seconds");
+  source.duration = duration;
+  delete source.seconds;
+  if (inputs.first.length) source.first_image = inputs.first;
+  if (inputs.last.length) source.last_image = inputs.last;
+  if (inputs.references.length) source.reference_images = inputs.references;
+  if (inputs.videos.length) source.reference_videos = inputs.videos;
+  if (inputs.audios.length) source.reference_audios = inputs.audios;
+  for (const key of ["images", "input_reference", "first_frame", "first_frame_image", "last_frame", "last_frame_image", "first_image", "last_image", "videos", "video", "reference_video", "audios", "audio", "reference_audio"]) delete source[key];
+  return {
+    kind: kind, model: modelId, prompt: source.prompt, duration: duration,
+    first: inputs.first, last: inputs.last, references: inputs.references,
+    videos: inputs.videos, audios: inputs.audios, count: 1, rawBody: source,
+    ratio: trimmed(ratio), resolution: trimmed(parameter(request, metadata, "resolution")),
+  };
 }
 
 /**
@@ -533,6 +625,7 @@ const UPSTREAM_MODEL_NAMES = {
 
 /** 组装上游 v2 请求体；未声明的字段一律不下发。 */
 function upstreamBody(facts) {
+  if (facts.rawBody) return Object.assign({}, facts.rawBody, { model: UPSTREAM_MODEL_NAMES[facts.model] || facts.model, prompt: facts.prompt });
   const body = { model: UPSTREAM_MODEL_NAMES[facts.model] || facts.model, prompt: facts.prompt };
   if (facts.kind === "image") {
     if (facts.references.length) body.reference_images = facts.references;
@@ -594,7 +687,7 @@ function resultURL(body, kind) {
 }
 
 /** 依据上游 object 字段与结果字段推断媒体类型。 */
-function taskKind(body, fallback) {
+function taskKind(body, fallback, action) {
   const task = taskObject(body);
   if (task) {
     const object = trimmed(task.object).toLowerCase();
@@ -604,6 +697,7 @@ function taskKind(body, fallback) {
   }
   if (IMAGE_MODELS[fallback]) return "image";
   if (VIDEO_MODELS[fallback]) return "video";
+  if (String(action || "").includes("image")) return "image";
   return "video";
 }
 
@@ -616,7 +710,7 @@ function videoUsageResolution(facts) {
 /** 生成 GlobalStore 任务创建请求；提交结果未知时禁止宿主自动重试。 */
 export function buildSubmitRequest(ctx) {
   const model = ctx.upstreamModel || ctx.model;
-  const facts = normalizeRequest(ctx.requestBody, model);
+  const facts = normalizeRequest(ctx.requestBody, model, String(ctx.action || "").includes("image") ? "image" : "video");
   return {
     url: apiBase(ctx) + "/v2/model-center/tasks",
     method: "POST",
@@ -649,7 +743,7 @@ export function parseSubmitResponse(_ctx, response) {
 export function extractUsage(ctx) {
   if (ctx.usagePurpose === "billing_ratios") return {};
   const model = ctx.upstreamModel || ctx.model;
-  const facts = normalizeRequest(ctx.requestBody, model);
+  const facts = normalizeRequest(ctx.requestBody, model, String(ctx.action || "").includes("image") ? "image" : "video");
   if (facts.kind === "image") return { count: 1 };
   const usage = {
     count: 1,
@@ -657,11 +751,9 @@ export function extractUsage(ctx) {
     input_videos: facts.videos.length,
     input_audios: facts.audios.length,
   };
+  usage.seconds = facts.duration;
   const resolution = videoUsageResolution(facts);
-  if (resolution) {
-    usage.seconds = facts.duration;
-    usage.video_resolution = resolution;
-  }
+  if (resolution) usage.video_resolution = resolution;
   return usage;
 }
 
@@ -689,7 +781,7 @@ export function parseTaskResult(ctx, body, response) {
   }
   const task = taskObject(body);
   if (!task) return { status: "UNKNOWN", reason: "invalid task response" };
-  const kind = taskKind(task, ctx && (ctx.upstreamModel || ctx.model));
+  const kind = taskKind(task, ctx && (ctx.upstreamModel || ctx.model), ctx && ctx.action);
   const failure = errorMessage(task.error);
   const raw = trimmed(task.status).toLowerCase();
   const status = { queued: "QUEUED", processing: "IN_PROGRESS", completed: "SUCCESS", failed: "FAILURE" }[raw];
@@ -804,13 +896,27 @@ function responsesRequest(ctx) {
   return request;
 }
 
-/** 只注册视频入口：图片模型由 fork 的原生 GlobalStore 图片渠道承载。 */
+/** 图片和视频共用 GlobalStore 的异步 Model Center 任务接口。 */
 export const protocols = {
+  openai_image: {
+    decodeRequest: function (ctx) {
+      const request = decodedBody(ctx.body);
+      const model = ctx.upstreamModel || ctx.model || request.model;
+      normalizeRequest(request, model, "image");
+      return { kind: "submit", model: ctx.model || request.model, action: ctx.operation === "edit" ? "image_edit" : "image_generation", requestBody: Object.assign({}, request, { model: model }) };
+    },
+    render: function (_ctx, task) {
+      const data = task.data || {};
+      const url = data.image_url || data.result_url || data.url;
+      if (!isHTTPURL(url)) throw new Error("GlobalStore image result URL is unavailable");
+      return { data: [{ url: url }] };
+    },
+  },
   openai_video: {
     decodeRequest: function (ctx) {
       const request = decodedBody(ctx.body);
       const model = ctx.upstreamModel || ctx.model || request.model;
-      const facts = normalizeRequest(request, model);
+      const facts = normalizeRequest(request, model, "video");
       const action =
         facts.videos.length || facts.audios.length || facts.references.length > 1
           ? "reference_to_video"
