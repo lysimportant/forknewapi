@@ -508,9 +508,12 @@ func taskMediaRedirectClient(base *http.Client, proxy string, c *gin.Context, cl
 			return fmt.Errorf("%w: proxy loop", errTaskMediaRequestRejected)
 		}
 		if len(via) > 0 && !sameTaskMediaOrigin(via[len(via)-1].URL, req.URL) {
-			if !credentialless {
-				return fmt.Errorf("%w: credentialed cross-origin redirect", errTaskMediaRequestRejected)
+			if !credentialless && (via[0].Method != http.MethodGet && via[0].Method != http.MethodHead ||
+				req.Method != http.MethodGet && req.Method != http.MethodHead) {
+				return fmt.Errorf("%w: credentialed cross-origin redirect requires GET or HEAD", errTaskMediaRequestRejected)
 			}
+			// Authenticated media endpoints may redirect to signed object-storage URLs.
+			// Keep the cross-origin request read-only and never forward upstream credentials.
 			for name := range req.Header {
 				req.Header.Del(name)
 			}

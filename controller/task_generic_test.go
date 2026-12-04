@@ -724,16 +724,21 @@ func TestWriteVideoDataURLRejectsOversizedPayloadBeforeDecode(t *testing.T) {
 	assert.Empty(t, recorder.Header().Get("Content-Type"))
 }
 
-func TestProxyTaskMediaAllowsOnlyCredentiallessCrossOriginRedirect(t *testing.T) {
+func TestProxyTaskMediaStripsCredentialsOnCrossOriginRedirect(t *testing.T) {
 	task := setupGenericTaskTest(t)
-	var destinationAuthorization, destinationRange string
+	var sourceAuthorization string
+	var destinationAuthorization, destinationAPIKey, destinationRange string
+	destinationCalls := 0
 	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		destinationCalls++
 		destinationAuthorization = r.Header.Get("Authorization")
+		destinationAPIKey = r.Header.Get("X-API-Key")
 		destinationRange = r.Header.Get("Range")
 		_, _ = w.Write([]byte("redirected"))
 	}))
 	defer destination.Close()
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sourceAuthorization = r.Header.Get("Authorization")
 		http.Redirect(w, r, destination.URL, http.StatusFound)
 	}))
 	defer source.Close()
@@ -751,20 +756,40 @@ func TestProxyTaskMediaAllowsOnlyCredentiallessCrossOriginRedirect(t *testing.T)
 	assert.Equal(t, http.StatusOK, recorder.Code)
 	assert.Equal(t, "redirected", recorder.Body.String())
 	assert.Empty(t, destinationAuthorization)
+	assert.Empty(t, destinationAPIKey)
 	assert.Equal(t, "bytes=0-3", destinationRange)
 
+	destinationAuthorization = ""
+	destinationAPIKey = ""
 	destinationRange = ""
+	authenticatedRecorder := httptest.NewRecorder()
+	authenticatedContext, _ := gin.CreateTestContext(authenticatedRecorder)
+	authenticatedContext.Request = httptest.NewRequest(http.MethodGet, "/content", nil)
+	authenticatedContext.Request.Header.Set("Range", "bytes=0-3")
+	err = proxyTaskMedia(authenticatedContext, task, &relaychannel.TaskContentRequest{
+		URL: source.URL, Method: http.MethodGet,
+		Headers: map[string]string{"Authorization": "Bearer provider-secret", "X-API-Key": "provider-secret"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, authenticatedRecorder.Code)
+	assert.Equal(t, "redirected", authenticatedRecorder.Body.String())
+	assert.Equal(t, "Bearer provider-secret", sourceAuthorization, "the provider key must reach the authenticated content endpoint")
+	assert.Empty(t, destinationAuthorization)
+	assert.Empty(t, destinationAPIKey)
+	assert.Equal(t, "bytes=0-3", destinationRange)
+
+	destinationCalls = 0
 	rejectedRecorder := httptest.NewRecorder()
 	rejectedContext, _ := gin.CreateTestContext(rejectedRecorder)
-	rejectedContext.Request = httptest.NewRequest(http.MethodGet, "/content", nil)
+	rejectedContext.Request = httptest.NewRequest(http.MethodPost, "/content", nil)
 	err = proxyTaskMedia(rejectedContext, task, &relaychannel.TaskContentRequest{
-		URL: source.URL, Method: http.MethodGet,
+		URL: source.URL, Method: http.MethodPost, Body: []byte("payload"),
 		Headers: map[string]string{"Authorization": "Bearer provider-secret"},
 	})
 	var proxyErr *taskMediaProxyError
 	require.ErrorAs(t, err, &proxyErr)
 	assert.Equal(t, "artifact_request_rejected", proxyErr.code)
-	assert.Empty(t, destinationRange)
+	assert.Zero(t, destinationCalls, "cross-origin redirects for credentialed non-read requests must not be followed")
 }
 
 func TestTaskMediaRequestHeaderPolicy(t *testing.T) {
