@@ -40,7 +40,7 @@ import {
 } from '../lib/utils'
 import { ModelBadge, ResponseModelDetails } from './model-badge'
 import { StreamTpsCell, TimingMetricsCell } from './timing-metrics-cell'
-import { useUsageLogsContext } from './usage-logs-provider'
+import { useLogsViewScope, useUsageLogsContext } from './usage-logs-provider'
 
 type FieldName =
   | 'model'
@@ -64,6 +64,7 @@ export function CommonLogMobileCard<TData>(props: {
 }) {
   const { t } = useTranslation()
   const context = useUsageLogsContext()
+  const { isAdminView } = useLogsViewScope()
   const [selectedField, setSelectedField] = useState<FieldName | null>(null)
   const log = props.log
   const other = parseLogOther(log.other)
@@ -150,7 +151,8 @@ export function CommonLogMobileCard<TData>(props: {
               modelName={model.name}
               actualModel={model.actualModel}
               responseModel={model.responseModel}
-              isMismatch={model.isMismatch}
+              isMismatch={isAdminView && model.isMismatch}
+              showMismatch={isAdminView}
               reasoningEffort={other?.reasoning_effort}
               wrapText
               onInspect={() => setSelectedField('model')}
@@ -353,27 +355,32 @@ export function CommonLogMobileCard<TData>(props: {
             <p className='bg-muted rounded-lg p-4 text-base [overflow-wrap:anywhere] whitespace-pre-wrap'>
               {activeField.value}
             </p>
-            {selectedField === 'model' && typeof model.responseModel === 'object' && (
-              <ResponseModelDetails observation={model.responseModel} />
-            )}
-            {selectedField === 'model' && typeof model.responseModel === 'string' && (
-              <div className='space-y-2'>
-                <p className='text-muted-foreground'>
-                  {t('Upstream Response Model')}
-                </p>
-                {model.isMismatch && (
-                  <StatusBadge
-                    label={t('Upstream model mismatch')}
-                    variant='warning'
-                    copyable={false}
-                  />
-                )}
-                <p className='text-base [overflow-wrap:anywhere]'>
-                  {model.responseModel}
-                </p>
-                <CopyButton value={model.responseModel} />
-              </div>
-            )}
+            {selectedField === 'model' &&
+              typeof model.responseModel === 'object' && (
+                <ResponseModelDetails
+                  observation={model.responseModel}
+                  showMismatch={isAdminView}
+                />
+              )}
+            {selectedField === 'model' &&
+              typeof model.responseModel === 'string' && (
+                <div className='space-y-2'>
+                  <p className='text-muted-foreground'>
+                    {t('Upstream Response Model')}
+                  </p>
+                  {isAdminView && model.isMismatch && (
+                    <StatusBadge
+                      label={t('Upstream model mismatch')}
+                      variant='warning'
+                      copyable={false}
+                    />
+                  )}
+                  <p className='text-base [overflow-wrap:anywhere]'>
+                    {model.responseModel}
+                  </p>
+                  <CopyButton value={model.responseModel} />
+                </div>
+              )}
             {selectedField === 'model' &&
               !model.responseModel &&
               model.actualModel && (

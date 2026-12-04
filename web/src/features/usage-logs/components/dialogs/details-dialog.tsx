@@ -1174,40 +1174,50 @@ export function DetailsDialog(props: DetailsDialogProps) {
         )}
 
         {/* 与列表共用模型差异判断，兼容缺少映射标记的日志。 */}
-        {!other?.response_model && (modelInfo.isMapped || modelInfo.responseModel) && (
-          <DetailSection
-            label={
-              modelInfo.responseModel ? t('Model Details') : t('Model Mapping')
-            }
-          >
-            <DetailRow label={t('Request Model')} value={modelInfo.name} mono />
-            {typeof other?.upstream_model_name === 'string' &&
-              other.upstream_model_name.trim() !== '' && (
+        {!other?.response_model &&
+          (modelInfo.isMapped || modelInfo.responseModel) && (
+            <DetailSection
+              label={
+                modelInfo.responseModel
+                  ? t('Model Details')
+                  : t('Model Mapping')
+              }
+            >
+              <DetailRow
+                label={t('Request Model')}
+                value={modelInfo.name}
+                mono
+              />
+              {typeof other?.upstream_model_name === 'string' &&
+                other.upstream_model_name.trim() !== '' && (
+                  <DetailRow
+                    label={t('Actual Model')}
+                    value={other.upstream_model_name}
+                    mono
+                  />
+                )}
+              {typeof modelInfo.responseModel === 'string' && (
                 <DetailRow
-                  label={t('Actual Model')}
-                  value={other.upstream_model_name}
+                  label={t('Upstream Response Model')}
+                  value={modelInfo.responseModel}
                   mono
                 />
               )}
-            {typeof modelInfo.responseModel === 'string' && (
-              <DetailRow
-                label={t('Upstream Response Model')}
-                value={modelInfo.responseModel}
-                mono
-              />
-            )}
-            {modelInfo.isMismatch && (
-              <StatusBadge
-                label={t('Upstream model mismatch')}
-                variant='warning'
-                copyable={false}
-              />
-            )}
-          </DetailSection>
-        )}
+              {props.isAdmin && modelInfo.isMismatch && (
+                <StatusBadge
+                  label={t('Upstream model mismatch')}
+                  variant='warning'
+                  copyable={false}
+                />
+              )}
+            </DetailSection>
+          )}
         {other?.response_model && (
           <DetailSection label={t('Response Model')}>
-            <ResponseModelDetails observation={other.response_model} />
+            <ResponseModelDetails
+              observation={other.response_model}
+              showMismatch={props.isAdmin}
+            />
           </DetailSection>
         )}
         {/* Model mapping for logs without response observations */}

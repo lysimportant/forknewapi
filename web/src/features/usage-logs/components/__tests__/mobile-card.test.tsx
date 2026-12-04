@@ -24,7 +24,10 @@ import {
 } from '@tanstack/react-table'
 import { render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { usageLogSchema, type UsageLog } from '../../data/schema'
 import { useCommonLogsColumns } from '../columns/common-logs-columns'
@@ -53,6 +56,10 @@ const log = usageLogSchema.parse({
     cache_creation_tokens_5m: 200,
     model_ratio: 1,
   }),
+})
+
+afterEach(() => {
+  useAuthStore.getState().auth.setUser(null)
 })
 
 function Fixture(props: {
@@ -97,34 +104,52 @@ function renderLogs(props: Parameters<typeof Fixture>[0] = {}) {
   )
 }
 
-it('shows model mismatch evidence when tapping the mobile model badge', async () => {
-  const user = userEvent.setup()
-  renderLogs({
-    logs: [
-      {
-        ...log,
-        other: JSON.stringify({
-          response_model: {
-            requested_model: longName,
-            upstream_model: 'mapped-model',
-            returned_model: 'unexpected-model',
-          },
-        }),
-      },
-    ],
-  })
-  await user.click(
-    screen.getByRole('button', {
-      name: `Model: ${longName}, Response model: unexpected-model`,
+it.each([true, false])(
+  'shows model names when tapping the mobile model badge and restricts the mismatch warning to admin=%s view',
+  async (admin) => {
+    useAuthStore.getState().auth.setUser({
+      id: 1,
+      username: admin ? 'admin' : 'viewer',
+      role: admin ? ROLE.ADMIN : ROLE.USER,
     })
-  )
-  const dialog = await screen.findByRole('dialog', { name: 'Model' })
-  expect(
-    within(dialog).getByText('Response model: unexpected-model')
-  ).toBeVisible()
-  expect(within(dialog).getByText('mapped-model')).toBeVisible()
-  expect(within(dialog).getByText('unexpected-model')).toBeVisible()
-})
+    const user = userEvent.setup()
+    renderLogs({
+      admin,
+      logs: [
+        {
+          ...log,
+          other: JSON.stringify({
+            response_model: {
+              requested_model: longName,
+              upstream_model: 'mapped-model',
+              returned_model: 'unexpected-model',
+            },
+          }),
+        },
+      ],
+    })
+    await user.click(
+      screen.getByRole('button', {
+        name: admin
+          ? `Model: ${longName}, Response model: unexpected-model`
+          : `Model: ${longName}`,
+      })
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Model' })
+    expect(within(dialog).getByText(longName, { selector: 'p' })).toBeVisible()
+    expect(within(dialog).getByText('mapped-model')).toBeVisible()
+    expect(within(dialog).getByText('unexpected-model')).toBeVisible()
+    if (admin) {
+      expect(
+        within(dialog).getByText('Response model: unexpected-model')
+      ).toBeVisible()
+    } else {
+      expect(
+        within(dialog).queryByText('Response model: unexpected-model')
+      ).not.toBeInTheDocument()
+    }
+  }
+)
 
 it('opens long channel text on tap and copies the complete value', async () => {
   const user = userEvent.setup()

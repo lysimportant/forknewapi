@@ -48,6 +48,8 @@ interface ModelBadgeProps {
   reasoningEffort?: string
   /** 服务端核对调用模型与响应模型后的不一致标记。 */
   isMismatch?: boolean
+  /** Whether to show mismatch warnings; model details remain available when false. */
+  showMismatch?: boolean
   className?: string
   /** 在受限宽度内换行，名称最多显示两行，完整值可在详情中查看。 */
   wrapText?: boolean
@@ -298,7 +300,8 @@ function ObservedModelBadge(
   }
 ) {
   const { t } = useTranslation()
-  const mismatch = isResponseModelMismatch(props.responseModel)
+  const mismatch =
+    props.showMismatch !== false && isResponseModelMismatch(props.responseModel)
   const responseModelLabel =
     mismatch && props.responseModel
       ? t('Response model: {{model}}', {
@@ -392,7 +395,10 @@ function ObservedModelBadge(
       </PopoverTrigger>
       <PopoverContent className='w-96 max-w-[calc(100vw-2rem)]'>
         {props.responseModel ? (
-          <ResponseModelDetails observation={props.responseModel} />
+          <ResponseModelDetails
+            observation={props.responseModel}
+            showMismatch={props.showMismatch}
+          />
         ) : (
           <div className='space-y-2'>
             <div className='flex items-start justify-between gap-3'>
@@ -420,9 +426,11 @@ function ObservedModelBadge(
 
 export function ResponseModelDetails(props: {
   observation: NonNullable<LogOtherData['response_model']>
+  showMismatch?: boolean
 }) {
   const { t } = useTranslation()
-  const mismatch = isResponseModelMismatch(props.observation)
+  const mismatch =
+    props.showMismatch !== false && isResponseModelMismatch(props.observation)
 
   return (
     <div className='min-w-0 space-y-2'>

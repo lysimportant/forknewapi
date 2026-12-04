@@ -390,11 +390,13 @@ test('details show different request and actual models without the legacy flag',
 })
 
 test.each([
-  ['confirmed', true],
-  ['unknown', undefined],
+  ['confirmed', true, true],
+  ['confirmed', true, false],
+  ['unknown', undefined, true],
+  ['unknown', undefined, false],
 ])(
-  'details show the upstream response model when mismatch status is %s',
-  (_status, mismatchFlag) => {
+  'details keep all model names visible for status=%s in admin=%s view',
+  (_status, mismatchFlag, isAdmin) => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     })
@@ -406,7 +408,7 @@ test.each([
             upstream_response_model: responseModel,
             upstream_model_mismatch: mismatchFlag,
           })}
-          isAdmin={false}
+          isAdmin={isAdmin}
           isRoot={false}
           open
           onOpenChange={() => undefined}
@@ -426,7 +428,7 @@ test.each([
     expect(
       within(detailsSection as HTMLElement).getByText(responseModel)
     ).toBeVisible()
-    if (mismatchFlag) {
+    if (mismatchFlag && isAdmin) {
       expect(
         within(detailsSection as HTMLElement).getByText(
           'Upstream model mismatch'
@@ -458,6 +460,34 @@ function ModelColumnFixture(props: { log: UsageLog; isAdmin: boolean }) {
   if (!cell) throw new Error('Model column is missing')
   return <>{flexRender(cell.column.columnDef.cell, cell.getContext())}</>
 }
+
+test.each([true, false])(
+  'shows the model-column mismatch warning only in admin=%s view',
+  (isAdmin) => {
+    render(
+      <ModelColumnFixture
+        isAdmin={isAdmin}
+        log={makeLog({
+          upstream_model_name: actualModel,
+          upstream_response_model: responseModel,
+          upstream_model_mismatch: true,
+        })}
+      />
+    )
+
+    expect(screen.getByText(requestModel)).toBeVisible()
+    if (isAdmin) {
+      expect(screen.getByText('Response mismatch:')).toBeVisible()
+      expect(screen.getByText(responseModel)).toBeVisible()
+    } else {
+      expect(screen.queryByText('Response mismatch:')).not.toBeInTheDocument()
+      expect(screen.queryByText(responseModel)).not.toBeInTheDocument()
+    }
+    expect(
+      screen.getByRole('button', { name: `Actual Model: ${actualModel}` })
+    ).toBeVisible()
+  }
+)
 
 describe('recorded reasoning effort in model column', () => {
   test.each([true, false])(

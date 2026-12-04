@@ -691,8 +691,9 @@ export function useCommonLogsColumns(
               <ModelBadge
                 modelName={modelInfo.name}
                 actualModel={modelInfo.actualModel}
-              isMismatch={modelInfo.isMismatch}
-              reasoningEffort={parseLogOther(log.other)?.reasoning_effort}
+                isMismatch={isAdmin && modelInfo.isMismatch}
+                showMismatch={isAdmin}
+                reasoningEffort={parseLogOther(log.other)?.reasoning_effort}
                 responseModel={modelInfo.responseModel}
               />
             </div>
