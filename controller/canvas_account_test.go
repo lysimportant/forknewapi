@@ -994,3 +994,24 @@ func canvasAccountGrantUserID(t *testing.T, login canvasAccountTestLogin) int {
 	require.NoError(t, err)
 	return userID
 }
+
+// TestCanvasAccountSecurityAuditResolvesActorRole 验证无 UserAuth 中间件的 Canvas Bearer 路由仍记录真实用户角色，不产生 actor_role=0 告警且不泄露密钥。
+func TestCanvasAccountSecurityAuditResolvesActorRole(t *testing.T) {
+	user, identity := setupCanvasAccountControllerTest(t)
+	require.NoError(t, model.LOG_DB.AutoMigrate(&model.AuditLog{}))
+	login := authorizeCanvasAccountForTest(t, identity)
+
+	managed := decodeCanvasManagedGroupForTest(t, canvasManagedGroupRequestForTest(t, login.Grant.Token, "default", "audit-role-manage"))
+	revokeResp := canvasAccountControllerRequest(http.MethodPost, "/api/canvas/revoke", `{}`, login.Grant.Token, PostCanvasRevoke)
+	require.Equal(t, http.StatusOK, revokeResp.Code, revokeResp.Body.String())
+
+	var entries []model.AuditLog
+	require.NoError(t, model.LOG_DB.Where("action IN ?", []string{"canvas.token.manage", "canvas.revoke"}).Order("id ASC").Find(&entries).Error)
+	require.Len(t, entries, 2)
+	for _, entry := range entries {
+		assert.Equal(t, user.Id, entry.UserId)
+		assert.Equal(t, user.Role, entry.ActorRole, "action=%s should resolve user role instead of 0", entry.Action)
+		assert.NotContains(t, entry.Content, login.Grant.Token)
+		assert.NotContains(t, entry.Content, managed.Key)
+	}
+}

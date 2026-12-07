@@ -181,7 +181,13 @@ func recordUserSecurityAudit(c *gin.Context, userId int, action string, params m
 			Status: c.Writer.Status(), Success: success,
 		}
 	}
-	model.RecordOperationAuditLog(userId, c.GetInt("role"), auditContentEN(action, params), c.ClientIP(), action, params, nil, auditInfo, c)
+	actorRole := c.GetInt("role")
+	if actorRole == 0 && userId > 0 {
+		if user, err := model.GetUserById(userId, false); err == nil && user != nil {
+			actorRole = user.Role
+		}
+	}
+	model.RecordOperationAuditLog(userId, actorRole, auditContentEN(action, params), c.ClientIP(), action, params, nil, auditInfo, c)
 }
 
 func tokenAuditParams(c *gin.Context) model.AuditFields {
