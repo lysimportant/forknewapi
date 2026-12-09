@@ -45,3 +45,19 @@ export async function getSeedanceAvailability(): Promise<SeedanceAvailabilityRes
   const res = await api.get('/api/pricing/seedance-availability')
   return res.data
 }
+
+/** 管理员设置模型广场优先推荐置顶状态。 */
+export async function updateRecommendedModel(
+  modelName: string,
+  recommended: boolean
+): Promise<{
+  success: boolean
+  message?: string
+  data?: { recommended_models: string[] }
+}> {
+  const res = await api.put('/api/pricing/recommended', {
+    model_name: modelName,
+    recommended,
+  })
+  return res.data
+}

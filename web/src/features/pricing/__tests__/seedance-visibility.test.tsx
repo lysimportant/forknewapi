@@ -229,9 +229,9 @@ it.each(
     await user.click(filters.getByTitle(group))
 
     for (const [name, initial] of [
-      [aurora.name, 'AU'],
-      [aural.name, 'AU'],
-      [zongheng.name, '\u7eb5\u6a2a'],
+      [aural.name, '1-A'],
+      [aurora.name, '2-A'],
+      [zongheng.name, '3-\u7eb5'],
     ]) {
       const heading = await screen.findByRole('heading', { name })
       expect(heading.textContent).toBe(initial)

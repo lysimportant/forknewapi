@@ -2,7 +2,9 @@ package controller
 
 import (
 	"maps"
+	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -95,6 +97,7 @@ func GetPricing(c *gin.Context) {
 		"usable_group":       usableGroup,
 		"supported_endpoint": model.GetSupportedEndpointMap(),
 		"auto_groups":        autoGroups,
+		"recommended_models": model.GetRecommendedModels(),
 		"pricing_version":    "a42d372ccf0b5dd13ecf71203521f9d2",
 	})
 }
@@ -112,4 +115,29 @@ func ResetModelRatio(c *gin.Context) {
 		return
 	}
 	common.ApiSuccessT(c, "Model ratios reset", nil)
+}
+
+type updateRecommendedModelRequest struct {
+	ModelName   string `json:"model_name"`
+	Recommended bool   `json:"recommended"`
+}
+
+// UpdateRecommendedModel 设置模型在模型广场的优先推荐置顶状态，仅管理员可调用。
+func UpdateRecommendedModel(c *gin.Context) {
+	var req updateRecommendedModelRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+		return
+	}
+	name := strings.TrimSpace(req.ModelName)
+	if name == "" || len(name) > 512 {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid model name"))
+		return
+	}
+	models, err := model.SetModelRecommended(name, req.Recommended)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"recommended_models": models})
 }

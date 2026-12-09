@@ -44,6 +44,8 @@ type canvasCatalogModel struct {
 	Available         bool           `json:"available"`
 	UnavailableReason string         `json:"unavailable_reason,omitempty"`
 	PricingVersion    string         `json:"pricing_version"`
+	Recommended       bool           `json:"recommended,omitempty"`
+	RecommendedOrder  *int           `json:"recommended_order,omitempty"`
 }
 
 // canvasEstimateRequest 接受合同、标量参数和无 URL 的媒体描述；不接收凭据或计费表达式。
@@ -702,11 +704,21 @@ func GetCanvasCatalog(c *gin.Context) {
 	}
 	slices.Sort(names)
 	baseVersion := canvasPricingConfigurationVersion()
+	recommendedModels := model.GetRecommendedModels()
+	recommendedIndex := make(map[string]int, len(recommendedModels))
+	for index, recommendedName := range recommendedModels {
+		recommendedIndex[recommendedName] = index
+	}
 	models := make([]canvasCatalogModel, 0, len(names))
 	for _, name := range names {
 		meta := metadata[name]
 		candidates := byModel[name]
 		item := canvasCatalogModel{ID: name, Name: name, Description: meta.Description, PricingVersion: canvasModelPricingVersion(baseVersion, name, groups.userGroup, meta, candidates)}
+		if order, ok := recommendedIndex[name]; ok {
+			item.Recommended = true
+			orderCopy := order
+			item.RecommendedOrder = &orderCopy
+		}
 		profiles := canvasCatalogProfiles(meta, candidates, name)
 		if !canvasModelIDValid(name) {
 			item.UnavailableReason = "invalid_model_id"
@@ -739,7 +751,7 @@ func GetCanvasCatalog(c *gin.Context) {
 		}
 		models = append(models, item)
 	}
-	c.JSON(http.StatusOK, gin.H{"version": 1, "currency": "CNY", "quota_per_unit": quotaUnit, "usd_to_cny": exchangeRate, "models": models})
+	c.JSON(http.StatusOK, gin.H{"version": 1, "currency": "CNY", "quota_per_unit": quotaUnit, "usd_to_cny": exchangeRate, "models": models, "recommended_models": recommendedModels})
 }
 
 // canvasModelIDValid 与回执持久化一致限制为 512 UTF-8 字节，不截断或改写模型身份。

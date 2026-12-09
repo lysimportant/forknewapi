@@ -48,11 +48,15 @@ export function usePricingData(enabled = true) {
     if (!data?.data || !data?.vendors) return []
 
     const vendorMap = new Map(data.vendors.map((v) => [v.id, v]))
+    const recommendedOrderMap = new Map(
+      (data.recommended_models ?? []).map((name, index) => [name, index])
+    )
 
     return data.data.map((model) => {
       const vendor = model.vendor_id
         ? vendorMap.get(model.vendor_id)
         : undefined
+      const recommendedOrder = recommendedOrderMap.get(model.model_name)
       return {
         ...model,
         key: model.model_name,
@@ -60,6 +64,8 @@ export function usePricingData(enabled = true) {
         vendor_icon: vendor?.icon,
         vendor_description: vendor?.description,
         group_ratio: data.group_ratio,
+        recommended: recommendedOrder !== undefined,
+        recommended_order: recommendedOrder,
       }
     })
   }, [data])

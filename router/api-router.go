@@ -39,6 +39,7 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/pricing", middleware.DisableCache(), middleware.HeaderNavModuleAuth("pricing"), controller.GetPricing)
 		apiRouter.GET("/pricing/yuanliu-availability", middleware.DisableCache(), middleware.HeaderNavModuleAuth("pricing"), controller.GetYuanliuAvailability)
 		apiRouter.GET("/pricing/seedance-availability", middleware.DisableCache(), middleware.HeaderNavModuleAuth("pricing"), controller.GetSeedanceAvailability)
+		apiRouter.PUT("/pricing/recommended", middleware.AdminAuth(), controller.UpdateRecommendedModel)
 		perfMetricsRoute := apiRouter.Group("/perf-metrics")
 		perfMetricsRoute.Use(middleware.DisableCache(), middleware.HeaderNavModulePublicOrUserAuth("pricing"))
 		{

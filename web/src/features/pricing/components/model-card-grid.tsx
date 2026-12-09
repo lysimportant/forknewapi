@@ -17,11 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
+import { ThumbsUp } from 'lucide-react'
 import { memo, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { getPerfMetricsSummary } from '@/features/performance-metrics/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { cn } from '@/lib/utils'
 
 import { DEFAULT_TOKEN_UNIT } from '../constants'
 import { useInfiniteModels } from '../hooks/use-infinite-models'
@@ -49,6 +51,9 @@ export interface ModelCardGridProps {
   isYuanliuAvailabilityUnavailable?: boolean
   seedanceAvailability?: SeedanceAvailabilityMap
   isSeedanceAvailabilityUnavailable?: boolean
+  isAdmin?: boolean
+  togglingRecommendModel?: string
+  onToggleRecommend?: (modelName: string, recommended: boolean) => void
 }
 
 export const ModelCardGrid = memo(function ModelCardGrid(
@@ -124,6 +129,9 @@ export const ModelCardGrid = memo(function ModelCardGrid(
             props.isYuanliuAvailabilityUnavailable
           }
           perf={perfMap.get(model.model_name || '')}
+          isAdmin={props.isAdmin}
+          isTogglingRecommend={props.togglingRecommendModel === model.model_name}
+          onToggleRecommend={props.onToggleRecommend}
           onClick={props.onModelClick}
         />
       ))}
@@ -133,13 +141,29 @@ export const ModelCardGrid = memo(function ModelCardGrid(
   return (
     <div className='flex flex-col gap-4 sm:gap-5'>
       {sections
-        ? sections.map(({ plugin, models }) => (
-            <section key={plugin?.key ?? ''} className='space-y-3'>
+        ? sections.map(({ plugin, recommended, models }) => (
+            <section
+              key={recommended ? '__recommended__' : (plugin?.key ?? '')}
+              className='space-y-3'
+            >
               <h2
-                className='border-b pb-2 text-sm font-semibold'
-                aria-label={plugin?.name}
+                className={cn(
+                  'border-b pb-2 text-sm font-semibold',
+                  recommended &&
+                    'flex items-center gap-1.5 border-amber-400/50 text-amber-700 dark:text-amber-300'
+                )}
+                aria-label={
+                  recommended ? t('Priority Recommended') : plugin?.name
+                }
               >
-                {plugin?.title ?? t('Other')}
+                {recommended ? (
+                  <>
+                    <ThumbsUp aria-hidden className='size-3.5 fill-current' />
+                    {t('Priority Recommended')}
+                  </>
+                ) : (
+                  (plugin?.title ?? t('Other'))
+                )}
               </h2>
               {renderCards(models)}
             </section>

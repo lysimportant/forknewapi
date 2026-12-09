@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef } from '@tanstack/react-table'
+import { ThumbsUp } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -27,6 +28,7 @@ import {
 import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge } from '@/components/status-badge'
 import { getLobeIcon } from '@/lib/lobe-icon'
+import { cn } from '@/lib/utils'
 
 import { parseTags } from '../lib/filters'
 import type {
@@ -75,9 +77,22 @@ export function usePricingColumns(
           <div className='flex max-w-full min-w-0 items-start gap-2'>
             {modelIcon}
             <div className='min-w-0'>
-              <span className='block truncate font-mono text-sm font-medium'>
-                {model.model_name}
-              </span>
+              <div className='flex min-w-0 items-center gap-1.5'>
+                <span
+                  className={cn(
+                    'block truncate font-mono text-sm font-medium',
+                    model.recommended && 'text-amber-700 dark:text-amber-300'
+                  )}
+                >
+                  {model.model_name}
+                </span>
+                {model.recommended && (
+                  <span className='inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-amber-500/30 dark:bg-amber-400/15 dark:text-amber-300'>
+                    <ThumbsUp aria-hidden className='size-2.5 fill-current' />
+                    {t('Priority Recommended')}
+                  </span>
+                )}
+              </div>
               <YuanliuAvailabilityBadge
                 model={model}
                 availability={options.yuanliuAvailability ?? {}}

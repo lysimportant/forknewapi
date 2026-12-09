@@ -90,6 +90,8 @@ export type PricingModel = {
   billing_usage_examples?: BillingUsageExample[]
   /** Pricing version returned by backend, useful for cache busting */
   pricing_version?: string
+  recommended?: boolean
+  recommended_order?: number
   /**
    * Optional model metadata fields reserved for backend-provided catalog data.
    * Keep them data-driven; do not synthesize display values on the client.
@@ -131,6 +133,7 @@ export type PricingData = {
   usable_group: Record<string, { desc: string; ratio: number }>
   supported_endpoint: Record<string, string>
   auto_groups: string[]
+  recommended_models?: string[]
 }
 
 /** 上游目录对当前可见模型的供给状态；checked_at 为成功查询上游时的 UTC 时间。 */

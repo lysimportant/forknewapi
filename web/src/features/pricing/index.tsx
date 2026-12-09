@@ -16,10 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 
 import { PublicLayout } from '@/components/layout'
+import { ROLE } from '@/lib/roles'
+import { requireServerSuccess } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 import { PageTransition } from '@/components/page-transition'
 
 import {
@@ -32,6 +37,8 @@ import {
   ModelCardGrid,
   ModelDetailsDrawer,
 } from './components'
+import { updateRecommendedModel } from './api'
+import type { PricingData } from './types'
 import { ENDPOINT_TYPES, EXCLUDED_GROUPS, VIEW_MODES } from './constants'
 import { useFilters } from './hooks/use-filters'
 import { usePricingData } from './hooks/use-pricing-data'
@@ -45,6 +52,41 @@ export function Pricing() {
   const { t } = useTranslation()
   const [selectedModelName, setSelectedModelName] = useState<string | null>(
     null
+  )
+  const queryClient = useQueryClient()
+  const isAdmin = useAuthStore((state) => (state.auth.user?.role ?? 0) >= ROLE.ADMIN)
+  const recommendMutation = useMutation({
+    mutationFn: async (vars: { modelName: string; recommended: boolean }) =>
+      requireServerSuccess(
+        await updateRecommendedModel(vars.modelName, vars.recommended)
+      ),
+    onSuccess: (response, vars) => {
+      const nextRecommended = response.data?.recommended_models
+      if (nextRecommended) {
+        queryClient.setQueryData<PricingData>(['pricing'], (prev) =>
+          prev ? { ...prev, recommended_models: nextRecommended } : prev
+        )
+      }
+      void queryClient.invalidateQueries({ queryKey: ['pricing'] })
+      toast.success(
+        vars.recommended
+          ? t('Model pinned as recommended')
+          : t('Model recommendation removed')
+      )
+    },
+    onError: (err) => {
+      toast.error(
+        err instanceof Error && err.message
+          ? err.message
+          : t('Failed to update model recommendation')
+      )
+    },
+  })
+  const handleToggleRecommend = useCallback(
+    (modelName: string, recommended: boolean) => {
+      recommendMutation.mutate({ modelName, recommended })
+    },
+    [recommendMutation]
   )
 
   const {
@@ -159,6 +201,13 @@ export function Pricing() {
         <ModelCardGrid
           models={filteredModels}
           onModelClick={handleModelClick}
+          isAdmin={isAdmin}
+          togglingRecommendModel={
+            recommendMutation.isPending
+              ? recommendMutation.variables?.modelName
+              : undefined
+          }
+          onToggleRecommend={handleToggleRecommend}
           priceRate={priceRate}
           usdExchangeRate={usdExchangeRate}
           tokenUnit={tokenUnit}

@@ -16,12 +16,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, ThumbsUp } from 'lucide-react'
 import { memo, useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
 import { Button } from '@/components/ui/button'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
@@ -67,6 +72,9 @@ export interface ModelCardProps {
   isYuanliuAvailabilityUnavailable?: boolean
   seedanceAvailability?: SeedanceAvailabilityMap
   isSeedanceAvailabilityUnavailable?: boolean
+  isAdmin?: boolean
+  isTogglingRecommend?: boolean
+  onToggleRecommend?: (modelName: string, recommended: boolean) => void
 }
 
 export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
@@ -83,6 +91,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const modelIconKey = props.model.icon || props.model.vendor_icon
   const modelIcon = modelIconKey ? getLobeIcon(modelIconKey, 28) : null
   const initial = props.model.model_name?.charAt(0).toUpperCase() || '?'
+  const isRecommended = Boolean(props.model.recommended)
   const isUnconfiguredTaskUsage = isUnconfiguredTaskUsageModel(props.model)
   const billingTime = useBillingTime(props.model.billing_expr)
   const currency = useSystemConfigStore((state) => state.config.currency)
@@ -277,7 +286,13 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   }
 
   return (
-    <Card className='hover:ring-foreground/20 h-full min-w-0 gap-3 transition-colors'>
+    <Card
+      className={cn(
+        'hover:ring-foreground/20 h-full min-w-0 gap-3 transition-colors',
+        isRecommended &&
+          'border-amber-400/75 bg-gradient-to-br from-amber-50/90 via-amber-50/35 to-card shadow-sm ring-1 ring-amber-400/30 hover:ring-amber-500/50 dark:border-amber-500/50 dark:from-amber-950/35 dark:via-amber-950/15 dark:to-card dark:ring-amber-500/25'
+      )}
+    >
       <CardHeader className='flex flex-row items-start gap-3'>
         <div
           aria-hidden
@@ -290,12 +305,23 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           )}
         </div>
         <div className='min-w-0 flex-1'>
-          <h3
-            className='line-clamp-2 font-mono text-[15px] leading-snug font-semibold [overflow-wrap:anywhere]'
-            title={props.model.model_name}
-          >
-            {props.model.model_name}
-          </h3>
+          <div className='flex flex-wrap items-center gap-1.5'>
+            <h3
+              className={cn(
+                'line-clamp-2 font-mono text-[15px] leading-snug font-semibold [overflow-wrap:anywhere]',
+                isRecommended && 'text-amber-800 dark:text-amber-200'
+              )}
+              title={props.model.model_name}
+            >
+              {props.model.model_name}
+            </h3>
+            {isRecommended && (
+              <span className='inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 ring-1 ring-amber-500/30 dark:bg-amber-400/15 dark:text-amber-300 dark:ring-amber-400/30'>
+                <ThumbsUp aria-hidden className='size-3 fill-current' />
+                {t('Priority Recommended')}
+              </span>
+            )}
+          </div>
           {props.model.vendor_name && (
             <p
               className='text-muted-foreground mt-1 truncate text-xs'
@@ -317,12 +343,59 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             className='mt-1'
           />
         </div>
-        <CopyButton
-          value={props.model.model_name}
-          tooltip={t('Copy model name')}
-          className='size-7'
-          iconClassName='size-3.5'
-        />
+        <div className='flex shrink-0 items-center gap-1'>
+          {props.isAdmin && props.onToggleRecommend && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='icon'
+                    disabled={props.isTogglingRecommend}
+                    aria-label={
+                      isRecommended
+                        ? t('Remove recommendation')
+                        : t('Recommend and pin to top')
+                    }
+                    aria-pressed={isRecommended}
+                    className={cn(
+                      'size-7 shrink-0',
+                      isRecommended
+                        ? 'bg-amber-500/15 text-amber-600 hover:bg-amber-500/25 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300'
+                        : 'text-muted-foreground hover:text-foreground'
+                    )}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      props.onToggleRecommend?.(
+                        props.model.model_name,
+                        !isRecommended
+                      )
+                    }}
+                  >
+                    <ThumbsUp
+                      aria-hidden
+                      className={cn('size-3.5', isRecommended && 'fill-current')}
+                    />
+                  </Button>
+                }
+              />
+              <TooltipContent>
+                <p>
+                  {isRecommended
+                    ? t('Remove recommendation')
+                    : t('Recommend and pin to top')}
+                </p>
+              </TooltipContent>
+            </Tooltip>
+          )}
+          <CopyButton
+            value={props.model.model_name}
+            tooltip={t('Copy model name')}
+            className='size-7'
+            iconClassName='size-3.5'
+          />
+        </div>
       </CardHeader>
       <CardContent className='flex flex-1 flex-col gap-3'>
         <div className='flex min-w-0 flex-col gap-1.5'>

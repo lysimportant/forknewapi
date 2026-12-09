@@ -189,6 +189,22 @@ function getSortPrice(
 /**
  * Sort models by specified option
  */
+function compareRecommendedModels(a: PricingModel, b: PricingModel): number {
+  const aRecommended = Boolean(a.recommended)
+  const bRecommended = Boolean(b.recommended)
+  if (aRecommended !== bRecommended) {
+    return aRecommended ? -1 : 1
+  }
+  if (aRecommended && bRecommended) {
+    const aOrder = a.recommended_order ?? Number.MAX_SAFE_INTEGER
+    const bOrder = b.recommended_order ?? Number.MAX_SAFE_INTEGER
+    if (aOrder !== bOrder) {
+      return aOrder - bOrder
+    }
+  }
+  return 0
+}
+
 export function sortModels(
   models: PricingModel[],
   sortBy: string
@@ -203,6 +219,8 @@ export function sortModels(
     )
     // Models without this kind of price stay last in both directions
     sorted.sort((a, b) => {
+      const recCmp = compareRecommendedModels(a, b)
+      if (recCmp !== 0) return recCmp
       const priceA = price.get(a)
       const priceB = price.get(b)
       if (priceA === undefined || priceB === undefined) {
@@ -215,9 +233,14 @@ export function sortModels(
 
   switch (sortBy) {
     case SORT_OPTIONS.NAME:
-      sorted.sort((a, b) =>
-        (a.model_name || '').localeCompare(b.model_name || '')
-      )
+      sorted.sort((a, b) => {
+        const recCmp = compareRecommendedModels(a, b)
+        if (recCmp !== 0) return recCmp
+        return (a.model_name || '').localeCompare(b.model_name || '')
+      })
+      break
+    default:
+      sorted.sort(compareRecommendedModels)
       break
   }
 

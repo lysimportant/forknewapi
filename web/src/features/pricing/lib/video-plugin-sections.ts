@@ -23,6 +23,7 @@ type VideoPlugin = { key: string; name: string }
 
 export type VideoPluginSection = {
   plugin: (VideoPlugin & { title: string }) | null
+  recommended?: boolean
   models: PricingModel[]
 }
 
@@ -53,11 +54,23 @@ export function getVideoPluginSections(
   models: PricingModel[],
   selectedGroup?: string
 ): VideoPluginSection[] | null {
-  const sections = new Map<string, VideoPluginSection>()
+  const recommendedModels: PricingModel[] = []
+  const sections = new Map<
+    string,
+    { plugin: VideoPlugin; models: PricingModel[] }
+  >()
   const unassigned: PricingModel[] = []
+  let hasAnyPlugin = false
 
   for (const model of models) {
     const plugin = getVideoPlugin(model, selectedGroup)
+    if (plugin) hasAnyPlugin = true
+
+    if (model.recommended) {
+      recommendedModels.push(model)
+      continue
+    }
+
     if (!plugin) {
       unassigned.push(model)
       continue
@@ -67,22 +80,38 @@ export function getVideoPluginSections(
     if (section) {
       section.models.push(model)
     } else {
-      const name = plugin.name.trim()
-      const title = [...name.toUpperCase()].slice(0, 2).join('')
       sections.set(plugin.key, {
         plugin: {
           key: plugin.key,
-          name,
-          title,
+          name: plugin.name.trim(),
         },
         models: [model],
       })
     }
   }
 
-  if (sections.size === 0) return null
+  if (!hasAnyPlugin) return null
 
-  const result = [...sections.values()]
+  const result: VideoPluginSection[] = []
+  if (recommendedModels.length > 0) {
+    result.push({
+      plugin: null,
+      recommended: true,
+      models: recommendedModels,
+    })
+  }
+  let pluginIndex = 0
+  for (const section of sections.values()) {
+    pluginIndex += 1
+    const firstChar = [...section.plugin.name.toUpperCase()][0] ?? ''
+    result.push({
+      plugin: {
+        ...section.plugin,
+        title: `${pluginIndex}-${firstChar}`,
+      },
+      models: section.models,
+    })
+  }
   if (unassigned.length > 0) result.push({ plugin: null, models: unassigned })
   return result
 }

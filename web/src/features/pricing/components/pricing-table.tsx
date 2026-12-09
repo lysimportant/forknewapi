@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { Row } from '@tanstack/react-table'
+import { ThumbsUp } from 'lucide-react'
 import { Fragment, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -26,6 +27,7 @@ import {
   useDataTable,
 } from '@/components/data-table'
 import { TableCell, TableRow } from '@/components/ui/table'
+import { cn } from '@/lib/utils'
 
 import { DEFAULT_TOKEN_UNIT } from '../constants'
 import { useInfiniteModels } from '../hooks/use-infinite-models'
@@ -144,13 +146,36 @@ export function PricingTable(props: PricingTableProps) {
           return (
             <Fragment key={groupedRows ? row.original.model_name : row.id}>
               {section && (
-                <TableRow className='bg-muted/40 h-9!'>
+                <TableRow
+                  className={cn(
+                    'bg-muted/40 h-9!',
+                    section.recommended && 'bg-amber-50/80 dark:bg-amber-950/30'
+                  )}
+                >
                   <TableCell colSpan={table.getVisibleLeafColumns().length}>
                     <h2
-                      className='font-semibold'
-                      aria-label={section.plugin?.name}
+                      className={cn(
+                        'font-semibold',
+                        section.recommended &&
+                          'flex items-center gap-1.5 text-amber-700 dark:text-amber-300'
+                      )}
+                      aria-label={
+                        section.recommended
+                          ? t('Priority Recommended')
+                          : section.plugin?.name
+                      }
                     >
-                      {section.plugin?.title ?? t('Other')}
+                      {section.recommended ? (
+                        <>
+                          <ThumbsUp
+                            aria-hidden
+                            className='size-3.5 fill-current'
+                          />
+                          {t('Priority Recommended')}
+                        </>
+                      ) : (
+                        (section.plugin?.title ?? t('Other'))
+                      )}
                     </h2>
                   </TableCell>
                 </TableRow>
@@ -158,7 +183,10 @@ export function PricingTable(props: PricingTableProps) {
               <DataTableRow
                 row={row}
                 cellRenderColumns={columns}
-                className='hover:bg-muted/30 cursor-pointer transition-colors'
+                className={cn(
+                  'hover:bg-muted/30 cursor-pointer transition-colors',
+                  row.original.recommended && 'bg-amber-50/50 dark:bg-amber-950/20'
+                )}
                 onClick={() => handleRowClick(row.original)}
               />
             </Fragment>
