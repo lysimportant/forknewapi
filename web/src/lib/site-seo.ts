@@ -30,6 +30,7 @@ export type SiteSEOLink = {
 export type SiteSEOPage = {
   title: string
   description: string
+  keywords?: string
   heading: string
   paragraphs: string[]
   links: SiteSEOLink[]
@@ -40,6 +41,7 @@ export type SiteSEOManifest = {
   origin: string
   siteName: string
   description: string
+  keywords?: string
   image: string
   imageAlt: string
   pages: Record<string, SiteSEOPage>
@@ -49,6 +51,7 @@ export type SiteSEOManifest = {
 export type ResolvedSiteSEO = {
   title: string
   description: string
+  keywords: string | null
   robots: 'index, follow' | 'noindex, nofollow'
   canonical: string | null
   image: string
@@ -113,6 +116,7 @@ export function resolveSiteSEO(
     return {
       title: privateTitle?.trim() || SITE_SEO_MANIFEST.siteName,
       description: SITE_SEO_MANIFEST.description,
+      keywords: null,
       robots: 'noindex, nofollow',
       canonical: null,
       image,
@@ -132,8 +136,11 @@ export function resolveSiteSEO(
   const description = useNeutralContentMetadata
     ? SITE_SEO_MANIFEST.description
     : page.description
+  const keywords = useNeutralContentMetadata
+    ? (SITE_SEO_MANIFEST.keywords ?? null)
+    : (page.keywords ?? SITE_SEO_MANIFEST.keywords ?? null)
   const canonical = `${SITE_SEO_MANIFEST.origin}${routePath}`
-  const schema = {
+  const schema: Record<string, unknown> = {
     '@context': 'https://schema.org',
     '@type': resolveSchemaType(routePath),
     name: title,
@@ -150,10 +157,14 @@ export function resolveSiteSEO(
       url: `${SITE_SEO_MANIFEST.origin}/`,
     },
   }
+  if (routePath === '/') {
+    schema.alternateName = ['ManSuiAI API 中转站', 'ManSuiAI AI 聚合平台']
+  }
 
   return {
     title,
     description,
+    keywords,
     robots: 'index, follow',
     canonical,
     image,
@@ -259,6 +270,7 @@ function removePublicMetadata(documentRoot: Document): void {
     removeMeta(documentRoot, 'property', property)
   }
   for (const name of [
+    'keywords',
     'twitter:card',
     'twitter:title',
     'twitter:description',
@@ -323,6 +335,11 @@ export function applySiteSEO(
     return
   }
 
+  if (resolved.keywords) {
+    setMeta(documentRoot, 'name', 'keywords', resolved.keywords)
+  } else {
+    removeMeta(documentRoot, 'name', 'keywords')
+  }
   setCanonical(documentRoot, resolved.canonical)
   setMeta(documentRoot, 'property', 'og:type', 'website')
   setMeta(documentRoot, 'property', 'og:site_name', resolved.siteName)

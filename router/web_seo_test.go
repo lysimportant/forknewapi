@@ -86,6 +86,9 @@ func TestWebSEOFilesUseCanonicalOriginAndPublicPricingGuard(t *testing.T) {
 	assert.Equal(t, "application/xml; charset=utf-8", sitemap.Header().Get("Content-Type"))
 	assert.Contains(t, sitemap.Body.String(), "<loc>https://api.lolicon.beer/</loc>")
 	assert.Contains(t, sitemap.Body.String(), "<loc>https://api.lolicon.beer/about</loc>")
+	assert.Contains(t, sitemap.Body.String(), "<lastmod>"+sitemapLastMod+"</lastmod>")
+	assert.Contains(t, sitemap.Body.String(), "<priority>1.0</priority>")
+	assert.Contains(t, sitemap.Body.String(), "<priority>0.8</priority>")
 	assert.NotContains(t, sitemap.Body.String(), "/pricing</loc>")
 	assert.NotContains(t, sitemap.Body.String(), "attacker.invalid")
 }
@@ -153,6 +156,9 @@ func TestPublicWebRouteInjectsEscapedMetadataAndSemanticContent(t *testing.T) {
 	require.Equal(t, http.StatusOK, response.Code)
 	body := response.Body.String()
 	assert.Contains(t, body, "<title>ManSuiAI - AI 聚合平台</title>")
+	assert.Contains(t, body, `<meta name="keywords" content="`+defaultSiteKeywords+`" />`)
+	assert.Contains(t, body, `<meta name="baidu-site-verification" content="codeva-hc3Kov0r4k" />`)
+	assert.Contains(t, body, `"alternateName":["ManSuiAI API 中转站","ManSuiAI AI 聚合平台"]`)
 	assert.Contains(t, body, `<link rel="canonical" href="https://api.lolicon.beer/" />`)
 	assert.Contains(t, body, `<meta property="og:image" content="https://api.lolicon.beer/mansui-social.png" />`)
 	assert.Contains(t, body, `<meta property="og:locale" content="zh_CN" />`)
@@ -303,6 +309,8 @@ func TestPrivateUnknownAndValidDeepWebRoutes(t *testing.T) {
 	assert.Equal(t, "noindex, nofollow", privatePage.Header().Get("X-Robots-Tag"))
 	assert.Contains(t, privatePage.Body.String(), `<meta name="robots" content="noindex, nofollow" />`)
 	assert.Contains(t, privatePage.Body.String(), "<title>"+defaultSiteTitle+"</title>")
+	assert.NotContains(t, privatePage.Body.String(), `name="keywords"`)
+	assert.NotContains(t, privatePage.Body.String(), `name="baidu-site-verification"`)
 	assert.NotContains(t, privatePage.Body.String(), `rel="canonical"`)
 	assert.NotContains(t, privatePage.Body.String(), "must stay private")
 

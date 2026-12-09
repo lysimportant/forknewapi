@@ -1,17 +1,19 @@
 {
   "origin": "https://api.lolicon.beer",
   "siteName": "ManSuiAI",
-  "description": "ManSuiAI 是面向开发者与创作者的 AI 聚合平台，提供统一 API、AI 图片生成与视频生成入口，连接 Token 市场、创作画布与漫剧制作。",
+  "description": "ManSuiAI 是面向开发者与创作者的 AI 模型聚合与 API 中转平台，提供 OpenAI 兼容统一接口、AI 图片生成与视频生成 API，连接 Token 市场与 LoveTV 创作画布。",
+  "keywords": "ManSuiAI,API中转站,AI API中转,AI模型聚合,OpenAI兼容API,AI图片生成API,AI视频生成API,多模态API网关,大肥鱼",
   "image": "/mansui-social.png",
-  "imageAlt": "ManSuiAI AI 聚合平台与蓝发鲸鱼娘「大肥鱼」，DeepSeek AI 的社区二创娘化形象",
+  "imageAlt": "ManSuiAI AI 模型聚合与 API 中转平台及蓝发鲸鱼娘「大肥鱼」，DeepSeek AI 的社区二创娘化形象",
   "pages": {
     "/": {
-      "title": "ManSuiAI - AI 聚合平台",
-      "description": "ManSuiAI 提供统一 AI API、图片与视频生成，汇聚 H3、Seed 等模型能力，连接 Token 市场与创作画布。站点头像为蓝发鲸鱼娘「大肥鱼」，源自 DeepSeek AI 的社区二创娘化形象。",
-      "heading": "ManSuiAI - AI 聚合平台",
+      "title": "ManSuiAI - AI 模型聚合与 API 中转平台",
+      "description": "ManSuiAI 提供 OpenAI 兼容的统一 AI API 中转与模型聚合服务，支持主流大模型对话、AI 图片生成与 AI 视频生成（汇聚 H3、Seed 等能力），连接 Token 市场与 LoveTV 创作画布。站点头像为蓝发鲸鱼娘「大肥鱼」，源自 DeepSeek AI 的社区二创娘化形象。",
+      "keywords": "ManSuiAI,API中转站,AI API中转,AI模型聚合,OpenAI兼容API,GPT API,Claude API,Gemini API,DeepSeek API,AI视频生成API,H3,Seed,大肥鱼",
+      "heading": "ManSuiAI - AI 模型聚合与 API 中转平台",
       "paragraphs": [
-        "ManSuiAI 为开发者与创作者提供统一 API、AI 图片生成、AI 视频生成和创作画布入口，支持从故事构思到漫剧制作的创作流程。",
-        "探索 H3、Seed 系列等模型能力，在 Token 市场比较模型与价格。实际可用模型和价格以当前模型目录为准。",
+        "ManSuiAI 为开发者与创作者提供 OpenAI 兼容的统一 AI API 中转与模型聚合接口，一站式接入文本对话、AI 图片生成、AI 视频生成与 LoveTV 创作画布。",
+        "探索主流大语言模型及 H3、Seed 系列等多模态能力，在 Token 市场对比模型与实时价格。实际可用模型和价格以当前模型目录为准。",
         "站点使用的蓝发鲸鱼娘头像叫「大肥鱼」，是 DeepSeek AI 的社区二创娘化形象。"
       ],
       "links": [
@@ -21,7 +23,7 @@
         },
         {
           "href": "https://love.lolicon.beer",
-          "label": "打开创作画布"
+          "label": "打开 LoveTV 漫剧创作画布（AI 图片与视频生成）"
         },
         {
           "href": "/about",
@@ -30,12 +32,13 @@
       ]
     },
     "/about": {
-      "title": "关于 ManSuiAI - AI 聚合平台",
-      "description": "了解 ManSuiAI 的统一 AI API、图片与视频生成、创作画布，以及站点头像「大肥鱼」：源自 DeepSeek AI 社区二创的蓝发鲸鱼娘。",
+      "title": "关于 ManSuiAI - AI 模型聚合与 API 中转平台",
+      "description": "了解 ManSuiAI 的统一 AI API 中转与模型聚合服务、AI 图片与视频生成、LoveTV 创作画布，以及站点头像「大肥鱼」：源自 DeepSeek AI 社区二创的蓝发鲸鱼娘。",
+      "keywords": "关于ManSuiAI,AI API中转站,OpenAI兼容接口,AI模型聚合平台,多模态API,LoveTV画布,大肥鱼",
       "heading": "关于 ManSuiAI",
       "paragraphs": [
-        "ManSuiAI 连接 API 接入与视觉创作，让文本、图片和视频工作流汇聚在同一平台。",
-        "H3 与 Seed 系列是平台模型能力的示例；实际可用模型与价格以当前模型目录为准。",
+        "ManSuiAI 连接 OpenAI 兼容 API 中转接入与视觉创作，让大语言模型、AI 图片生成和 AI 视频工作流汇聚在同一平台。",
+        "H3 与 Seed 系列是平台多模态模型能力的示例；实际可用模型与价格以当前模型目录为准。",
         "站点使用的蓝发鲸鱼娘头像叫「大肥鱼」，是 DeepSeek AI 的社区二创娘化形象。"
       ],
       "links": [
@@ -49,17 +52,18 @@
         },
         {
           "href": "https://love.lolicon.beer",
-          "label": "前往创作画布"
+          "label": "前往 LoveTV 多模态创作画布"
         }
       ]
     },
     "/pricing": {
-      "title": "ManSuiAI 模型与价格 - AI 聚合平台",
-      "description": "查看 ManSuiAI 当前公开的 AI 模型目录与价格，比较文本、图片生成和视频生成能力，为 API 接入与创作选择模型。",
+      "title": "ManSuiAI 模型与价格 - AI 模型聚合与 API 中转平台",
+      "description": "查看 ManSuiAI 当前公开的 AI API 模型目录与实时价格，比较文本对话、AI 图片生成和 AI 视频生成接口计费，为 API 中转接入与创作选择模型。",
+      "keywords": "ManSuiAI价格,AI API价格,API中转站价格,大模型API报价,AI图片生成API价格,AI视频生成API价格",
       "heading": "ManSuiAI 模型与价格",
       "paragraphs": [
-        "在当前公开目录中比较文本、图片和视频模型的能力与价格信息。",
-        "按创作需求选择模型；模型是否可用以及最终计费以页面实时信息为准。"
+        "在当前公开目录中比较文本对话、AI 图片和 AI 视频模型的能力与实时计费信息。",
+        "按开发接入或创作需求选择模型；模型是否可用以及最终计费以页面实时信息为准。"
       ],
       "links": [
         {
@@ -69,6 +73,10 @@
         {
           "href": "/about",
           "label": "了解平台"
+        },
+        {
+          "href": "https://love.lolicon.beer",
+          "label": "使用 LoveTV 漫剧画布直连生图与生视频"
         }
       ]
     }

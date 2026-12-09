@@ -30,8 +30,9 @@ export function ManjuCanvasLeftBanner() {
       href={MANJU_CANVAS_URL}
       target='_blank'
       rel='noopener noreferrer'
-      aria-label={`${t('Manju Canvas')} - ${MANJU_CANVAS_URL}`}
-      className='group relative block w-full overflow-hidden rounded-2xl border border-sky-200/80 bg-gradient-to-br from-white/90 via-sky-50/75 to-indigo-50/80 p-4 text-left shadow-sm backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-400/80 hover:shadow-md dark:border-sky-500/25 dark:from-card/90 dark:via-sky-950/35 dark:to-indigo-950/40 dark:hover:border-sky-400/50'
+      title='LoveTV 漫剧画布 - AI 图片与视频多模态创作画布'
+      aria-label={`LoveTV ${t('Manju Canvas')} - ${MANJU_CANVAS_URL}`}
+      className='group dark:from-card/90 relative block w-full overflow-hidden rounded-2xl border border-sky-200/80 bg-gradient-to-br from-white/90 via-sky-50/75 to-indigo-50/80 p-4 text-left shadow-sm backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-400/80 hover:shadow-md dark:border-sky-500/25 dark:via-sky-950/35 dark:to-indigo-950/40 dark:hover:border-sky-400/50'
     >
       <div
         aria-hidden
@@ -54,7 +55,7 @@ export function ManjuCanvasLeftBanner() {
             {t('Manju Canvas')}
           </div>
           <div className='text-muted-foreground truncate text-[11px]'>
-            love.lolicon.beer
+            LoveTV · love.lolicon.beer
           </div>
         </div>
       </div>
@@ -90,8 +91,9 @@ export function ManjuCanvasRightBanner() {
       href={MANJU_CANVAS_URL}
       target='_blank'
       rel='noopener noreferrer'
-      aria-label={`${t('Manju Canvas')} - ${MANJU_CANVAS_URL}`}
-      className='group relative block w-[252px] overflow-hidden rounded-2xl border border-amber-200/85 bg-gradient-to-br from-white/90 via-amber-50/60 to-orange-50/75 p-4 text-left shadow-sm backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-400/80 hover:shadow-md dark:border-amber-500/25 dark:from-card/90 dark:via-amber-950/30 dark:to-orange-950/35 dark:hover:border-amber-400/50'
+      title='LoveTV 漫剧画布 - AI 图片与视频多模态创作画布'
+      aria-label={`LoveTV ${t('Manju Canvas')} - ${MANJU_CANVAS_URL}`}
+      className='group dark:from-card/90 relative block w-[252px] overflow-hidden rounded-2xl border border-amber-200/85 bg-gradient-to-br from-white/90 via-amber-50/60 to-orange-50/75 p-4 text-left shadow-sm backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-400/80 hover:shadow-md dark:border-amber-500/25 dark:via-amber-950/30 dark:to-orange-950/35 dark:hover:border-amber-400/50'
     >
       <div
         aria-hidden

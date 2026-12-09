@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/gin-gonic/gin"
@@ -13,21 +14,26 @@ import (
 )
 
 const (
-	canonicalSiteOrigin  = "https://api.lolicon.beer"
-	defaultSiteTitle     = "ManSuiAI - AI 聚合平台"
-	seoHeadBlockStart    = "<!--site-seo-head:start-->"
-	seoHeadBlockEnd      = "<!--site-seo-head:end-->"
-	seoHeadMarker        = "<!--site-seo-head-->"
-	seoContentMarker     = "<!--site-seo-content-->"
-	publicSEOContentID   = "public-seo-content"
-	structuredDataNodeID = "site-jsonld"
+	canonicalSiteOrigin   = "https://api.lolicon.beer"
+	defaultSiteTitle      = "ManSuiAI - AI 模型聚合与 API 中转平台"
+	defaultSiteKeywords   = "ManSuiAI,API中转站,AI API中转,AI模型聚合,OpenAI兼容API,AI图片生成API,AI视频生成API"
+	baiduSiteVerification = "codeva-hc3Kov0r4k"
+	seoHeadBlockStart     = "<!--site-seo-head:start-->"
+	seoHeadBlockEnd       = "<!--site-seo-head:end-->"
+	seoHeadMarker         = "<!--site-seo-head-->"
+	seoContentMarker      = "<!--site-seo-content-->"
+	publicSEOContentID    = "public-seo-content"
+	structuredDataNodeID  = "site-jsonld"
 )
+
+var sitemapLastMod = time.Now().UTC().Format("2006-01-02")
 
 // siteSEOManifest 描述前后端共享的站点级 SEO 配置。
 type siteSEOManifest struct {
 	Origin      string                 `json:"origin"`
 	SiteName    string                 `json:"siteName"`
 	Description string                 `json:"description"`
+	Keywords    string                 `json:"keywords"`
 	Image       string                 `json:"image"`
 	ImageAlt    string                 `json:"imageAlt"`
 	Pages       map[string]siteSEOPage `json:"pages"`
@@ -37,6 +43,7 @@ type siteSEOManifest struct {
 type siteSEOPage struct {
 	Title       string        `json:"title"`
 	Description string        `json:"description"`
+	Keywords    string        `json:"keywords"`
 	Heading     string        `json:"heading"`
 	Paragraphs  []string      `json:"paragraphs"`
 	Links       []siteSEOLink `json:"links"`
@@ -50,20 +57,22 @@ type siteSEOLink struct {
 
 // resolvedSEOPage 保存单次请求最终使用的安全 SEO 输出。
 type resolvedSEOPage struct {
-	SiteName         string
-	Title            string
-	Description      string
-	Canonical        string
-	Image            string
-	ImageAlt         string
-	KnownSocialImage bool
-	Heading          string
-	Paragraphs       []string
-	Links            []siteSEOLink
-	JSONLD           template.JS
-	Index            bool
-	ShowContent      bool
-	HomeMode         string
+	SiteName              string
+	Title                 string
+	Description           string
+	Keywords              string
+	Canonical             string
+	Image                 string
+	ImageAlt              string
+	KnownSocialImage      bool
+	Heading               string
+	Paragraphs            []string
+	Links                 []siteSEOLink
+	JSONLD                template.JS
+	BaiduSiteVerification string
+	Index                 bool
+	ShowContent           bool
+	HomeMode              string
 }
 
 // seoHeadTemplate 生成公开页完整元数据或私有页 noindex 标记。
@@ -71,6 +80,8 @@ var seoHeadTemplate = template.Must(template.New("site-seo-head").Parse(
 	"<title>{{.Title}}</title>\n" +
 		"<meta name=\"title\" content=\"{{.Title}}\" />\n" +
 		"<meta name=\"description\" content=\"{{.Description}}\" />\n" +
+		"{{if .Keywords}}<meta name=\"keywords\" content=\"{{.Keywords}}\" />\n{{end}}" +
+		"{{if .BaiduSiteVerification}}<meta name=\"baidu-site-verification\" content=\"{{.BaiduSiteVerification}}\" />\n{{end}}" +
 		"{{if .HomeMode}}<meta name=\"mansui-home-mode\" content=\"{{.HomeMode}}\" />\n{{end}}" +
 		"{{if .Index}}<meta name=\"robots\" content=\"index, follow\" />\n" +
 		"<link rel=\"canonical\" href=\"{{.Canonical}}\" />\n" +
@@ -126,6 +137,9 @@ func loadSiteSEOManifest(assets WebAssets) siteSEOManifest {
 	if strings.TrimSpace(configured.Description) != "" {
 		manifest.Description = configured.Description
 	}
+	if strings.TrimSpace(configured.Keywords) != "" {
+		manifest.Keywords = configured.Keywords
+	}
 	if strings.TrimSpace(configured.Image) != "" {
 		// 旧清单指定其他图片但未提供说明时，不套用默认头像的描述。
 		if strings.TrimSpace(configured.ImageAlt) != "" || absoluteSiteURL(configured.Image) != absoluteSiteURL(manifest.Image) {
@@ -148,13 +162,14 @@ func defaultSiteSEOManifest() siteSEOManifest {
 	return siteSEOManifest{
 		Origin:      canonicalSiteOrigin,
 		SiteName:    "ManSuiAI",
-		Description: "ManSuiAI 提供统一的 AI 模型聚合与 API 服务。",
+		Description: "ManSuiAI 提供统一的 AI 模型聚合与 API 中转服务。",
+		Keywords:    defaultSiteKeywords,
 		Image:       "/mansui-social.png",
-		ImageAlt:    "ManSuiAI AI 聚合平台与蓝发鲸鱼娘「大肥鱼」，DeepSeek AI 的社区二创娘化形象",
+		ImageAlt:    "ManSuiAI AI 模型聚合与 API 中转平台及蓝发鲸鱼娘「大肥鱼」，DeepSeek AI 的社区二创娘化形象",
 		Pages: map[string]siteSEOPage{
-			"/":        {Title: defaultSiteTitle, Description: "通过 ManSuiAI 统一访问多种 AI 模型与 API 服务。", Heading: defaultSiteTitle},
-			"/about":   {Title: "关于 ManSuiAI - AI 聚合平台", Description: "了解 ManSuiAI AI 聚合平台及其统一 API 服务。", Heading: "关于 ManSuiAI"},
-			"/pricing": {Title: "ManSuiAI 模型价格 - AI 聚合平台", Description: "查看 ManSuiAI 支持的 AI 模型与公开价格信息。", Heading: "ManSuiAI 模型价格"},
+			"/":        {Title: defaultSiteTitle, Description: "通过 ManSuiAI 统一访问多种 AI 模型与 OpenAI 兼容 API 中转服务。", Keywords: defaultSiteKeywords, Heading: defaultSiteTitle},
+			"/about":   {Title: "关于 ManSuiAI - AI 模型聚合与 API 中转平台", Description: "了解 ManSuiAI AI 模型聚合与统一 API 中转服务。", Keywords: defaultSiteKeywords, Heading: "关于 ManSuiAI"},
+			"/pricing": {Title: "ManSuiAI 模型与价格 - AI 模型聚合与 API 中转平台", Description: "查看 ManSuiAI 支持的 AI 模型与公开价格信息。", Keywords: defaultSiteKeywords, Heading: "ManSuiAI 模型与价格"},
 		},
 	}
 }
@@ -168,7 +183,19 @@ type sitemapURLSet struct {
 
 // sitemapURL 表示 sitemap.xml 中的一个公开页面地址。
 type sitemapURL struct {
-	Location string `xml:"loc"`
+	Location   string `xml:"loc"`
+	LastMod    string `xml:"lastmod,omitempty"`
+	ChangeFreq string `xml:"changefreq,omitempty"`
+	Priority   string `xml:"priority,omitempty"`
+}
+
+var sitemapRouteMeta = map[string]struct {
+	changeFreq string
+	priority   string
+}{
+	"/":        {changeFreq: "weekly", priority: "1.0"},
+	"/about":   {changeFreq: "monthly", priority: "0.8"},
+	"/pricing": {changeFreq: "daily", priority: "0.9"},
 }
 
 // serveWebSEOFiles 提供规范域名固定的 robots.txt 与动态公开页面 sitemap。
@@ -190,7 +217,13 @@ func serveWebSEOFiles(manifest siteSEOManifest) gin.HandlerFunc {
 			urls := make([]sitemapURL, 0, len(paths))
 			for _, routePath := range paths {
 				if _, exists := manifest.Pages[routePath]; exists {
-					urls = append(urls, sitemapURL{Location: canonicalSiteOrigin + routePath})
+					meta := sitemapRouteMeta[routePath]
+					urls = append(urls, sitemapURL{
+						Location:   canonicalSiteOrigin + routePath,
+						LastMod:    sitemapLastMod,
+						ChangeFreq: meta.changeFreq,
+						Priority:   meta.priority,
+					})
 				}
 			}
 			body, err := xml.MarshalIndent(sitemapURLSet{Xmlns: "http://www.sitemaps.org/schemas/sitemap/0.9", URLs: urls}, "", "  ")
@@ -289,6 +322,7 @@ func resolveSEOPage(manifest siteSEOManifest, requestPath string, knownRoute boo
 
 	customContent := hasCustomPublicContent(routePath)
 	if customContent {
+		resolved.Keywords = manifest.Keywords
 		resolved.Heading = manifest.SiteName
 		resolved.Paragraphs = []string{manifest.Description}
 		resolved.Links = []siteSEOLink{
@@ -302,6 +336,7 @@ func resolveSEOPage(manifest siteSEOManifest, requestPath string, knownRoute boo
 	} else {
 		resolved.Title = fallbackString(page.Title, manifest.SiteName)
 		resolved.Description = fallbackString(page.Description, manifest.Description)
+		resolved.Keywords = fallbackString(page.Keywords, manifest.Keywords)
 		resolved.Heading = page.Heading
 		resolved.Paragraphs = page.Paragraphs
 		resolved.Links = page.Links
@@ -315,6 +350,7 @@ func resolveSEOPage(manifest siteSEOManifest, requestPath string, knownRoute boo
 		}
 	}
 	resolved.Canonical = canonicalSiteOrigin + canonicalRoutePath(routePath)
+	resolved.BaiduSiteVerification = baiduSiteVerification
 	var schemaImage any = resolved.Image
 	if strings.TrimSpace(resolved.ImageAlt) != "" {
 		schemaImage = map[string]any{
@@ -323,7 +359,7 @@ func resolveSEOPage(manifest siteSEOManifest, requestPath string, knownRoute boo
 			"caption": resolved.ImageAlt,
 		}
 	}
-	jsonLD, err := common.Marshal(map[string]any{
+	schemaPayload := map[string]any{
 		"@context":    "https://schema.org",
 		"@type":       schemaTypeForPath(routePath),
 		"name":        resolved.Title,
@@ -335,7 +371,11 @@ func resolveSEOPage(manifest siteSEOManifest, requestPath string, knownRoute boo
 			"name":  manifest.SiteName,
 			"url":   canonicalSiteOrigin + "/",
 		},
-	})
+	}
+	if routePath == "/" {
+		schemaPayload["alternateName"] = []string{"ManSuiAI API 中转站", "ManSuiAI AI 聚合平台"}
+	}
+	jsonLD, err := common.Marshal(schemaPayload)
 	if err == nil {
 		resolved.JSONLD = template.JS(jsonLD)
 	}
@@ -502,7 +542,7 @@ func isStaticSEOHeadNode(node *html.Node) bool {
 	case "meta":
 		name := strings.ToLower(htmlAttribute(node, "name"))
 		property := strings.ToLower(htmlAttribute(node, "property"))
-		return name == "title" || name == "description" || name == "robots" || name == "mansui-home-mode" || strings.HasPrefix(name, "twitter:") || strings.HasPrefix(property, "og:")
+		return name == "title" || name == "description" || name == "keywords" || name == "robots" || name == "mansui-home-mode" || name == "baidu-site-verification" || strings.HasPrefix(name, "twitter:") || strings.HasPrefix(property, "og:")
 	case "link":
 		for rel := range strings.FieldsSeq(strings.ToLower(htmlAttribute(node, "rel"))) {
 			if rel == "canonical" {

@@ -66,8 +66,12 @@ afterEach(() => {
 it('SPA 公开页导航会替换唯一元数据、规范链接和结构化数据', () => {
   applySiteSEO(document, '/', 'zhCN', DEFAULT_SYSTEM_NAME)
 
-  expect(document.title).toBe('ManSuiAI - AI 聚合平台')
+  expect(document.title).toBe('ManSuiAI - AI 模型聚合与 API 中转平台')
   expect(document.documentElement.lang).toBe('zh-CN')
+  expect(document.querySelector('meta[name="keywords"]')).toHaveAttribute(
+    'content',
+    expect.stringContaining('API中转站')
+  )
   expect(document.querySelector('link[rel="canonical"]')).toHaveAttribute(
     'href',
     'https://api.lolicon.beer/'
@@ -79,7 +83,7 @@ it('SPA 公开页导航会替换唯一元数据、规范链接和结构化数据
 
   applySiteSEO(document, '/about/', 'ja', DEFAULT_SYSTEM_NAME)
 
-  expect(document.title).toBe('关于 ManSuiAI - AI 聚合平台')
+  expect(document.title).toBe('关于 ManSuiAI - AI 模型聚合与 API 中转平台')
   expect(document.documentElement.lang).toBe('ja')
   expect(document.querySelector('link[rel="canonical"]')).toHaveAttribute(
     'href',
@@ -126,6 +130,7 @@ it('私有页和非公开价格页会 noindex 并清除上一公开页元数据'
     'noindex, nofollow'
   )
   expect(document.querySelector('link[rel="canonical"]')).toBeNull()
+  expect(document.querySelector('meta[name="keywords"]')).toBeNull()
   expect(document.querySelector('meta[property^="og:"]')).toBeNull()
   expect(document.querySelector('meta[name^="twitter:"]')).toBeNull()
   expect(document.querySelector('#site-jsonld')).toBeNull()
