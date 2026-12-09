@@ -20,7 +20,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useStatus } from '@/hooks/use-status'
-import { DEFAULT_DOCS_LINK } from '@/lib/constants'
+import { DEFAULT_DOCS_LINK, MANJU_CANVAS_URL } from '@/lib/constants'
 import { parseHeaderNavModulesFromStatus } from '@/lib/nav-modules'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -100,6 +100,13 @@ export function useTopNavLinks(): TopNavLink[] {
   if (modules?.about !== false) {
     links.push({ title: t('About'), href: '/about' })
   }
+
+  // 漫剧画布外链入口
+  links.push({
+    title: t('Manju Canvas'),
+    href: MANJU_CANVAS_URL,
+    external: true,
+  })
 
   return links
 }

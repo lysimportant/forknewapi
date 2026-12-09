@@ -54,6 +54,9 @@ export function normalizeSystemLogo(value?: string | null): string {
 // 与后端 general_setting.docs_link 的默认值保持一致，避免空值产生死链
 export const DEFAULT_DOCS_LINK = 'https://docs.newapi.pro'
 
+/** 漫剧画布外链地址。 */
+export const MANJU_CANVAS_URL = 'https://love.lolicon.beer'
+
 // LocalStorage Keys
 export const STORAGE_KEYS = {
   SYSTEM_NAME: 'system_name',

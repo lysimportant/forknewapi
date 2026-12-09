@@ -36,6 +36,8 @@ import {
   PricingToolbar,
   ModelCardGrid,
   ModelDetailsDrawer,
+  ManjuCanvasLeftBanner,
+  ManjuCanvasRightBanner,
 } from './components'
 import { updateRecommendedModel } from './api'
 import type { PricingData } from './types'
@@ -269,30 +271,38 @@ export function Pricing() {
           }}
         />
         <PageTransition className='relative mx-auto w-full max-w-[1800px] px-3 pt-16 pb-8 sm:px-6 sm:pt-20 sm:pb-10 xl:px-8'>
-          <header className='mx-auto mb-5 max-w-3xl pt-5 text-center sm:mb-10 sm:pt-10'>
-            <h1 className='text-[clamp(2rem,5.5vw,3.5rem)] leading-[1.15] font-bold tracking-tight'>
-              {t('Model Square')}
-            </h1>
-            <p className='text-muted-foreground/80 mt-3 text-sm sm:mt-4 sm:text-base'>
-              {t('This site currently has {{count}} models enabled', {
-                count: visibleModels.length,
-              })}
-            </p>
-            <p className='text-muted-foreground/60 mx-auto mt-2 max-w-2xl text-xs leading-relaxed sm:text-sm'>
-              {t(
-                'Discover curated AI models, compare pricing and capabilities, and choose the right model for every scenario.'
-              )}
-            </p>
-            <SearchBar
-              value={searchInput}
-              onChange={setSearchInput}
-              onClear={clearSearch}
-              placeholder={t(
-                'Search model name, provider, endpoint, or tag...'
-              )}
-              className='mx-auto mt-4 max-w-2xl sm:mt-6'
-            />
-          </header>
+          <div className='mb-5 pt-5 sm:mb-10 sm:pt-10 xl:grid xl:grid-cols-[340px_minmax(0,1fr)_340px] xl:items-center xl:gap-6'>
+            <div className='hidden xl:block'>
+              <ManjuCanvasLeftBanner />
+            </div>
+            <header className='mx-auto w-full max-w-3xl text-center'>
+              <h1 className='text-[clamp(2rem,5.5vw,3.5rem)] leading-[1.15] font-bold tracking-tight'>
+                {t('Model Square')}
+              </h1>
+              <p className='text-muted-foreground/80 mt-3 text-sm sm:mt-4 sm:text-base'>
+                {t('This site currently has {{count}} models enabled', {
+                  count: visibleModels.length,
+                })}
+              </p>
+              <p className='text-muted-foreground/60 mx-auto mt-2 max-w-2xl text-xs leading-relaxed sm:text-sm'>
+                {t(
+                  'Discover curated AI models, compare pricing and capabilities, and choose the right model for every scenario.'
+                )}
+              </p>
+              <SearchBar
+                value={searchInput}
+                onChange={setSearchInput}
+                onClear={clearSearch}
+                placeholder={t(
+                  'Search model name, provider, endpoint, or tag...'
+                )}
+                className='mx-auto mt-4 max-w-2xl sm:mt-6'
+              />
+            </header>
+            <div className='hidden xl:flex xl:justify-end'>
+              <ManjuCanvasRightBanner />
+            </div>
+          </div>
 
           <div className='grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)]'>
             <PricingSidebar

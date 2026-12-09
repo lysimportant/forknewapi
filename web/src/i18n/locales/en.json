@@ -7684,6 +7684,15 @@
     "Remove recommendation": "Remove recommendation",
     "Model pinned as recommended": "Model pinned as recommended",
     "Model recommendation removed": "Model recommendation removed",
-    "Failed to update model recommendation": "Failed to update model recommendation"
+    "Failed to update model recommendation": "Failed to update model recommendation",
+    "Manju Canvas": "Manju Canvas",
+    "Manju Canvas Official Studio": "Featured · Multimodal Studio",
+    "Manju Canvas Left Desc": "Node-based infinite canvas for storyboards, consistent character images, and direct video generation using site models.",
+    "Manju Canvas Tag Storyboard": "Storyboards",
+    "Manju Canvas Tag Direct": "Direct Models",
+    "Open Canvas": "Open Canvas",
+    "Manju Canvas Badge": "Direct",
+    "Manju Canvas Right Desc": "Launch directly with site models for multi-reference image & video creation.",
+    "Try Manju Canvas": "Open Manju Canvas"
   }
 }

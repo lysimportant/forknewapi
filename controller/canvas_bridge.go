@@ -45,7 +45,8 @@ type canvasCatalogModel struct {
 	UnavailableReason string         `json:"unavailable_reason,omitempty"`
 	PricingVersion    string         `json:"pricing_version"`
 	Recommended       bool           `json:"recommended,omitempty"`
-	RecommendedOrder  *int           `json:"recommended_order,omitempty"`
+	RecommendedOrder  *int                  `json:"recommended_order,omitempty"`
+	PricingSummary    *canvasPricingSummary `json:"pricing_summary,omitempty"`
 }
 
 // canvasEstimateRequest 接受合同、标量参数和无 URL 的媒体描述；不接收凭据或计费表达式。
@@ -747,6 +748,8 @@ func GetCanvasCatalog(c *gin.Context) {
 			})
 			if !item.Available {
 				item.UnavailableReason = "missing_pricing"
+			} else {
+				item.PricingSummary = buildCanvasPricingSummary(name, profile, groups.userGroup, meta, candidates)
 			}
 		}
 		models = append(models, item)

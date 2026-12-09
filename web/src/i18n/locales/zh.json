@@ -7684,6 +7684,15 @@
     "Remove recommendation": "取消推荐置顶",
     "Model pinned as recommended": "已设为优先推荐并置顶",
     "Model recommendation removed": "已取消优先推荐",
-    "Failed to update model recommendation": "更新推荐状态失败"
+    "Failed to update model recommendation": "更新推荐状态失败",
+    "Manju Canvas": "漫剧画布",
+    "Manju Canvas Official Studio": "官方推荐 · 多模态创作台",
+    "Manju Canvas Left Desc": "节点式无限画布，支持分镜剧本、角色一致生图与视频生成，直连本站全部热门模型一站成片。",
+    "Manju Canvas Tag Storyboard": "分镜出片",
+    "Manju Canvas Tag Direct": "直连本站模型",
+    "Open Canvas": "进入画布",
+    "Manju Canvas Badge": "直连本站",
+    "Manju Canvas Right Desc": "免配置直连本站模型，多图参考与视频批量创作更快更稳。",
+    "Try Manju Canvas": "立即打开画布"
   }
 }

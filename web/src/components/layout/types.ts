@@ -34,6 +34,8 @@ type BaseNavItem = {
    * `useSidebarView`). Route-level guards still enforce access independently.
    */
   requiredRole?: number
+  /** 是否作为外部链接在新标签页打开。 */
+  external?: boolean
 }
 
 /**
