@@ -261,10 +261,15 @@ func canvasAuthorizedModels(c *gin.Context) (modelListGroups, map[string][]canva
 				candidate.PluginManaged = true
 				candidate.Plugin, _ = generation.Get(channelSetting.TaskPluginKey)
 			} else {
-				candidate.Plugin, _ = generation.GetByChannelType(channel.Type)
-				candidate.PluginManaged = candidate.Plugin != nil && (slices.Contains(candidate.Plugin.Meta.Models, ability.Model) || slices.Contains(candidate.Plugin.Meta.Models, candidate.UpstreamModel))
-				if candidate.Plugin != nil && !slices.Contains(candidate.Plugin.Meta.Models, candidate.UpstreamModel) {
-					candidate.Plugin = nil
+				for _, plugin := range generation.PluginsByChannelType(channel.Type) {
+					if slices.Contains(plugin.Meta.Models, candidate.UpstreamModel) {
+						candidate.Plugin = plugin
+						candidate.PluginManaged = true
+						break
+					}
+					if slices.Contains(plugin.Meta.Models, ability.Model) {
+						candidate.PluginManaged = true
+					}
 				}
 			}
 			byModel[ability.Model] = append(byModel[ability.Model], candidate)
@@ -567,7 +572,7 @@ func (candidate canvasCandidate) usageValidationSchema() map[string]jsplugin.Usa
 // priced 判断该路由是否具有宿主可执行的计费配置，不把自用模式的隐式默认值当成已定价。
 func (candidate canvasCandidate) priced(name string) bool {
 	if candidate.Plugin != nil {
-		if expression, exists := billing_setting.ResolveTaskBillingExpr(candidate.Plugin.Meta.Key, name, candidate.UpstreamModel); exists {
+		if expression, _, exists := billing_setting.ResolveTaskBillingExpr(candidate.Plugin.Meta.Key, name, candidate.UpstreamModel); exists {
 			return billing_setting.TaskExprCompatible(expression, candidate.usageValidationSchema())
 		}
 	} else {
@@ -972,7 +977,7 @@ func (candidate canvasCandidate) estimateQuota(c *gin.Context, groups modelListG
 		adaptor := taskplugin.New(plugin)
 		adaptor.Init(info)
 		// 不提供渠道密钥；OAuth 插件会在凭据解析阶段退出，预估不会申请令牌。
-		expression, exists := billing_setting.ResolveTaskBillingExpr(plugin.Meta.Key, request.Model, candidate.UpstreamModel)
+		expression, _, exists := billing_setting.ResolveTaskBillingExpr(plugin.Meta.Key, request.Model, candidate.UpstreamModel)
 		if exists || billing_setting.GetBillingMode(request.Model) == billing_setting.BillingModeTieredExpr {
 			if !exists || !billing_setting.TaskExprCompatible(expression, candidate.usageValidationSchema()) {
 				return 0, &canvasEstimateFailure{http.StatusUnprocessableEntity, "missing_pricing", "当前插件缺少可执行的价格配置，请联系管理员"}

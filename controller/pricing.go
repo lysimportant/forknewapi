@@ -4,11 +4,14 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
@@ -26,25 +29,26 @@ func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string
 
 	filtered := make([]model.Pricing, 0, len(pricing))
 	for _, item := range pricing {
-		item.EnableGroup = slices.DeleteFunc(slices.Clone(item.EnableGroup), func(group string) bool {
-			return !service.IsGroupVisible(group, role)
-		})
-		if len(item.VideoPlugins) > 0 {
-			item.VideoPlugins = maps.Clone(item.VideoPlugins)
-			maps.DeleteFunc(item.VideoPlugins, func(group string, _ []model.PricingVideoPlugin) bool {
-				_, usable := usableGroup[group]
-				return !usable || !slices.Contains(item.EnableGroup, group)
-			})
-		}
-		if common.StringsContains(item.EnableGroup, "all") {
-			filtered = append(filtered, item)
-			continue
-		}
+		// The pricing cache is shared by all viewers.
+		groups := make([]string, 0, len(item.EnableGroup))
 		for _, group := range item.EnableGroup {
-			if _, ok := usableGroup[group]; ok {
-				filtered = append(filtered, item)
-				break
+			if !service.IsGroupVisible(group, role) {
+				continue
 			}
+			if _, ok := usableGroup[group]; ok || group == "all" {
+				groups = append(groups, group)
+			}
+		}
+		if len(groups) > 0 {
+			item.EnableGroup = groups
+			if len(item.VideoPlugins) > 0 {
+				item.VideoPlugins = maps.Clone(item.VideoPlugins)
+				maps.DeleteFunc(item.VideoPlugins, func(group string, _ []model.PricingVideoPlugin) bool {
+					_, usable := usableGroup[group]
+					return !usable || !slices.Contains(item.EnableGroup, group)
+				})
+			}
+			filtered = append(filtered, item)
 		}
 	}
 	return filtered
@@ -52,40 +56,35 @@ func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string
 
 // GetPricing 返回调用者可见的模型、分组倍率与自动分组目录；角色来自认证中间件。
 func GetPricing(c *gin.Context) {
-	pricing := model.GetPricing()
-	userId, exists := c.Get("id")
-	usableGroup := map[string]string{}
-	groupRatio := map[string]float64{}
-	maps.Copy(groupRatio, ratio_setting.GetGroupRatioCopy())
-	var group string
-	if exists {
-		user, err := model.GetUserCache(userId.(int))
-		if err == nil {
-			group = user.Group
-			for g := range groupRatio {
-				ratio, ok := ratio_setting.GetGroupGroupRatio(group, g)
-				if ok {
-					groupRatio[g] = ratio
-				}
+	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+	if userGroup == "" {
+		if userId, exists := c.Get("id"); exists {
+			if user, err := model.GetUserCache(userId.(int)); err == nil {
+				userGroup = user.Group
 			}
 		}
 	}
-
-	usableGroup = service.GetUserUsableGroups(group)
+	usableGroup := service.GetUserUsableGroups(userGroup)
 	role := c.GetInt("role")
 	for name := range usableGroup {
 		if !service.IsGroupVisible(name, role) {
 			delete(usableGroup, name)
 		}
 	}
-	pricing = filterPricingByUsableGroups(pricing, usableGroup, role)
-	autoGroups := slices.DeleteFunc(service.GetUserAutoGroup(group), func(name string) bool {
+	pricing := filterPricingByUsableGroups(model.GetPricing(), usableGroup, role)
+	autoGroups := slices.DeleteFunc(service.GetUserAutoGroup(userGroup), func(name string) bool {
 		return !service.IsGroupVisible(name, role)
 	})
-	// check groupRatio contains usableGroup
-	for group := range ratio_setting.GetGroupRatioCopy() {
+	groupRatio := ratio_setting.GetGroupRatioCopy()
+	for group := range groupRatio {
 		if _, ok := usableGroup[group]; !ok {
 			delete(groupRatio, group)
+			continue
+		}
+		if userGroup != "" {
+			if ratio, ok := ratio_setting.GetGroupGroupRatio(userGroup, group); ok {
+				groupRatio[group] = ratio
+			}
 		}
 	}
 
@@ -98,8 +97,57 @@ func GetPricing(c *gin.Context) {
 		"supported_endpoint": model.GetSupportedEndpointMap(),
 		"auto_groups":        autoGroups,
 		"recommended_models": model.GetRecommendedModels(),
+		"model_order":        service.BuildModelSquareOrder(pricing),
 		"pricing_version":    "a42d372ccf0b5dd13ecf71203521f9d2",
 	})
+}
+
+type modelSquareUsage struct {
+	ModelName  string `json:"model_name"`
+	Icon       string `json:"icon,omitempty"`
+	VendorName string `json:"vendor_name,omitempty"`
+	VendorIcon string `json:"vendor_icon,omitempty"`
+	Requests   int64  `json:"requests"`
+	Tokens     int64  `json:"tokens"`
+}
+
+// GetModelSquareUsage lists every model of the model square, whichever group
+// can see it, with its usage for the order preview.
+func GetModelSquareUsage(c *gin.Context) {
+	days := c.DefaultQuery("days", "7")
+	if err := operation_setting.ValidateModelSquareOption("model_square_setting.sort_days", days); err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, err)
+		return
+	}
+	dayCount, _ := strconv.Atoi(days)
+	totals, err := service.GetModelUsageTotals(dayCount)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	usage := make(map[string]model.ModelUsageTotal, len(totals))
+	for _, total := range totals {
+		usage[total.ModelName] = total
+	}
+	pricing := model.GetPricing()
+	vendors := make(map[int]model.PricingVendor)
+	for _, vendor := range model.GetVendors() {
+		vendors[vendor.ID] = vendor
+	}
+	rows := make([]modelSquareUsage, 0, len(pricing))
+	for _, item := range pricing {
+		vendor := vendors[item.VendorID]
+		total := usage[item.ModelName]
+		rows = append(rows, modelSquareUsage{
+			ModelName:  item.ModelName,
+			Icon:       item.Icon,
+			VendorName: vendor.Name,
+			VendorIcon: vendor.Icon,
+			Requests:   total.Requests,
+			Tokens:     total.Tokens,
+		})
+	}
+	common.ApiSuccess(c, rows)
 }
 
 func ResetModelRatio(c *gin.Context) {

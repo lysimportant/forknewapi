@@ -353,7 +353,7 @@ func buildCanvasPricingSummary(name string, profile canvasProfile, userGroup str
 		}
 		scale := candidatePricingScale(userGroup, candidate.Group)
 		if candidate.Plugin != nil {
-			if expression, exists := billing_setting.ResolveTaskBillingExpr(candidate.Plugin.Meta.Key, name, candidate.UpstreamModel); exists {
+			if expression, _, exists := billing_setting.ResolveTaskBillingExpr(candidate.Plugin.Meta.Key, name, candidate.UpstreamModel); exists {
 				return summarizeTaskExpr(expression, candidate.usageValidationSchema(), scale, note)
 			}
 		}

@@ -23,12 +23,13 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 import { getSystemOptions } from '../api'
 
 /** 缓存系统配置并向 HTTP 层传递取消信号，保存后的回读不会复用旧请求。 */
-export function useSystemOptions() {
+export function useSystemOptions(enabled = true) {
   return useQuery({
     queryKey: ['system-options'],
     queryFn: async ({ signal }) =>
       requireServerSuccess(await getSystemOptions(signal)),
     staleTime: 5 * 60 * 1000,
+    enabled,
   })
 }
 
