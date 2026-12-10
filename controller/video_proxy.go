@@ -22,6 +22,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
@@ -277,27 +278,71 @@ func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.T
 		req.Header.Set(name, value)
 	}
 
-	client = taskMediaRedirectClient(client, proxy, c, clientHeaders, descriptor.Credentialless, trustedOrigin)
+	var crossOriginRedirect bool
+	var redirectHops int
+	client = taskMediaRedirectClient(client, proxy, c, clientHeaders, descriptor.Credentialless, trustedOrigin, 0, func(hops int) {
+		crossOriginRedirect = true
+		redirectHops = hops
+	})
 	clientWithoutBodyTimeout := *client
 	clientWithoutBodyTimeout.Timeout = 0
 	resp, err := doTaskMediaRequest(&clientWithoutBodyTimeout, req, taskMediaResponseHeaderTimeout)
 	if err != nil {
-		if errors.Is(err, errTaskMediaRequestRejected) {
+		return mapTaskMediaRequestError(err)
+	}
+	if crossOriginRedirect {
+		rawLocation := strings.TrimSpace(resp.Header.Get("Location"))
+		baseRespURL := resp.Request.URL
+		_ = resp.Body.Close()
+
+		nextURL, parseErr := baseRespURL.Parse(rawLocation)
+		if rawLocation == "" || parseErr != nil || nextURL == nil ||
+			(nextURL.Scheme != "http" && nextURL.Scheme != "https") ||
+			nextURL.Host == "" || nextURL.User != nil || nextURL.Fragment != "" ||
+			isSelfTaskMediaURL(c, nextURL) || isTaskMediaFallbackLoop(nextURL.String(), task.TaskID) {
 			return &taskMediaProxyError{
 				status: http.StatusBadGateway, code: "artifact_request_rejected",
-				message: "Artifact redirect was rejected", err: err,
+				message: "Artifact redirect was rejected", err: errTaskMediaRequestRejected,
 			}
 		}
-		var netErr net.Error
-		if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout() {
+		if validateErr := validateTaskMediaURL(nextURL.String(), proxy); validateErr != nil {
 			return &taskMediaProxyError{
-				status: http.StatusGatewayTimeout, code: "artifact_upstream_timeout",
-				message: "Artifact upstream request timed out", err: err,
+				status: http.StatusBadGateway, code: "artifact_request_rejected",
+				message: "Artifact redirect was rejected", err: fmt.Errorf("%w: %v", errTaskMediaRequestRejected, validateErr),
 			}
 		}
-		return &taskMediaProxyError{
-			status: http.StatusBadGateway, code: "artifact_upstream_error",
-			message: "Failed to fetch artifact content", err: err,
+
+		// Hand off cross-origin signed media redirects to an untrusted, credentialless
+		// SSRF-protected client so the destination never inherits channel TLS or private-IP trust.
+		externalClient := service.GetSSRFProtectedHTTPClient()
+		if proxy != "" {
+			externalClient, err = service.GetHttpClientWithProxySettings(proxy, dto.ChannelSettings{})
+			if err != nil {
+				return &taskMediaProxyError{
+					status: http.StatusInternalServerError, code: "artifact_internal_error",
+					message: "Failed to create artifact proxy client", err: err,
+				}
+			}
+		}
+		if externalClient == nil {
+			externalClient = http.DefaultClient
+		}
+		externalReq, reqErr := http.NewRequestWithContext(c.Request.Context(), method, nextURL.String(), nil)
+		if reqErr != nil {
+			return &taskMediaProxyError{
+				status: http.StatusInternalServerError, code: "artifact_internal_error",
+				message: "Failed to create artifact request", err: reqErr,
+			}
+		}
+		for name, value := range clientHeaders {
+			externalReq.Header.Set(name, value)
+		}
+		externalClient = taskMediaRedirectClient(externalClient, proxy, c, clientHeaders, true, nil, redirectHops, nil)
+		externalWithoutBodyTimeout := *externalClient
+		externalWithoutBodyTimeout.Timeout = 0
+		resp, err = doTaskMediaRequest(&externalWithoutBodyTimeout, externalReq, taskMediaResponseHeaderTimeout)
+		if err != nil {
+			return mapTaskMediaRequestError(err)
 		}
 	}
 	defer resp.Body.Close()
@@ -506,25 +551,53 @@ func applyTaskMediaRequestHeaders(destination http.Header, headers map[string]st
 	return nil
 }
 
-func taskMediaRedirectClient(base *http.Client, proxy string, c *gin.Context, clientHeaders map[string]string, credentialless bool, trustedOrigin *url.URL) *http.Client {
+func mapTaskMediaRequestError(err error) *taskMediaProxyError {
+	if errors.Is(err, errTaskMediaRequestRejected) {
+		return &taskMediaProxyError{
+			status: http.StatusBadGateway, code: "artifact_request_rejected",
+			message: "Artifact redirect was rejected", err: err,
+		}
+	}
+	var netErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout() {
+		return &taskMediaProxyError{
+			status: http.StatusGatewayTimeout, code: "artifact_upstream_timeout",
+			message: "Artifact upstream request timed out", err: err,
+		}
+	}
+	return &taskMediaProxyError{
+		status: http.StatusBadGateway, code: "artifact_upstream_error",
+		message: "Failed to fetch artifact content", err: err,
+	}
+}
+
+func taskMediaRedirectClient(base *http.Client, proxy string, c *gin.Context, clientHeaders map[string]string, credentialless bool, trustedOrigin *url.URL, priorHops int, onCrossOriginHandoff func(hops int)) *http.Client {
 	cloned := *base
 	cloned.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 10 {
+		if priorHops+len(via) >= 10 {
 			return fmt.Errorf("%w: too many redirects", errTaskMediaRequestRejected)
 		}
 		if req.URL == nil || (req.URL.Scheme != "http" && req.URL.Scheme != "https") ||
 			req.URL.Host == "" || req.URL.User != nil || req.URL.Fragment != "" {
 			return fmt.Errorf("%w: invalid redirect URL", errTaskMediaRequestRejected)
 		}
+		if isSelfTaskMediaURL(c, req.URL) {
+			return fmt.Errorf("%w: proxy loop", errTaskMediaRequestRejected)
+		}
 		if trustedOrigin != nil {
 			if !sameTaskMediaOrigin(trustedOrigin, req.URL) {
+				if !credentialless && (via[0].Method != http.MethodGet && via[0].Method != http.MethodHead ||
+					req.Method != http.MethodGet && req.Method != http.MethodHead) {
+					return fmt.Errorf("%w: credentialed cross-origin redirect requires GET or HEAD", errTaskMediaRequestRejected)
+				}
+				if onCrossOriginHandoff != nil {
+					onCrossOriginHandoff(priorHops + len(via))
+					return http.ErrUseLastResponse
+				}
 				return fmt.Errorf("%w: redirect outside channel origin", errTaskMediaRequestRejected)
 			}
 		} else if err := validateTaskMediaURL(req.URL.String(), proxy); err != nil {
 			return fmt.Errorf("%w: %v", errTaskMediaRequestRejected, err)
-		}
-		if isSelfTaskMediaURL(c, req.URL) {
-			return fmt.Errorf("%w: proxy loop", errTaskMediaRequestRejected)
 		}
 		if len(via) > 0 && !sameTaskMediaOrigin(via[len(via)-1].URL, req.URL) {
 			if !credentialless && (via[0].Method != http.MethodGet && via[0].Method != http.MethodHead ||

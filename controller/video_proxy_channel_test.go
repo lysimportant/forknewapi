@@ -150,32 +150,149 @@ func TestPrivateChannelMediaDoesNotTrustOtherURLs(t *testing.T) {
 	}
 }
 
-func TestPrivateChannelMediaRejectsCrossOriginRedirect(t *testing.T) {
-	task := setupPrivateChannelMediaTest(t)
-	// Even a globally permitted destination must not inherit the channel's trust.
-	system_setting.GetFetchSetting().AllowPrivateIp = true
-	system_setting.GetFetchSetting().AllowedPorts = []string{"1-65535"}
-	var destinationRequests, sourceRequests atomic.Int32
-	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		destinationRequests.Add(1)
-	}))
-	defer destination.Close()
-	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sourceRequests.Add(1)
-		http.Redirect(w, r, destination.URL, http.StatusFound)
-	}))
-	defer source.Close()
-	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", task.ChannelId).Update("base_url", source.URL).Error)
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest(http.MethodGet, "/content", nil)
-	err := proxyTaskMedia(c, task, &relaychannel.TaskContentRequest{
-		URL: source.URL, Method: http.MethodGet, Headers: map[string]string{"Authorization": "Bearer provider-key"},
+func TestPrivateChannelMediaRejectsUntrustedCrossOriginRedirect(t *testing.T) {
+	t.Run("private destination blocked by global SSRF", func(t *testing.T) {
+		task := setupPrivateChannelMediaTest(t)
+		var destinationRequests, sourceRequests atomic.Int32
+		destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			destinationRequests.Add(1)
+		}))
+		defer destination.Close()
+		source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sourceRequests.Add(1)
+			http.Redirect(w, r, destination.URL, http.StatusFound)
+		}))
+		defer source.Close()
+		require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", task.ChannelId).Update("base_url", source.URL).Error)
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/content", nil)
+		err := proxyTaskMedia(c, task, &relaychannel.TaskContentRequest{
+			URL: source.URL, Method: http.MethodGet, Headers: map[string]string{"Authorization": "Bearer provider-key"},
+		})
+		var proxyErr *taskMediaProxyError
+		require.ErrorAs(t, err, &proxyErr)
+		assert.Equal(t, "artifact_request_rejected", proxyErr.code)
+		assert.Equal(t, int32(1), sourceRequests.Load())
+		assert.Zero(t, destinationRequests.Load(), "cross-origin redirect must not inherit private channel SSRF bypass")
 	})
-	var proxyErr *taskMediaProxyError
-	require.ErrorAs(t, err, &proxyErr)
-	assert.Equal(t, "artifact_request_rejected", proxyErr.code)
-	assert.Equal(t, int32(1), sourceRequests.Load())
-	assert.Zero(t, destinationRequests.Load(), "no request or credentials may reach the redirect target")
+
+	t.Run("cross-origin destination does not inherit channel TLS opt-out", func(t *testing.T) {
+		task := setupPrivateChannelMediaTest(t)
+		system_setting.GetFetchSetting().AllowPrivateIp = true
+		system_setting.GetFetchSetting().AllowedPorts = []string{"1-65535"}
+		service.InitHttpClient()
+		var destinationRequests, sourceRequests atomic.Int32
+		destination := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			destinationRequests.Add(1)
+			_, _ = w.Write([]byte("should-not-trust-self-signed"))
+		}))
+		defer destination.Close()
+		source := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sourceRequests.Add(1)
+			http.Redirect(w, r, destination.URL, http.StatusFound)
+		}))
+		defer source.Close()
+		channel, err := model.CacheGetChannel(task.ChannelId)
+		require.NoError(t, err)
+		channel.SetSetting(dto.ChannelSettings{TLSInsecureSkipVerify: true})
+		require.NoError(t, model.DB.Model(channel).Updates(map[string]any{
+			"base_url": source.URL, "setting": channel.Setting,
+		}).Error)
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/content", nil)
+		err = proxyTaskMedia(c, task, &relaychannel.TaskContentRequest{
+			URL: source.URL, Method: http.MethodGet, Headers: map[string]string{"Authorization": "Bearer provider-key"},
+		})
+		var proxyErr *taskMediaProxyError
+		require.ErrorAs(t, err, &proxyErr)
+		assert.Equal(t, "artifact_upstream_error", proxyErr.code)
+		assert.Equal(t, int32(1), sourceRequests.Load())
+		assert.Zero(t, destinationRequests.Load(), "cross-origin redirect must not inherit channel TLSInsecureSkipVerify")
+	})
+
+	t.Run("cross-origin redirect rejects non-read methods", func(t *testing.T) {
+		task := setupPrivateChannelMediaTest(t)
+		system_setting.GetFetchSetting().AllowPrivateIp = true
+		system_setting.GetFetchSetting().AllowedPorts = []string{"1-65535"}
+		service.InitHttpClient()
+		var destinationRequests atomic.Int32
+		destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			destinationRequests.Add(1)
+		}))
+		defer destination.Close()
+		source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, destination.URL, http.StatusTemporaryRedirect)
+		}))
+		defer source.Close()
+		require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", task.ChannelId).Update("base_url", source.URL).Error)
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/content", nil)
+		err := proxyTaskMedia(c, task, &relaychannel.TaskContentRequest{
+			URL: source.URL, Method: http.MethodPost, Body: []byte("payload"),
+			Headers: map[string]string{"Authorization": "Bearer provider-key"},
+		})
+		var proxyErr *taskMediaProxyError
+		require.ErrorAs(t, err, &proxyErr)
+		assert.Equal(t, "artifact_request_rejected", proxyErr.code)
+		assert.Zero(t, destinationRequests.Load())
+	})
+}
+
+func TestChannelMediaFollowsSignedCrossOriginRedirectWithoutCredentials(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		t.Run(method, func(t *testing.T) {
+			task := setupPrivateChannelMediaTest(t)
+			system_setting.GetFetchSetting().AllowPrivateIp = true
+			system_setting.GetFetchSetting().AllowedPorts = []string{"1-65535"}
+			service.InitHttpClient()
+
+			var sourceAuth, destAuth, destAPIKey, destRange, destMethod string
+			destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				destMethod = r.Method
+				destAuth = r.Header.Get("Authorization")
+				destAPIKey = r.Header.Get("X-API-Key")
+				destRange = r.Header.Get("Range")
+				w.Header().Set("Content-Type", "video/mp4")
+				w.Header().Set("Content-Length", "12")
+				w.WriteHeader(http.StatusOK)
+				if r.Method != http.MethodHead {
+					_, _ = w.Write([]byte("signed-video"))
+				}
+			}))
+			defer destination.Close()
+			source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				sourceAuth = r.Header.Get("Authorization")
+				http.Redirect(w, r, destination.URL+"/r2/video.mp4?X-Amz-Signature=sig", http.StatusFound)
+			}))
+			defer source.Close()
+			require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", task.ChannelId).Update("base_url", source.URL).Error)
+
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(method, "/v1/videos/"+task.TaskID+"/content", nil)
+			c.Request.Header.Set("Range", "bytes=0-11")
+			err := proxyTaskMedia(c, task, &relaychannel.TaskContentRequest{
+				URL:    source.URL + "/v1/videos/upstream-id/content",
+				Method: method,
+				Headers: map[string]string{
+					"Authorization": "Bearer provider-key",
+					"X-API-Key":     "provider-key",
+				},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.Equal(t, "Bearer provider-key", sourceAuth)
+			assert.Equal(t, method, destMethod)
+			assert.Empty(t, destAuth, "channel Authorization must never leak to cross-origin signed storage")
+			assert.Empty(t, destAPIKey, "channel API key must never leak to cross-origin signed storage")
+			assert.Equal(t, "bytes=0-11", destRange)
+			if method == http.MethodHead {
+				assert.Empty(t, recorder.Body.String())
+			} else {
+				assert.Equal(t, "signed-video", recorder.Body.String())
+			}
+		})
+	}
 }
 
 func TestPrivateChannelMediaUsesChannelProxy(t *testing.T) {
