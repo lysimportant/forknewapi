@@ -155,6 +155,23 @@ func TestNormalizeLegacyVideoTaskExprCompatibility(t *testing.T) {
 	unspecified := `u("resolution") == "unspecified" ? tier("default", u("seconds") * 0.1) : tier("4k", u("seconds") * 0.4)`
 	assert.Equal(t, `u("resolution") == "720P" ? tier("default", u("seconds") * 0.1) : tier("4k", u("seconds") * 0.4)`, NormalizeLegacyVideoTaskExpr(unspecified, unifiedSchema))
 
+	// Legacy xdfd22-video & klong-video-partner saved expressions also upgrade transparently.
+	xdfdLegacy := `u("video_resolution") == "480p" ? tier("480p", u("count") * 0) : u("video_resolution") == "720p" ? tier("720p", u("count") * 5.5) : tier("4k", u("count") * 10)`
+	xdfdNorm := NormalizeLegacyVideoTaskExpr(xdfdLegacy, unifiedSchema)
+	assert.Contains(t, xdfdNorm, `u("resolution") == "480P"`)
+	assert.Contains(t, xdfdNorm, `u("resolution") == "720P"`)
+	assert.True(t, TaskExprCompatible(xdfdLegacy, unifiedSchema))
+	require.NoError(t, SmokeTestTaskExpr(xdfdLegacy, unifiedSchema))
+
+	klongLegacy := `u("resolution") == "480p" ? tier("480p", u("requests") * 3.5 + u("video_ref_seconds") * 0.13) : u("resolution") == "1088p" ? tier("1080p", u("requests") * 12 + u("video_ref_seconds") * 0.31) : tier("2k", u("resolution") == "1440p" ? u("seconds") * 0.5 : u("seconds") * 0.2)`
+	klongNorm := NormalizeLegacyVideoTaskExpr(klongLegacy, unifiedSchema)
+	assert.Contains(t, klongNorm, `u("count") * 3.5`)
+	assert.Contains(t, klongNorm, `u("input_video_seconds") * 0.13`)
+	assert.Contains(t, klongNorm, `u("resolution") == "1080P"`)
+	assert.Contains(t, klongNorm, `u("resolution") == "2K"`)
+	assert.True(t, TaskExprCompatible(klongLegacy, unifiedSchema))
+	require.NoError(t, SmokeTestTaskExpr(klongLegacy, unifiedSchema))
+
 	// Unconvertible removed keys remain incompatible rather than being silently faked.
 	assert.False(t, TaskExprCompatible(`tier("base", u("tokens") * 0.001)`, unifiedSchema))
 	assert.False(t, TaskExprCompatible(`u("mode") == "text" ? tier("t", u("seconds") * 0.1) : tier("r", u("seconds") * 0.2)`, unifiedSchema))

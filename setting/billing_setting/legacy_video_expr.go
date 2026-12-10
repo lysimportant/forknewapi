@@ -12,13 +12,13 @@ var (
 	unifiedVideoResolutions = []string{"480P", "720P", "768P", "1080P", "2K", "4K"}
 	unifiedVideoNumFields   = []string{"count", "seconds", "input_images", "input_videos", "input_video_seconds", "input_audios"}
 
-	legacyUsageCallRE  = regexp.MustCompile(`u\(\s*(['"])(video_resolution|size|video_count|image_input_count|video_input_count)(['"])\s*\)`)
+	legacyUsageCallRE  = regexp.MustCompile(`u\(\s*(['"])(video_resolution|size|video_count|requests|image_input_count|video_input_count|video_ref_seconds)(['"])\s*\)`)
 	legacyVideoInputRE = regexp.MustCompile(
 		`u\(\s*(['"])video_input(['"])\s*\)\s*(==|!=)\s*(['"])(video|none)(['"])|` +
 			`(['"])(video|none)(['"])\s*(==|!=)\s*u\(\s*(['"])video_input(['"])\s*\)`,
 	)
-	legacyResCmpRightRE = regexp.MustCompile(`(u\(\s*(['"])resolution(['"])\s*\)\s*(?:==|!=)\s*)(['"])(480p|720p|768p|1080p|2k|4k|unspecified)(['"])`)
-	legacyResCmpLeftRE  = regexp.MustCompile(`(['"])(480p|720p|768p|1080p|2k|4k|unspecified)(['"])(\s*(?:==|!=)\s*u\(\s*(['"])resolution(['"])\s*\))`)
+	legacyResCmpRightRE = regexp.MustCompile(`(u\(\s*(['"])resolution(['"])\s*\)\s*(?:==|!=)\s*)(['"])(480p|720p|768p|1080p|1088p|1440p|2k|4k|unspecified)(['"])`)
+	legacyResCmpLeftRE  = regexp.MustCompile(`(['"])(480p|720p|768p|1080p|1088p|1440p|2k|4k|unspecified)(['"])(\s*(?:==|!=)\s*u\(\s*(['"])resolution(['"])\s*\))`)
 )
 
 // IsUnifiedVideoUsageSchema reports whether schema matches the 7-field unified video usage contract.
@@ -51,9 +51,9 @@ func normalizeLegacyResolutionLiteral(raw string) string {
 		return "720P"
 	case "768p":
 		return "768P"
-	case "1080p":
+	case "1080p", "1088p":
 		return "1080P"
-	case "2k":
+	case "2k", "1440p":
 		return "2K"
 	case "4k":
 		return "4K"
@@ -103,12 +103,14 @@ func NormalizeLegacyVideoTaskExpr(exprStr string, schema map[string]jsplugin.Usa
 		switch parts[2] {
 		case "video_resolution", "size":
 			mapped = "resolution"
-		case "video_count":
+		case "video_count", "requests":
 			mapped = "count"
 		case "image_input_count":
 			mapped = "input_images"
 		case "video_input_count":
 			mapped = "input_videos"
+		case "video_ref_seconds":
+			mapped = "input_video_seconds"
 		default:
 			return match
 		}

@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var expectedKeys = []string{"alibaba", "doubao", "globalstore", "google", "grok-video", "hailuo", "image2pro-video", "jimeng", "kling", "lingdong-video", "megaviews-video", "metaso-h3-video", "minimax-h3-video", "moon", "nskeven-video", "seedance-video", "shumai-h3-video", "sora", "sunoapi", "v6k-video", "vertex-ai", "vidu", "xai", "yuanliu"}
+var expectedKeys = []string{"alibaba", "doubao", "globalstore", "google", "grok-video", "hailuo", "image2pro-video", "jimeng", "kling", "klong-video-partner", "lingdong-video", "megaviews-video", "metaso-h3-video", "minimax-h3-video", "moon", "nskeven-video", "seedance-video", "shumai-h3-video", "sora", "sunoapi", "v6k-video", "vertex-ai", "vidu", "xai", "xdfd22-video", "yuanliu"}
 
 // The built-in request processing plugins and the stage hooks each exports.
 var requestPluginHooks = map[string][]string{
@@ -189,7 +189,7 @@ func TestBuiltInTaskPluginResponsesAndUsageContracts(t *testing.T) {
 			}
 			// globalstore 的图片模型已迁到 fork 的原生图片渠道（ChannelTypeGlobalStore），
 			// 任务插件只剩视频入口，因此与其它仅视频插件走同一条断言分支。
-			if key == "yuanliu" || key == "metaso-h3-video" || key == "seedance-video" || key == "globalstore" || key == "image2pro-video" || key == "lingdong-video" || key == "megaviews-video" || key == "nskeven-video" || key == "v6k-video" {
+			if key == "yuanliu" || key == "metaso-h3-video" || key == "seedance-video" || key == "globalstore" || key == "image2pro-video" || key == "lingdong-video" || key == "megaviews-video" || key == "nskeven-video" || key == "v6k-video" || key == "xdfd22-video" || key == "klong-video-partner" {
 				assert.False(t, foundResponses, "仅视频插件未声明 Responses 协议，不应扩大入口")
 				if plugin.Meta.ModelRouting == "channel" {
 					binding, claimed := registry.Generation().LookupPluginEndpoint("POST", "/v1/videos", key)
@@ -263,7 +263,7 @@ func TestBuiltInResponsesDecodersEchoChannelMappedAlias(t *testing.T) {
 		"minimax-h3-video": {"model": "alias-under-test", "input": "a cat walking on the beach", "seconds": 6},
 	}
 	for _, key := range expectedKeys {
-		if key == "yuanliu" || key == "metaso-h3-video" || key == "seedance-video" || key == "globalstore" || key == "image2pro-video" || key == "lingdong-video" || key == "megaviews-video" || key == "nskeven-video" || key == "v6k-video" {
+		if key == "yuanliu" || key == "metaso-h3-video" || key == "seedance-video" || key == "globalstore" || key == "image2pro-video" || key == "lingdong-video" || key == "megaviews-video" || key == "nskeven-video" || key == "v6k-video" || key == "xdfd22-video" || key == "klong-video-partner" {
 			continue
 		}
 		t.Run(key, func(t *testing.T) {

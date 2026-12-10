@@ -284,6 +284,9 @@ func GetModelPricingSnapshot(names []string) (*ModelPricingSnapshot, error) {
 		entry.BillingDetails = ResolveLegacyBillingDetails(name, entry.Effective, configured)
 		if plugin, usage, ok := taskPricingUsage(generation, name); ok {
 			entry.UsageSchema = usage.schema
+			if expr, hasExpr := entry.Effective[billing_setting.BillingExprField].(string); hasExpr && expr != "" {
+				entry.Effective[billing_setting.BillingExprField] = billing_setting.NormalizeLegacyVideoTaskExpr(expr, usage.schema)
+			}
 			if !generation.SharedModel(name) {
 				entry.TaskPluginKey = plugin.Meta.Key
 			}
