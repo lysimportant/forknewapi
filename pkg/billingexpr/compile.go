@@ -2,7 +2,6 @@ package billingexpr
 
 import (
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -153,11 +152,11 @@ var compileEnvPrototypeV1 = map[string]any{
 	"weekday":     func(string) int { return 0 },
 	"month":       func(string) int { return 0 },
 	"day":         func(string) int { return 0 },
-	"max":         math.Max,
-	"min":         math.Min,
-	"abs":         math.Abs,
-	"ceil":        math.Ceil,
-	"floor":       math.Floor,
+	"max":         exprMax,
+	"min":         exprMin,
+	"abs":         exprAbs,
+	"ceil":        exprCeil,
+	"floor":       exprFloor,
 }
 
 func getCompileEnv(version int) map[string]any {

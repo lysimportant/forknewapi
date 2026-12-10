@@ -18,23 +18,39 @@ export const meta = {
   requiredCapabilities: ["task-submit-no-retry@1"],
   protocols: ["openai_video"],
   usageSchema: {
+    count: {
+      type: "number",
+      unit: "count",
+      unitLabel: { en: "video", zh: "条" },
+      description: { en: "Video generation unit price", zh: "视频生成单价" },
+    },
     seconds: {
       type: "number",
       unit: "second",
       description: { en: "Video generation unit price", zh: "视频生成单价" },
     },
-    size: {
-      enum: ["480p", "768p", "1080p", "2k"],
-      description: { en: "Output video resolution", zh: "输出视频清晰度" },
+    resolution: {
+      enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+      enumLabels: {
+        "480P": { en: "480P", zh: "480P" },
+        "720P": { en: "720P", zh: "720P" },
+        "768P": { en: "768P", zh: "768P" },
+        "1080P": { en: "1080P", zh: "1080P" },
+        "2K": { en: "2K", zh: "2K" },
+        "4K": { en: "4K", zh: "4K" },
+      },
+      description: { en: "Output video resolution", zh: "输出视频分辨率" },
     },
     input_images: {
       type: "number",
       unit: "count",
+      unitLabel: { en: "image", zh: "张" },
       description: { en: "Input image unit price", zh: "输入图片单价" },
     },
     input_videos: {
       type: "number",
       unit: "count",
+      unitLabel: { en: "video", zh: "段" },
       description: { en: "Input video unit price", zh: "输入视频单价" },
     },
     input_video_seconds: {
@@ -45,12 +61,13 @@ export const meta = {
     input_audios: {
       type: "number",
       unit: "count",
+      unitLabel: { en: "audio", zh: "段" },
       description: { en: "Input audio unit price", zh: "输入音频单价" },
     },
   },
   usageExamples: [
-    { label: "text · 480p · 5s", facts: { seconds: 5, size: "480p", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
-    { label: "multimodal · 768p · 5s", facts: { seconds: 5, size: "768p", input_images: 1, input_videos: 1, input_video_seconds: 0, input_audios: 1 } },
+    { label: "text · 480P · 5s", facts: { count: 1, seconds: 5, resolution: "480P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+    { label: "multimodal · 768P · 5s", facts: { count: 1, seconds: 5, resolution: "768P", input_images: 1, input_videos: 1, input_video_seconds: 0, input_audios: 1 } },
   ],
 };
 
@@ -65,7 +82,7 @@ const MAX_INPUT_AUDIOS = 3;
 // 参考视频时长沿用宿主 relaycommon.MaxTaskDurationSeconds 的上限，防止异常上报值成为新的计费倍率。
 const MAX_INPUT_VIDEO_SECONDS = 3600;
 const MAX_INPUT_TOTAL = MAX_INPUT_IMAGES + MAX_INPUT_VIDEOS + MAX_INPUT_AUDIOS;
-const SIZES = new Set(meta.usageSchema.size.enum);
+const SIZES = new Set(["480p", "768p", "1080p", "2k"]);
 const SIZE_TO_UPSTREAM = {
   "480p": "480p",
   "768p": "768P",
@@ -355,8 +372,9 @@ export function extractUsage(ctx) {
   if (ctx.usagePurpose === "billing_ratios") return {};
   // 参考视频时长在提交时未知，先按 0 冻结；成功后再由 task.usage.input_seconds 覆盖。
   return {
+    count: 1,
     seconds: built.facts.seconds,
-    size: built.facts.size,
+    resolution: built.facts.size.toUpperCase(),
     input_images: built.facts.input_images,
     input_videos: built.facts.input_videos,
     input_video_seconds: 0,
@@ -372,14 +390,16 @@ export function extractUsageOnComplete(_task, result, body) {
   const usage = task.usage || {};
   const facts = {};
   const size = trimmed(task.resolution).toLowerCase();
-  if (SIZES.has(size)) facts.size = size;
+  if (SIZES.has(size)) facts.resolution = size.toUpperCase();
   const seconds = usage.output_seconds === undefined ? task.duration : usage.output_seconds;
   if (typeof seconds === "number" && Number.isFinite(seconds) && seconds >= MIN_SECONDS && seconds <= MAX_SECONDS) facts.seconds = seconds;
   const images = usage.input_image_count;
   if (typeof images === "number" && Number.isSafeInteger(images) && images >= 0 && images <= MAX_INPUT_IMAGES) facts.input_images = images;
   const videoSeconds = usage.input_seconds;
   if (typeof videoSeconds === "number" && Number.isFinite(videoSeconds) && videoSeconds > 0 && videoSeconds <= MAX_INPUT_VIDEO_SECONDS) facts.input_video_seconds = videoSeconds;
-  return Object.keys(facts).length ? facts : null;
+  if (!Object.keys(facts).length) return null;
+  facts.count = 1;
+  return facts;
 }
 
 /** 构造秘塔任务查询请求。 */

@@ -15,7 +15,7 @@ const globalstoreBaseURL = "https://saas.globalstore.ai/kyyReactApiServer"
 
 // globalstoreUsageKeys 是插件默认（视频）用量字段，管理员据此选「按次」或「清晰度 + 秒数」。
 var globalstoreUsageKeys = []string{
-	"count", "input_audios", "input_images", "input_videos", "seconds", "video_resolution",
+	"count", "input_audios", "input_images", "input_video_seconds", "input_videos", "resolution", "seconds",
 }
 
 func loadGlobalstorePlugin(t *testing.T) *jsplugin.LoadedPlugin {
@@ -121,7 +121,7 @@ func TestGlobalstoreContracts(t *testing.T) {
 		assert.Equal(t, plugin.Meta.UsageSchema, videoSchema, "known video models retain their existing default schema")
 		assert.Equal(t, plugin.Meta.UsageExamples, examples)
 		assert.Contains(t, videoSchema, "seconds")
-		assert.Contains(t, videoSchema, "video_resolution")
+		assert.Contains(t, videoSchema, "resolution")
 
 		imageSchema, _ := plugin.Meta.UsageForModelType("Future-Image-Model-X", "image")
 		assert.Contains(t, imageSchema, "count")
@@ -547,10 +547,10 @@ func TestGlobalstoreArtifactsAndUsage(t *testing.T) {
 			"first_image": "https://cdn.example/a.png", "reference_images": []any{"https://cdn.example/b.png"},
 			"reference_videos": []any{"https://cdn.example/v.mp4"}, "reference_audios": []any{"https://cdn.example/a.mp3"}, "generate_audio": false,
 		}))
-		assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(10), "video_resolution": "1080p", "input_images": float64(1), "input_videos": float64(1), "input_audios": float64(1)}, facts, "视频模型同时给出按次与按秒两种口径；首帧不计入参考图片")
+		assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(10), "resolution": "1080P", "input_images": float64(1), "input_videos": float64(1), "input_video_seconds": float64(0), "input_audios": float64(1)}, facts, "视频模型同时给出按次与按秒两种口径；首帧不计入参考图片")
 
 		defaulted := globalstoreObject(t, plugin, "extractUsage", globalstoreSubmitContext("sd_2.0_discount", map[string]any{"prompt": "flower", "seconds": 5}))
-		assert.Equal(t, "4k", defaulted["video_resolution"], "未指定清晰度时上报模型默认清晰度")
+		assert.Equal(t, "4K", defaulted["resolution"], "未指定清晰度时上报模型默认清晰度")
 		assert.Equal(t, float64(5), defaulted["seconds"])
 
 		imageFacts := globalstoreObject(t, plugin, "extractUsage", globalstoreSubmitContext("banana2", map[string]any{"prompt": "a cat", "reference_images": []any{"https://cdn.example/a.png"}}))

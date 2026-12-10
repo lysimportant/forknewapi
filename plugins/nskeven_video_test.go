@@ -63,18 +63,13 @@ func TestNSKevenVideoPluginContract(t *testing.T) {
 	assert.Equal(t, "Input image unit price", plugin.Meta.UsageSchema["input_images"].Description["en"])
 	assert.Equal(t, "段", plugin.Meta.UsageSchema["input_videos"].UnitLabel["zh"])
 	assert.Equal(t, "count", plugin.Meta.UsageSchema["input_audios"].Unit)
-	assert.Equal(t, []string{"480p", "720p", "1080p", "4k"}, plugin.Meta.UsageSchema["video_resolution"].Enum)
-	require.Len(t, plugin.Meta.UsageProfiles, 1)
-	assert.Equal(t, []string{"h3"}, plugin.Meta.UsageProfiles[0].ModelContains)
-	h3Schema, h3Examples := plugin.Meta.UsageForModel("MiniMax,H3")
-	assert.Equal(t, []string{"480p", "720p", "768p", "1080p", "2k", "4k"}, h3Schema["video_resolution"].Enum)
-	assert.Len(t, h3Schema, len(plugin.Meta.UsageSchema))
-	assert.Len(t, h3Examples, len(plugin.Meta.UsageExamples)+2)
+	assert.Equal(t, "second", plugin.Meta.UsageSchema["input_video_seconds"].Unit)
+	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
+	assert.Empty(t, plugin.Meta.UsageProfiles)
+	h3Schema, _ := plugin.Meta.UsageForModel("MiniMax,H3")
+	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, h3Schema["resolution"].Enum)
 	genericSchema, _ := plugin.Meta.UsageForModel("sd-2-E5")
-	assert.Equal(t, []string{"480p", "720p", "1080p", "4k"}, genericSchema["video_resolution"].Enum)
-	for _, example := range h3Examples {
-		assert.Len(t, example.Facts, len(h3Schema))
-	}
+	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, genericSchema["resolution"].Enum)
 	require.NotEmpty(t, plugin.Meta.UsageExamples)
 	for _, example := range plugin.Meta.UsageExamples {
 		assert.Len(t, example.Facts, len(plugin.Meta.UsageSchema))
@@ -313,22 +308,28 @@ func TestNSKevenVideoProtocolAndTaskResults(t *testing.T) {
 func TestNSKevenVideoUsage(t *testing.T) {
 	plugin := loadNSKevenVideoPlugin(t)
 	doubao := nskevenCallObject(t, plugin, "extractUsage", nskevenSubmitContext("doubao-seedance-2-0-260128", map[string]any{"prompt": "x"}))
-	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(4), "video_resolution": "720p", "input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0)}, doubao)
+	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(4), "resolution": "720P", "input_images": float64(0), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(0)}, doubao)
 	flat := nskevenCallObject(t, plugin, "extractUsage", nskevenSubmitContext("even--seedance-2.0-720p", map[string]any{"prompt": "x", "duration": 6, "resolution": "720p"}))
-	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(6), "video_resolution": "720p", "input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0)}, flat)
+	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(6), "resolution": "720P", "input_images": float64(0), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(0)}, flat)
 	references := nskevenCallObject(t, plugin, "extractUsage", nskevenSubmitContext("sd-2-E5", map[string]any{
 		"prompt": "x", "duration": 6,
 		"images": []any{"https://cdn.example/a.png", "https://cdn.example/b.png"},
 		"videos": []any{"https://cdn.example/v.mp4"},
 		"audios": []any{"https://cdn.example/a.mp3"},
 	}))
-	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(6), "video_resolution": "720p", "input_images": float64(2), "input_videos": float64(1), "input_audios": float64(1)}, references)
-	for _, resolution := range []string{"768p", "2k"} {
-		facts := nskevenCallObject(t, plugin, "extractUsage", nskevenSubmitContext("MiniMax,H3", map[string]any{"prompt": "x", "seconds": 5, "resolution": resolution}))
-		assert.Equal(t, resolution, facts["video_resolution"])
+	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(6), "resolution": "720P", "input_images": float64(2), "input_videos": float64(1), "input_video_seconds": float64(0), "input_audios": float64(1)}, references)
+	for _, tc := range []struct {
+		input string
+		want  string
+	}{
+		{"768p", "768P"},
+		{"2k", "2K"},
+	} {
+		facts := nskevenCallObject(t, plugin, "extractUsage", nskevenSubmitContext("MiniMax,H3", map[string]any{"prompt": "x", "seconds": 5, "resolution": tc.input}))
+		assert.Equal(t, tc.want, facts["resolution"])
 	}
 	noResolution := nskevenCallObject(t, plugin, "extractUsage", nskevenSubmitContext("MiniMax,H3", map[string]any{"prompt": "x"}))
-	assert.NotContains(t, noResolution, "video_resolution")
+	assert.NotContains(t, noResolution, "resolution")
 	ratioContext := nskevenSubmitContext("doubao-seedance-2-0-260128", map[string]any{"prompt": "x"})
 	ratioContext["usagePurpose"] = "billing_ratios"
 	assert.Empty(t, nskevenCallObject(t, plugin, "extractUsage", ratioContext))

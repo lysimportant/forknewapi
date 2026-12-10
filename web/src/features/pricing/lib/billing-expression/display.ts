@@ -319,6 +319,7 @@ export type TaskTier = {
   conditions: { field: string; value: string }[]
   constant: number
   unitPrices: Record<string, number>
+  freeAllowances?: Record<string, number>
 }
 
 /** `unreachable` marks a branch that can never match a request, so callers skip
@@ -366,6 +367,53 @@ function taskConditions(
   return reachable ? conditions : 'unreachable'
 }
 
+function extractTaskUsageFactor(
+  node: ExpressionNode
+): { field: string; freeAllowance: number } | null {
+  if (
+    node.kind === 'call' &&
+    node.name === 'u' &&
+    node.args.length === 1 &&
+    node.args[0].kind === 'literal' &&
+    typeof node.args[0].value === 'string'
+  ) {
+    return { field: node.args[0].value, freeAllowance: 0 }
+  }
+  if (
+    node.kind === 'call' &&
+    node.name === 'max' &&
+    node.args.length === 2
+  ) {
+    let diff = node.args[0]
+    if (diff.kind === 'literal' && diff.value === 0) {
+      diff = node.args[1]
+    } else if (
+      node.args[1].kind !== 'literal' ||
+      node.args[1].value !== 0
+    ) {
+      return null
+    }
+    if (
+      diff.kind !== 'binary' ||
+      diff.operator !== '-' ||
+      diff.left.kind !== 'call' ||
+      diff.left.name !== 'u' ||
+      diff.left.args.length !== 1 ||
+      diff.left.args[0].kind !== 'literal' ||
+      typeof diff.left.args[0].value !== 'string'
+    ) {
+      return null
+    }
+    const freeAllowance = nonnegativePriceLiteral(diff.right)
+    if (freeAllowance === null) return null
+    return {
+      field: diff.left.args[0].value,
+      freeAllowance: freeAllowance === 0 ? 0 : freeAllowance,
+    }
+  }
+  return null
+}
+
 function taskTier(
   node: ExpressionNode,
   conditions: TaskTier['conditions'],
@@ -382,6 +430,7 @@ function taskTier(
   let constant = 0
   let hasConstant = false
   const unitPrices: Record<string, number> = {}
+  const freeAllowances: Record<string, number> = {}
   for (let term of flattenBinary(node.args[1], '+')) {
     const literal = nonnegativePriceLiteral(term)
     if (literal !== null) {
@@ -397,19 +446,15 @@ function taskTier(
       }
       term = term.left
     }
-    if (
-      term.kind !== 'binary' ||
-      term.operator !== '*' ||
-      term.left.kind !== 'call' ||
-      term.left.name !== 'u' ||
-      term.left.args[0].kind !== 'literal' ||
-      typeof term.left.args[0].value !== 'string' ||
-      nonnegativePriceLiteral(term.right) === null
-    ) {
+    if (term.kind !== 'binary' || term.operator !== '*') {
       return null
     }
-    const field = term.left.args[0].value
-    const price = nonnegativePriceLiteral(term.right) ?? 0
+    const usage = extractTaskUsageFactor(term.left)
+    const price = nonnegativePriceLiteral(term.right)
+    if (!usage || price === null) {
+      return null
+    }
+    const { field, freeAllowance } = usage
     if (!Object.hasOwn(schema, field) && price === 0) continue
     const definition = schema[field]
     // A plugin keeps reporting a count its profile dropped as zero.
@@ -423,9 +468,16 @@ function taskTier(
     }
     if ((definition.unit === 'token') !== scaled) return null
     unitPrices[field] = price
+    if (freeAllowance > 0) freeAllowances[field] = freeAllowance
   }
   if (Object.keys(unitPrices).length === 0) return null
-  return { label: node.args[0].value, conditions, constant, unitPrices }
+  return {
+    label: node.args[0].value,
+    conditions,
+    constant,
+    unitPrices,
+    ...(Object.keys(freeAllowances).length > 0 ? { freeAllowances } : {}),
+  }
 }
 
 /** Keep task summaries limited to schema-backed enum tiers and canonical scaled units.

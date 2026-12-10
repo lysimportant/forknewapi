@@ -43,7 +43,6 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import {
   Tooltip,
   TooltipContent,
@@ -472,18 +471,15 @@ export function TaskPricingMatrix(props: TaskPricingMatrixProps) {
   const numberFields = getTaskNumberFields(props.usageSchema)
   const entries = props.rows.map((row, index) => ({ row, index }))
   const resolutionField = getVideoResolutionField(props.usageSchema)
-  /** 浏览状态与原始价格数据隔离，不发布任何价格更改。 */
-  const [selectedResolution, setSelectedResolution] = useState<string | null>(
-    null
-  )
   const resolutions = getPrimaryVideoResolutions(
     props.usageSchema,
     props.modelName
   )
-  const resolution =
-    selectedResolution && resolutions.includes(selectedResolution)
-      ? selectedResolution
-      : resolutions[0]
+  const primaryEntries = resolutionField
+    ? resolutions.flatMap((tier) =>
+        entries.filter((entry) => entry.row.combination[resolutionField] === tier)
+      )
+    : []
   const defaultEntries = entries.filter(
     (entry) =>
       resolutionField &&
@@ -620,42 +616,19 @@ export function TaskPricingMatrix(props: TaskPricingMatrixProps) {
                 {t('Video resolution')}: {t('Unknown')}
               </p>
             )}
-            {resolutions.length > 0 && (
-              <Tabs
-                value={resolution}
-                onValueChange={(value) => setSelectedResolution(String(value))}
-              >
-                <TabsList aria-label={t('Video resolution')}>
-                  {resolutions.map((tier) => (
-                    <TabsTrigger key={tier} value={tier}>
-                      {tier}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-                {resolutions.map((tier) => {
-                  const mappedEntries = entries.filter(
-                    (entry) => entry.row.combination[resolutionField] === tier
-                  )
-                  return (
-                    <TabsContent key={tier} value={tier}>
-                      {mappedEntries.length > 0 && (
-                        <TaskMatrixTable
-                          currency={props.currency}
-                          entries={mappedEntries}
-                          enumFields={enumFields}
-                          numberFields={numberFields}
-                          firstRow={mappedEntries[0].row}
-                          allRowsFree={allRowsFree}
-                          matchedRowIndex={props.matchedRowIndex}
-                          onRowChange={props.onRowChange}
-                          onFillColumn={props.onFillColumn}
-                          onPriceKeyDown={handlePriceKeyDown}
-                        />
-                      )}
-                    </TabsContent>
-                  )
-                })}
-              </Tabs>
+            {primaryEntries.length > 0 && (
+              <TaskMatrixTable
+                currency={props.currency}
+                entries={primaryEntries}
+                enumFields={enumFields}
+                numberFields={numberFields}
+                firstRow={primaryEntries[0].row}
+                allRowsFree={allRowsFree}
+                matchedRowIndex={props.matchedRowIndex}
+                onRowChange={props.onRowChange}
+                onFillColumn={props.onFillColumn}
+                onPriceKeyDown={handlePriceKeyDown}
+              />
             )}
             {[
               {

@@ -84,7 +84,6 @@ import { pluginExpressionsEqual } from '@/features/pricing/lib/plugin-pricing'
 import {
   createDefaultTaskVisualConfig,
   generateTaskExprFromConfig,
-  supportsUnifiedVideoPricing,
 } from '@/features/pricing/lib/task-expr'
 import { isVideoPricingModel } from '@/features/pricing/lib/video-resolution'
 import type { BillingUsageSchema } from '@/features/pricing/types'
@@ -112,10 +111,6 @@ import {
 } from './model-pricing-core'
 import { PriceInput, PriceLane } from './model-pricing-inputs'
 import { formatPricingNumber } from './pricing-format'
-import {
-  DEFAULT_SEEDANCE_BILLING_EXPR,
-  SeedanceUsagePricingEditor,
-} from './seedance-usage-pricing-editor'
 import { TaskPluginPricingEditor } from './task-plugin-pricing-editor'
 import { TaskUsagePricingEditor } from './task-usage-pricing-editor'
 import { TieredPricingEditor } from './tiered-pricing-editor'
@@ -209,7 +204,7 @@ export const ModelPricingEditorPanel = forwardRef<
     isSaving,
     usageSchema,
     pluginVariants,
-    taskPluginKey,
+    taskPluginKey: _taskPluginKey,
     onDirtyChange,
     embedded = false,
     scrollHeader,
@@ -350,35 +345,17 @@ export const ModelPricingEditorPanel = forwardRef<
   const usesTaskPricing =
     ordinaryPricingModel !== watchedValues.name &&
     usesTaskModelPricing(editData, taskUsageSchema, pluginVariants)
-  const livePluginVariants =
-    pluginVariants?.filter((variant) => !variant.stale) ?? []
-  const unifiedVideoDefault =
-    supportsUnifiedVideoPricing(taskUsageSchema) &&
-    (taskPluginKey === 'seedance-video' ||
-      taskPluginKey === 'yuanliu' ||
-      taskPluginKey === 'nskeven-video' ||
-      taskPluginKey === 'v6k-video' ||
-      taskPluginKey === 'megaviews-video' ||
-      (livePluginVariants.length === 1 &&
-        (livePluginVariants[0].plugin_key === 'seedance-video' ||
-          livePluginVariants[0].plugin_key === 'yuanliu' ||
-          livePluginVariants[0].plugin_key === 'nskeven-video' ||
-          livePluginVariants[0].plugin_key === 'v6k-video' ||
-          livePluginVariants[0].plugin_key === 'megaviews-video')))
   const defaultTaskBillingExpr = useMemo(() => {
-    if (unifiedVideoDefault) return DEFAULT_SEEDANCE_BILLING_EXPR
     if (!taskUsageSchema) return ''
     return generateTaskExprFromConfig(
       createDefaultTaskVisualConfig(taskUsageSchema),
       taskUsageSchema
     )
-  }, [taskUsageSchema, unifiedVideoDefault])
+  }, [taskUsageSchema])
   const resolvedBillingExpr =
     usesTaskPricing &&
     taskUsageSchema &&
-    (!billingExpr ||
-      (billingExpr === DEFAULT_TOKEN_BILLING_EXPR &&
-        (!unifiedVideoDefault || !editData?.billingExpr)))
+    (!billingExpr || billingExpr === DEFAULT_TOKEN_BILLING_EXPR)
       ? defaultTaskBillingExpr
       : billingExpr
 
@@ -867,19 +844,24 @@ export const ModelPricingEditorPanel = forwardRef<
     setEditorReloadToken((token) => token + 1)
   }
 
-  const UsagePricingEditor = unifiedVideoDefault
-    ? SeedanceUsagePricingEditor
-    : TaskUsagePricingEditor
+  const currentPricingModel = pricingModels.find(
+    (model) => model.model_name === watchedValues.name.trim()
+  )
+  const isCurrentVideoModel = currentPricingModel?.output_modalities?.length
+    ? isVideoPricingModel(currentPricingModel)
+    : isVideoPricingModel(
+        currentPricingModel ?? { model_name: watchedValues.name.trim() }
+      ) ||
+      Boolean(
+        taskUsageSchema?.resolution?.enum?.length ||
+          taskUsageSchema?.video_resolution?.enum?.length
+      )
   const expressionEditor =
     usesTaskPricing && taskUsageSchema ? (
-      <UsagePricingEditor
+      <TaskUsagePricingEditor
         currency={currency}
         modelName={watchedValues.name.trim()}
-        isVideo={isVideoPricingModel(
-          pricingModels.find(
-            (model) => model.model_name === watchedValues.name.trim()
-          ) ?? { model_name: watchedValues.name.trim() }
-        )}
+        isVideo={isCurrentVideoModel}
         key={`${editorReloadToken}:${watchedValues.name}`}
         billingExpr={resolvedBillingExpr}
         requestRuleExpr={requestRuleExpr}

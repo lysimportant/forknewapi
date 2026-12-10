@@ -107,7 +107,8 @@ func TestMiniMaxH3VideoContracts(t *testing.T) {
 						require.NoError(t, common.Unmarshal(encoded, &usage))
 						assert.Equal(t, model.resolution, usage["resolution"])
 						assert.Equal(t, float64(6), usage["seconds"])
-						assert.NotContains(t, usage, "count")
+						assert.Equal(t, float64(1), usage["count"])
+						assert.Equal(t, float64(0), usage["input_images"])
 					}
 				})
 			}
@@ -172,7 +173,8 @@ func TestMiniMaxH3VideoSecondsBilling(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "number", plugin.Meta.UsageSchema["seconds"].Type)
 	assert.Equal(t, "second", plugin.Meta.UsageSchema["seconds"].Unit)
-	assert.NotContains(t, plugin.Meta.UsageSchema, "count")
+	assert.Equal(t, "count", plugin.Meta.UsageSchema["count"].Unit)
+	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
 	// 测试单价分别为 0.10、0.20、0.40 美元/秒，不代表供应商商业报价。
 	const expression = `u("resolution") == "768P" ? tier("768P", u("seconds") * 0.1) : u("resolution") == "1080P" ? tier("1080P", u("seconds") * 0.2) : tier("2K", u("seconds") * 0.4)`
 	for _, test := range []struct {
@@ -242,10 +244,10 @@ func TestMiniMaxH3VideoSecondsBilling(t *testing.T) {
 		{name: "空字符串", body: map[string]any{"duration": ""}, invalid: true},
 		{name: "空值", body: map[string]any{"seconds": nil}, invalid: true},
 		{name: "时长冲突", body: map[string]any{"seconds": 6, "duration": 10}, invalid: true},
-		{name: "低于原生H3下限仍接受", body: map[string]any{"seconds": 1}, want: `{"seconds":1,"resolution":"1080P"}`},
-		{name: "高于原生H3上限仍接受", body: map[string]any{"duration": "16"}, want: `{"seconds":16,"resolution":"1080P"}`},
-		{name: "宿主上限", body: map[string]any{"seconds": 3600}, want: `{"seconds":3600,"resolution":"1080P"}`},
-		{name: "两字段等值", body: map[string]any{"seconds": 6, "duration": "6"}, want: `{"seconds":6,"resolution":"1080P"}`},
+		{name: "低于原生H3下限仍接受", body: map[string]any{"seconds": 1}, want: `{"count":1,"seconds":1,"resolution":"1080P","input_images":0,"input_videos":0,"input_video_seconds":0,"input_audios":0}`},
+		{name: "高于原生H3上限仍接受", body: map[string]any{"duration": "16"}, want: `{"count":1,"seconds":16,"resolution":"1080P","input_images":0,"input_videos":0,"input_video_seconds":0,"input_audios":0}`},
+		{name: "宿主上限", body: map[string]any{"seconds": 3600}, want: `{"count":1,"seconds":3600,"resolution":"1080P","input_images":0,"input_videos":0,"input_video_seconds":0,"input_audios":0}`},
+		{name: "两字段等值", body: map[string]any{"seconds": 6, "duration": "6"}, want: `{"count":1,"seconds":6,"resolution":"1080P","input_images":0,"input_videos":0,"input_video_seconds":0,"input_audios":0}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			test.body["prompt"] = "ocean"

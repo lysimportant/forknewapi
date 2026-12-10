@@ -71,14 +71,13 @@ func TestLingdongVideoPluginContract(t *testing.T) {
 	assert.Equal(t, "输入音频单价", plugin.Meta.UsageSchema["input_audios"].Description["zh"])
 	assert.Equal(t, "second", plugin.Meta.UsageSchema["input_video_seconds"].Unit)
 	assert.Equal(t, "Input video unit price", plugin.Meta.UsageSchema["input_video_seconds"].Description["en"])
-	assert.Equal(t, []string{"480p", "720p", "1080p"}, plugin.Meta.UsageSchema["video_resolution"].Enum)
-	assert.Equal(t, "输出视频分辨率", plugin.Meta.UsageSchema["video_resolution"].Description["zh"])
-	h3Schema, h3Examples := plugin.Meta.UsageForModel("vendor-MiniMax-H3-fast")
-	assert.Equal(t, []string{"480p", "720p", "768p", "1080p", "2k", "4k"}, h3Schema["video_resolution"].Enum)
-	assert.Equal(t, []string{"h3"}, plugin.Meta.UsageProfiles[0].ModelContains)
-	assert.Len(t, h3Examples, 6)
+	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
+	assert.Equal(t, "输出视频分辨率", plugin.Meta.UsageSchema["resolution"].Description["zh"])
+	assert.Empty(t, plugin.Meta.UsageProfiles)
+	h3Schema, _ := plugin.Meta.UsageForModel("vendor-MiniMax-H3-fast")
+	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, h3Schema["resolution"].Enum)
 	otherSchema, _ := plugin.Meta.UsageForModel("cvk-2.5-720")
-	assert.Equal(t, []string{"480p", "720p", "1080p"}, otherSchema["video_resolution"].Enum)
+	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, otherSchema["resolution"].Enum)
 	require.NotEmpty(t, plugin.Meta.UsageExamples)
 	for _, example := range plugin.Meta.UsageExamples {
 		assert.Len(t, example.Facts, len(plugin.Meta.UsageSchema))
@@ -370,31 +369,38 @@ func TestLingdongVideoUsage(t *testing.T) {
 	withResolution := lingdongCallObject(t, plugin, "extractUsage", lingdongSubmitContext("cvk-2.5-720", map[string]any{
 		"prompt": "x", "duration": 6, "resolution": "720P",
 	}))
-	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(6), "video_resolution": "720p", "input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0), "input_video_seconds": float64(0)}, withResolution)
+	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(6), "resolution": "720P", "input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0), "input_video_seconds": float64(0)}, withResolution)
 
 	withSizeOnly := lingdongCallObject(t, plugin, "extractUsage", lingdongSubmitContext("cvk-2.5-1080", map[string]any{
 		"prompt": "x", "size": "1920x1080",
 	}))
-	assert.Equal(t, map[string]any{"count": float64(1), "video_resolution": "1080p", "input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0), "input_video_seconds": float64(0)}, withSizeOnly)
+	assert.Equal(t, map[string]any{"count": float64(1), "resolution": "1080P", "input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0), "input_video_seconds": float64(0)}, withSizeOnly)
 
 	unknownResolution := lingdongCallObject(t, plugin, "extractUsage", lingdongSubmitContext("cvk", map[string]any{
 		"prompt": "x", "resolution": "999p",
 	}))
 	assert.Equal(t, map[string]any{"count": float64(1), "input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0), "input_video_seconds": float64(0)}, unknownResolution)
 
-	for _, resolution := range []string{"768p", "2k", "4k"} {
-		t.Run("H3 usage "+resolution, func(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  string
+	}{
+		{"768p", "768P"},
+		{"2k", "2K"},
+		{"4k", "4K"},
+	} {
+		t.Run("unified usage "+tc.want, func(t *testing.T) {
 			facts := lingdongCallObject(t, plugin, "extractUsage", lingdongSubmitContext("gateway-h3", map[string]any{
-				"prompt": "x", "duration": 6, "resolution": resolution,
+				"prompt": "x", "duration": 6, "resolution": tc.input,
 			}))
-			assert.Equal(t, resolution, facts["video_resolution"])
+			assert.Equal(t, tc.want, facts["resolution"])
 			assert.Equal(t, float64(6), facts["seconds"])
 		})
 	}
 	otherResolution := lingdongCallObject(t, plugin, "extractUsage", lingdongSubmitContext("cvk", map[string]any{
 		"prompt": "x", "resolution": "2k",
 	}))
-	assert.NotContains(t, otherResolution, "video_resolution")
+	assert.Equal(t, "2K", otherResolution["resolution"])
 
 	references := lingdongCallObject(t, plugin, "extractUsage", lingdongSubmitContext("cvk-2.5-720", map[string]any{
 		"prompt": "x", "duration": 6, "image": "https://cdn.example/start.png",

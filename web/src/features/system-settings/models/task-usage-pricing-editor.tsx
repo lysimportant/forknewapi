@@ -23,6 +23,7 @@ import { useTranslation } from 'react-i18next'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -174,7 +175,27 @@ function TaskBillingPreview(props: TaskBillingPreviewProps) {
       definition?.unit === 'second'
         ? `${formatPricingNumber(part.quantity)}${quantityUnitLabel}`
         : `${formatPricingNumber(part.quantity)} ${quantityUnitLabel}`
-    return `${taskPriceLabel(definition?.description, part.field ?? '', i18n.language)}: ${quantityLabel} × ${formatPricingAmount(part.unitPrice ?? 0, props.currency)}/${priceUnitLabel}`
+    const freeAllowance = part.freeAllowance ?? 0
+    let displayQuantity = quantityLabel
+    if (freeAllowance > 0) {
+      const billableQuantity =
+        part.billableQuantity ??
+        Math.max((part.quantity ?? 0) - freeAllowance, 0)
+      const freeLabel =
+        definition?.unit === 'second'
+          ? `${formatPricingNumber(freeAllowance)}${quantityUnitLabel}`
+          : `${formatPricingNumber(freeAllowance)} ${quantityUnitLabel}`
+      const billableLabel =
+        definition?.unit === 'second'
+          ? `${formatPricingNumber(billableQuantity)}${quantityUnitLabel}`
+          : `${formatPricingNumber(billableQuantity)} ${quantityUnitLabel}`
+      displayQuantity = t('{{quantity}} ({{free}} free → {{billable}})', {
+        quantity: quantityLabel,
+        free: freeLabel,
+        billable: billableLabel,
+      })
+    }
+    return `${taskPriceLabel(definition?.description, part.field ?? '', i18n.language)}: ${displayQuantity} × ${formatPricingAmount(part.unitPrice ?? 0, props.currency)}/${priceUnitLabel}`
   })
   const formulaLeft =
     formulaParts.length > 0
@@ -407,6 +428,9 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
   })
   const enumFields = getTaskEnumFields(props.usageSchema)
   const numberFields = getTaskNumberFields(props.usageSchema)
+  const freeAllowanceFields = numberFields.filter(
+    ([field]) => field !== 'count'
+  )
   const combinations = getTaskEnumCombinations(props.usageSchema)
   const visualTiers = taskMatrixToTiers({ rows: matrixRows }, props.usageSchema)
 
@@ -482,6 +506,44 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
       }
     })
     publishRows(nextRows)
+  }
+
+  const handleFreeAllowanceChange = (field: string, raw: string) => {
+    const trimmed = raw.trim()
+    let value = 0
+    if (trimmed !== '') {
+      const parsed = Number(trimmed)
+      if (!Number.isFinite(parsed) || parsed < 0) return
+      value = parsed
+    }
+    const nextRows = matrixRows.map((row) => {
+      const nextFree = { ...row.freeAllowances }
+      if (value > 0) {
+        nextFree[field] = value
+      } else {
+        delete nextFree[field]
+      }
+      const nextRow: TaskMatrixRow = {
+        combination: row.combination,
+        constant: row.constant,
+        unitPrices: row.unitPrices,
+        ...(Object.keys(nextFree).length > 0
+          ? { freeAllowances: nextFree }
+          : {}),
+      }
+      return nextRow
+    })
+    publishRows(nextRows)
+  }
+
+  const handleAppendRequestRulePreset = (snippet: string) => {
+    const trimmed = props.requestRuleExpr.trim()
+    if (!trimmed) {
+      props.onRequestRuleExprChange(snippet)
+      return
+    }
+    if (trimmed.includes(snippet)) return
+    props.onRequestRuleExprChange(`${trimmed} * ${snippet}`)
   }
 
   const publishSurcharge = (nextSurcharge: TaskSurcharge | null) => {
@@ -763,6 +825,85 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
               </>
             )}
 
+            {freeAllowanceFields.length > 0 ? (
+              <div className='flex flex-col gap-3 border-t pt-3'>
+                <div className='flex flex-col gap-1'>
+                  <Label className='text-xs font-medium'>
+                    {t('Free allowance')}
+                  </Label>
+                  <p className='text-muted-foreground text-xs'>
+                    {t(
+                      'Set a free allowance per usage dimension (0 for none). Only usage exceeding this threshold is billed.'
+                    )}
+                  </p>
+                </div>
+                <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-3'>
+                  {freeAllowanceFields.map(([field, definition]) => {
+                    const currentValue =
+                      matrixRows[0]?.freeAllowances?.[field] ?? 0
+                    const isMixed = matrixRows.some(
+                      (row) =>
+                        (row.freeAllowances?.[field] ?? 0) !== currentValue
+                    )
+                    const label = taskPriceLabel(
+                      definition.description,
+                      field,
+                      i18n.language
+                    )
+                    const unitLabel = taskUsageUnitLabel(
+                      definition,
+                      i18n.language,
+                      t(getTaskUsageQuantityUnitLabelKey(definition.unit))
+                    )
+                    return (
+                      <Field key={field} className='gap-1.5'>
+                        <FieldLabel className='flex items-center gap-1.5'>
+                          <span>{label}</span>
+                          {isMixed ? (
+                            <Badge variant='outline' className='text-[10px]'>
+                              {t('Varies by tier')}
+                            </Badge>
+                          ) : null}
+                        </FieldLabel>
+                        <div className='flex items-center gap-2'>
+                          <Input
+                            type='number'
+                            min={0}
+                            step='any'
+                            aria-label={`Free allowance: ${field}`}
+                            placeholder='0'
+                            value={
+                              !isMixed && currentValue > 0
+                                ? String(currentValue)
+                                : ''
+                            }
+                            onChange={(event) =>
+                              handleFreeAllowanceChange(
+                                field,
+                                event.target.value
+                              )
+                            }
+                            className='font-mono'
+                          />
+                          <span className='text-muted-foreground shrink-0 text-xs'>
+                            {unitLabel}
+                          </span>
+                        </div>
+                        {!isMixed && currentValue > 0 ? (
+                          <FieldDescription className='text-xs'>
+                            {t('First {{count}} {{unit}} free', {
+                              count: formatPricingNumber(currentValue),
+                              unit: unitLabel,
+                            })}
+                          </FieldDescription>
+                        ) : null}
+                      </Field>
+                    )
+                  })}
+                </div>
+              </div>
+            ) : null}
+
             {numberFields.length > 0 ? (
               <div className='flex flex-col gap-3 border-t pt-3'>
                 <div className='flex items-start justify-between gap-3'>
@@ -917,7 +1058,34 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
 
             <Field className='gap-2 border-t pt-3'>
               <FieldLabel>{t('Request rule pricing')}</FieldLabel>
+              <div className='flex flex-wrap items-center gap-1.5'>
+                <Button
+                  type='button'
+                  size='xs'
+                  variant='outline'
+                  onClick={() =>
+                    handleAppendRequestRulePreset(
+                      '(param("fast_mode") == true ? 2 : 1)'
+                    )
+                  }
+                >
+                  {t('Priority channel ×2')}
+                </Button>
+                <Button
+                  type='button'
+                  size='xs'
+                  variant='outline'
+                  onClick={() =>
+                    handleAppendRequestRulePreset(
+                      '(header("x-priority") == "high" ? 2 : 1)'
+                    )
+                  }
+                >
+                  {t('Priority header ×2')}
+                </Button>
+              </div>
               <Textarea
+                aria-label={t('Request rule pricing')}
                 value={props.requestRuleExpr}
                 onChange={(event) =>
                   props.onRequestRuleExprChange(event.target.value)

@@ -142,11 +142,11 @@ func runProgram(prog *vm.Program, requestRules []RequestRuleTrace, usedVars map[
 		"weekday": func(tz string) int { return int(timeInZone(tz).Weekday()) },
 		"month":   func(tz string) int { return int(timeInZone(tz).Month()) },
 		"day":     func(tz string) int { return timeInZone(tz).Day() },
-		"max":     math.Max,
-		"min":     math.Min,
-		"abs":     math.Abs,
-		"ceil":    math.Ceil,
-		"floor":   math.Floor,
+		"max":     exprMax,
+		"min":     exprMin,
+		"abs":     exprAbs,
+		"ceil":    exprCeil,
+		"floor":   exprFloor,
 	}
 
 	out, err := expr.Run(prog, env)
@@ -187,3 +187,52 @@ func normalizeHeaders(headers map[string]string) map[string]string {
 	}
 	return normalized
 }
+
+func toExprFloat64(v any) (float64, error) {
+	switch value := v.(type) {
+	case float64:
+		return value, nil
+	case float32:
+		return float64(value), nil
+	case int:
+		return float64(value), nil
+	case int64:
+		return float64(value), nil
+	case int32:
+		return float64(value), nil
+	case uint:
+		return float64(value), nil
+	case uint64:
+		return float64(value), nil
+	case uint32:
+		return float64(value), nil
+	default:
+		return 0, fmt.Errorf("expected number, got %T", v)
+	}
+}
+
+func exprBinaryMath(op func(float64, float64) float64, a, b any) (float64, error) {
+	x, err := toExprFloat64(a)
+	if err != nil {
+		return 0, err
+	}
+	y, err := toExprFloat64(b)
+	if err != nil {
+		return 0, err
+	}
+	return op(x, y), nil
+}
+
+func exprUnaryMath(op func(float64) float64, a any) (float64, error) {
+	x, err := toExprFloat64(a)
+	if err != nil {
+		return 0, err
+	}
+	return op(x), nil
+}
+
+func exprMax(a, b any) (float64, error) { return exprBinaryMath(math.Max, a, b) }
+func exprMin(a, b any) (float64, error) { return exprBinaryMath(math.Min, a, b) }
+func exprAbs(a any) (float64, error)    { return exprUnaryMath(math.Abs, a) }
+func exprCeil(a any) (float64, error)   { return exprUnaryMath(math.Ceil, a) }
+func exprFloor(a any) (float64, error)  { return exprUnaryMath(math.Floor, a) }

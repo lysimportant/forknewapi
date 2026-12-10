@@ -54,12 +54,11 @@ func TestImage2ProVideoPluginContract(t *testing.T) {
 	require.NotNil(t, plugin.Meta.ModelDiscovery)
 	assert.Empty(t, plugin.Meta.ModelDiscovery.ModelTypes)
 	assert.Equal(t, "Video generation unit price", plugin.Meta.UsageSchema["count"].Description["en"])
-	assert.NotContains(t, plugin.Meta.UsageSchema, "seconds")
+	assert.Equal(t, "second", plugin.Meta.UsageSchema["seconds"].Unit)
+	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
 	assert.Equal(t, "Input image unit price", plugin.Meta.UsageSchema["input_images"].Description["en"])
 	assert.Equal(t, "count", plugin.Meta.UsageSchema["input_audios"].Unit)
-	assert.Equal(t, "Video generation unit price", plugin.Meta.UsageProfiles[0].Schema["seconds"].Description["en"])
-	assert.Contains(t, plugin.Meta.UsageProfiles[0].Schema, "input_images")
-	assert.Contains(t, plugin.Meta.UsageProfiles[1].Schema, "input_audios")
+	assert.Empty(t, plugin.Meta.UsageProfiles)
 	require.NotEmpty(t, plugin.Meta.UsageExamples)
 	for _, example := range plugin.Meta.UsageExamples {
 		assert.Len(t, example.Facts, len(plugin.Meta.UsageSchema))
@@ -237,21 +236,19 @@ func TestImage2ProChannelVideoValidation(t *testing.T) {
 func TestImage2ProChannelVideoUsage(t *testing.T) {
 	plugin := loadImage2ProVideoPlugin(t)
 	for _, tc := range []struct {
-		name, body             string
-		images, videos, audios float64
+		name, body string
+		want       map[string]any
 	}{
-		{"without duration", `{"prompt":"animate"}`, 0, 0, 0},
-		{"requested duration is not output usage", `{"prompt":"animate","duration":8}`, 0, 0, 0},
-		{"frame roles are not references", `{"prompt":"animate","reference_images":[{"url":"https://cdn.example/first.png","role":"first_frame"},{"url":"https://cdn.example/last.png","role":"last_frame"}]}`, 0, 0, 0},
-		{"submitted reference counts", `{"prompt":"animate","reference_images":["https://cdn.example/reference.png"],"audios":["https://cdn.example/reference.mp3"],"videos":[{"url":"https://cdn.example/reference.mp4","start_seconds":0,"require_audio":false}]}`, 1, 1, 1},
+		{"without duration", `{"prompt":"animate"}`, map[string]any{"count": float64(1), "input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0), "input_video_seconds": float64(0)}},
+		{"requested duration and resolution", `{"prompt":"animate","duration":8,"size":"1280x720"}`, map[string]any{"count": float64(1), "seconds": float64(8), "resolution": "720P", "input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0), "input_video_seconds": float64(0)}},
+		{"frame roles are not references", `{"prompt":"animate","reference_images":[{"url":"https://cdn.example/first.png","role":"first_frame"},{"url":"https://cdn.example/last.png","role":"last_frame"}]}`, map[string]any{"count": float64(1), "input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0), "input_video_seconds": float64(0)}},
+		{"submitted reference counts", `{"prompt":"animate","reference_images":["https://cdn.example/reference.png"],"audios":["https://cdn.example/reference.mp3"],"videos":[{"url":"https://cdn.example/reference.mp4","start_seconds":0,"require_audio":false}]}`, map[string]any{"count": float64(1), "input_images": float64(1), "input_videos": float64(1), "input_audios": float64(1), "input_video_seconds": float64(0)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var body map[string]any
 			require.NoError(t, common.UnmarshalJsonStr(tc.body, &body))
 			usage := image2ProCallObject(t, plugin, "extractUsage", image2ProSubmitContext("catalog-video-2027", body))
-			assert.Equal(t, map[string]any{
-				"count": float64(1), "input_images": tc.images, "input_videos": tc.videos, "input_audios": tc.audios, "input_video_seconds": float64(0),
-			}, usage)
+			assert.Equal(t, tc.want, usage)
 		})
 	}
 	assert.Nil(t, image2ProCall(t, plugin, "extractUsageOnComplete", map[string]any{"state": map[string]any{"model": "Omni-1.2-flash"}}, map[string]any{"status": "SUCCESS"}, map[string]any{"duration": 15}))
@@ -274,15 +271,15 @@ func TestImage2ProChannelVideoUsage(t *testing.T) {
 func TestImage2ProVideoUsage(t *testing.T) {
 	plugin := loadImage2ProVideoPlugin(t)
 	max := image2ProCallObject(t, plugin, "extractUsage", image2ProSubmitContext("无限制-MAX-Video", map[string]any{"prompt": "x", "duration": 8}))
-	assert.Equal(t, map[string]any{"seconds": float64(8), "input_images": float64(0), "input_audios": float64(0)}, max)
+	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(8), "resolution": "720P", "input_images": float64(0), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(0)}, max)
 	seedance := image2ProCallObject(t, plugin, "extractUsage", image2ProSubmitContext("Seedance2.0", map[string]any{"prompt": "x"}))
-	assert.Equal(t, map[string]any{"count": float64(1), "input_images": float64(0), "input_audios": float64(0)}, seedance)
+	assert.Equal(t, map[string]any{"count": float64(1), "input_images": float64(0), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(0)}, seedance)
 	references := image2ProCallObject(t, plugin, "extractUsage", image2ProSubmitContext("无限制-MAX-Video", map[string]any{
 		"prompt": "x", "duration": 8,
 		"reference_images": []any{"https://cdn.example/a.png", "https://cdn.example/b.png"},
 		"reference_audios": []any{"https://cdn.example/a.mp3"},
 	}))
-	assert.Equal(t, map[string]any{"seconds": float64(8), "input_images": float64(2), "input_audios": float64(1)}, references)
+	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(8), "resolution": "720P", "input_images": float64(2), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(1)}, references)
 	ratioContext := image2ProSubmitContext("Seedance2.0", map[string]any{"prompt": "x"})
 	ratioContext["usagePurpose"] = "billing_ratios"
 	assert.Empty(t, image2ProCallObject(t, plugin, "extractUsage", ratioContext))

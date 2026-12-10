@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -127,4 +128,108 @@ func TestSmokeTestExprRejectsTaskUsageWithoutSchema(t *testing.T) {
 	assert.ErrorContains(t, err, "no task plugin usage schema")
 
 	require.NoError(t, SmokeTestExpr(`tier("base", p * 2 + c * 8)`))
+}
+
+func TestNormalizeLegacyVideoTaskExprCompatibility(t *testing.T) {
+	unifiedSchema := map[string]jsplugin.UsageFieldSchema{
+		"count":               {Type: "number", Unit: "count"},
+		"seconds":             {Type: "number", Unit: "second"},
+		"resolution":          {Enum: []string{"480P", "720P", "768P", "1080P", "2K", "4K"}},
+		"input_images":        {Type: "number", Unit: "count"},
+		"input_videos":        {Type: "number", Unit: "count"},
+		"input_video_seconds": {Type: "number", Unit: "second"},
+		"input_audios":        {Type: "number", Unit: "count"},
+	}
+
+	legacy := `u("video_resolution") == "480p" ? tier("480p", u("seconds") * 0.01) : u("size") == "2k" ? tier("2k", u("seconds") * 0.04) : tier("other", u("video_count") * 0.2 + u("image_input_count") * 0.05 + u("video_input_count") * 0.1 + (u("video_input") == "video" ? 0.3 : 0))`
+	normalized := NormalizeLegacyVideoTaskExpr(legacy, unifiedSchema)
+	assert.Contains(t, normalized, `u("resolution") == "480P"`)
+	assert.Contains(t, normalized, `u("resolution") == "2K"`)
+	assert.Contains(t, normalized, `u("count") * 0.2`)
+	assert.Contains(t, normalized, `u("input_images") * 0.05`)
+	assert.Contains(t, normalized, `u("input_videos") * 0.1`)
+	assert.Contains(t, normalized, `u("input_videos") > 0`)
+	assert.True(t, TaskExprCompatible(legacy, unifiedSchema))
+	require.NoError(t, SmokeTestTaskExpr(legacy, unifiedSchema))
+
+	unspecified := `u("resolution") == "unspecified" ? tier("default", u("seconds") * 0.1) : tier("4k", u("seconds") * 0.4)`
+	assert.Equal(t, `u("resolution") == "720P" ? tier("default", u("seconds") * 0.1) : tier("4k", u("seconds") * 0.4)`, NormalizeLegacyVideoTaskExpr(unspecified, unifiedSchema))
+
+	// Unconvertible removed keys remain incompatible rather than being silently faked.
+	assert.False(t, TaskExprCompatible(`tier("base", u("tokens") * 0.001)`, unifiedSchema))
+	assert.False(t, TaskExprCompatible(`u("mode") == "text" ? tier("t", u("seconds") * 0.1) : tier("r", u("seconds") * 0.2)`, unifiedSchema))
+
+	// Non-unified schemas (such as official plugins or image-only profiles) are untouched.
+	officialSchema := map[string]jsplugin.UsageFieldSchema{
+		"seconds":    {Type: "number", Unit: "second"},
+		"resolution": {Enum: []string{"480p", "720p", "1080p"}},
+	}
+	assert.Equal(t, `u("resolution") == "480p" ? 1 : 2`, NormalizeLegacyVideoTaskExpr(`u("resolution") == "480p" ? 1 : 2`, officialSchema))
+}
+
+func TestUnifiedVideoFreeAllowanceAndRules(t *testing.T) {
+	unifiedSchema := map[string]jsplugin.UsageFieldSchema{
+		"count":               {Type: "number", Unit: "count"},
+		"seconds":             {Type: "number", Unit: "second"},
+		"resolution":          {Enum: []string{"480P", "720P", "768P", "1080P", "2K", "4K"}},
+		"input_images":        {Type: "number", Unit: "count"},
+		"input_videos":        {Type: "number", Unit: "count"},
+		"input_video_seconds": {Type: "number", Unit: "second"},
+		"input_audios":        {Type: "number", Unit: "count"},
+	}
+
+	exprStr := `(u("resolution") == "480P" ? tier("480P", max(u("input_images") - 5, 0) * 0.02 + u("input_video_seconds") * 0.023 + u("seconds") * 0.1) : tier("1080P", max(u("input_images") - 5, 0) * 0.02 + u("input_video_seconds") * 0.055 + u("seconds") * 0.2)) * (u("seconds") > 15 ? 2 : 1) * (param("fast_mode") == true ? 2 : 1)`
+
+	assert.True(t, TaskExprCompatible(exprStr, unifiedSchema))
+	require.NoError(t, SmokeTestTaskExpr(exprStr, unifiedSchema))
+
+	// 3 images (<= 5 free): only seconds charged (10 * 0.1 = 1.0)
+	cost1, _, err := billingexpr.RunExprWithRequest(exprStr, billingexpr.TokenParams{}, billingexpr.RequestInput{
+		Usage: map[string]any{
+			"resolution":          "480P",
+			"seconds":             10,
+			"input_images":        3,
+			"input_video_seconds": 0,
+		},
+	})
+	require.NoError(t, err)
+	assert.InDelta(t, 1.0, cost1, 1e-9)
+
+	// 5 images (== 5 free): still 0 image surcharge
+	cost2, _, err := billingexpr.RunExprWithRequest(exprStr, billingexpr.TokenParams{}, billingexpr.RequestInput{
+		Usage: map[string]any{
+			"resolution":          "480P",
+			"seconds":             10,
+			"input_images":        5,
+			"input_video_seconds": 0,
+		},
+	})
+	require.NoError(t, err)
+	assert.InDelta(t, 1.0, cost2, 1e-9)
+
+	// 7 images (2 billable * 0.02 = 0.04) + 10s * 0.1 = 1.04
+	cost3, _, err := billingexpr.RunExprWithRequest(exprStr, billingexpr.TokenParams{}, billingexpr.RequestInput{
+		Usage: map[string]any{
+			"resolution":          "480P",
+			"seconds":             10,
+			"input_images":        7,
+			"input_video_seconds": 0,
+		},
+	})
+	require.NoError(t, err)
+	assert.InDelta(t, 1.04, cost3, 1e-9)
+
+	// 1080P, 20s (>15s => x2), 7 images ((7-5)*0.02=0.04), fast_mode=true (x2)
+	// Base: 0.04 + 20 * 0.2 = 4.04; * 2 * 2 = 16.16
+	cost4, _, err := billingexpr.RunExprWithRequest(exprStr, billingexpr.TokenParams{}, billingexpr.RequestInput{
+		Usage: map[string]any{
+			"resolution":          "1080P",
+			"seconds":             20,
+			"input_images":        7,
+			"input_video_seconds": 0,
+		},
+		Body: []byte(`{"fast_mode": true}`),
+	})
+	require.NoError(t, err)
+	assert.InDelta(t, 16.16, cost4, 1e-9)
 }

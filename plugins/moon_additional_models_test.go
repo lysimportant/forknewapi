@@ -73,19 +73,15 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 				}
 				schema, _ := plugin.Meta.UsageForModel(tc.id)
 				require.Contains(t, schema, "resolution")
-				for _, field := range []string{"image_input_count", "video_input_count"} {
+				assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, schema["resolution"].Enum)
+				assert.Equal(t, "count", schema["count"].Unit)
+				assert.Equal(t, "second", schema["seconds"].Unit)
+				for _, field := range []string{"input_images", "input_videos", "input_audios"} {
 					assert.Equal(t, "count", schema[field].Unit)
 					assert.NotEmpty(t, schema[field].Description["en"])
 					assert.NotEmpty(t, schema[field].Description["zh"])
 				}
-				switch tc.billing {
-				case "token":
-					assert.Equal(t, "token", schema["tokens"].Unit)
-				case "second":
-					assert.Equal(t, "second", schema["seconds"].Unit)
-				case "count":
-					assert.Equal(t, "count", schema["video_count"].Unit)
-				}
+				assert.Equal(t, "second", schema["input_video_seconds"].Unit)
 			})
 		}
 		assert.NotContains(t, plugin.Meta.Models, "seedance2.0-fast-pt")
@@ -142,27 +138,18 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 		assert.Equal(t, "https://moon.example/proxy/v1/videos/task%2Fa%3Fb", query["url"])
 	})
 
-	t.Run("用量区分Token按秒与按次且不采信上游积分", func(t *testing.T) {
+	t.Run("统一七字段计费事实不采信上游积分", func(t *testing.T) {
 		for _, tc := range models {
 			t.Run(tc.id, func(t *testing.T) {
 				body := map[string]any{"prompt": "ocean", "duration": tc.seconds, "resolution": tc.resolution}
 				facts := callObject(t, "extractUsage", map[string]any{
 					"upstreamModel": tc.id, "usagePurpose": "facts", "requestBody": body,
 				})
-				assert.Equal(t, tc.resolution, facts["resolution"])
+				assert.Equal(t, strings.ToUpper(tc.resolution), facts["resolution"])
+				assert.Equal(t, float64(1), facts["count"])
+				assert.Equal(t, float64(tc.seconds), facts["seconds"])
 				assert.NotContains(t, facts, "credits")
-				switch tc.billing {
-				case "token":
-					assert.Equal(t, float64(1458000), facts["tokens"])
-					assert.Equal(t, "none", facts["video_input"])
-					assert.NotContains(t, facts, "seconds")
-				case "second":
-					assert.Equal(t, float64(tc.seconds), facts["seconds"])
-					assert.NotContains(t, facts, "tokens")
-				case "count":
-					assert.Equal(t, float64(1), facts["video_count"])
-					assert.NotContains(t, facts, "tokens")
-				}
+				assert.NotContains(t, facts, "tokens")
 				ratios, callErr := plugin.Engine.Call(t.Context(), "extractUsage", map[string]any{
 					"upstreamModel": tc.id, "usagePurpose": "billing_ratios", "requestBody": body,
 				})
@@ -171,8 +158,8 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 			})
 		}
 		actual := callObject(t, "extractUsageOnComplete", map[string]any{"upstreamModel": "seedance-2-5-official"},
-			map[string]any{"status": "SUCCESS"}, map[string]any{"usage": map[string]any{"total_tokens": 321}, "status": "completed"})
-		assert.Equal(t, map[string]any{"tokens": float64(321)}, actual)
+			map[string]any{"status": "SUCCESS"}, map[string]any{"seconds": 12, "usage": map[string]any{"total_tokens": 321}, "status": "completed"})
+		assert.Equal(t, map[string]any{"seconds": float64(12)}, actual)
 		pending := callObject(t, "parseTaskResult", map[string]any{"upstreamModel": "seedance-2-5-official"},
 			map[string]any{"status": "completed"})
 		assert.Equal(t, "IN_PROGRESS", pending["status"])
@@ -311,8 +298,8 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 				facts := callObject(t, "extractUsage", map[string]any{
 					"upstreamModel": "sd2-930-fast", "usagePurpose": "facts", "requestBody": decoded.RequestBody,
 				})
-				assert.Equal(t, float64(2), facts["image_input_count"])
-				assert.Equal(t, float64(0), facts["video_input_count"])
+				assert.Equal(t, float64(2), facts["input_images"])
+				assert.Equal(t, float64(0), facts["input_videos"])
 			})
 		}
 	})
@@ -339,8 +326,8 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 			wantAmount float64
 			usageField string
 		}{
-			{"seedance-2-5-official", map[string]any{"prompt": "ocean", "duration": 4, "resolution": "720p"}, 86400, "tokens"},
-			{"seedance-2-5-official", map[string]any{"prompt": "ocean", "duration": 30, "resolution": "1080p"}, 1458000, "tokens"},
+			{"seedance-2-5-official", map[string]any{"prompt": "ocean", "duration": 4, "resolution": "720p"}, 4, "seconds"},
+			{"seedance-2-5-official", map[string]any{"prompt": "ocean", "duration": 30, "resolution": "1080p"}, 30, "seconds"},
 			{"seedance2.0-fast-PT", map[string]any{"prompt": "ocean", "duration": 5, "resolution": "480p"}, 5, "seconds"},
 			{"seedance2.5-30-10-10-PT", map[string]any{"prompt": "ocean", "duration": 5, "resolution": "480p"}, 5, "seconds"},
 		} {
@@ -370,9 +357,9 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 			"upstreamModel": "seedance-2-5-official", "usagePurpose": "facts",
 			"requestBody": autoDurationBody,
 		})
-		assert.Equal(t, float64(648000), facts["tokens"])
-		assert.Equal(t, "720p", facts["resolution"])
-		assert.Equal(t, "none", facts["video_input"])
+		assert.Equal(t, float64(30), facts["seconds"])
+		assert.Equal(t, "720P", facts["resolution"])
+		assert.Equal(t, float64(1), facts["input_audios"])
 	})
 
 	t.Run("八款底价模型分辨率和时长分档", func(t *testing.T) {
@@ -402,11 +389,13 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 						"upstreamModel": tc.model, "usagePurpose": "facts", "requestBody": body,
 					})
 					want := float64(seconds)
-					if tc.usageField == "video_count" {
+					field := tc.usageField
+					if field == "video_count" {
 						want = 1
+						field = "count"
 					}
-					assert.Equal(t, want, facts[tc.usageField])
-					assert.Equal(t, tc.resolution, facts["resolution"])
+					assert.Equal(t, want, facts[field])
+					assert.Equal(t, strings.ToUpper(tc.resolution), facts["resolution"])
 				}
 				for _, seconds := range []int{tc.minSeconds - 1, tc.maxSeconds + 1} {
 					_, callErr := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
@@ -473,10 +462,10 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 			body  map[string]any
 			want  map[string]any
 		}{
-			{"seedance-2-0-mini-official", map[string]any{"prompt": "ocean", "duration": 5}, map[string]any{"tokens": float64(108000), "resolution": "720p", "video_input": "none", "image_input_count": float64(0), "video_input_count": float64(0)}},
-			{"wan3.0-video", map[string]any{"prompt": "ocean", "duration": 5}, map[string]any{"seconds": float64(5), "input_video_seconds": float64(0), "resolution": "720P", "image_input_count": float64(0), "video_input_count": float64(0)}},
-			{"grok-v1.5-video", map[string]any{"prompt": "ocean", "seconds": 6}, map[string]any{"seconds": float64(6), "resolution": "720p", "image_input_count": float64(0), "video_input_count": float64(0)}},
-			{"minimax-h3", map[string]any{"prompt": "ocean", "workflow_id": "text-to-video", "seconds": 5, "size": "1376x768"}, map[string]any{"seconds": float64(5), "resolution": "768p", "image_input_count": float64(0), "video_input_count": float64(0)}},
+			{"seedance-2-0-mini-official", map[string]any{"prompt": "ocean", "duration": 5}, map[string]any{"count": float64(1), "seconds": float64(5), "resolution": "720P", "input_images": float64(0), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(0)}},
+			{"wan3.0-video", map[string]any{"prompt": "ocean", "duration": 5}, map[string]any{"count": float64(1), "seconds": float64(5), "input_video_seconds": float64(0), "resolution": "720P", "input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0)}},
+			{"grok-v1.5-video", map[string]any{"prompt": "ocean", "seconds": 6}, map[string]any{"count": float64(1), "seconds": float64(6), "resolution": "720P", "input_images": float64(0), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(0)}},
+			{"minimax-h3", map[string]any{"prompt": "ocean", "workflow_id": "text-to-video", "seconds": 5, "size": "1376x768"}, map[string]any{"count": float64(1), "seconds": float64(5), "resolution": "768P", "input_images": float64(0), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(0)}},
 		} {
 			t.Run(tc.model, func(t *testing.T) {
 				assert.Equal(t, tc.want, callObject(t, "extractUsage", map[string]any{
@@ -522,13 +511,13 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				schema, _ := plugin.Meta.UsageForModel(tc.model)
-				assert.Equal(t, "count", schema["image_input_count"].Unit)
-				assert.Equal(t, "count", schema["video_input_count"].Unit)
+				assert.Equal(t, "count", schema["input_images"].Unit)
+				assert.Equal(t, "count", schema["input_videos"].Unit)
 				facts := callObject(t, "extractUsage", map[string]any{
 					"upstreamModel": tc.model, "usagePurpose": "facts", "requestBody": tc.body,
 				})
-				assert.Equal(t, tc.images, facts["image_input_count"])
-				assert.Equal(t, tc.videos, facts["video_input_count"])
+				assert.Equal(t, tc.images, facts["input_images"])
+				assert.Equal(t, tc.videos, facts["input_videos"])
 			})
 		}
 	})
@@ -546,7 +535,7 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 			quota      int
 		}{
 			{`tier("base", u("seconds") * 0.02)`, 50000},
-			{`tier("base", u("seconds") * 0.02 + u("image_input_count") * 0.10 + u("video_input_count") * 0.30)`, 450000},
+			{`tier("base", u("seconds") * 0.02 + u("input_images") * 0.10 + u("input_videos") * 0.30)`, 450000},
 		} {
 			snapshot := &billingexpr.BillingSnapshot{
 				ExprString: tc.expression, ExprHash: billingexpr.ExprHashString(tc.expression),
@@ -567,7 +556,7 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 		}
 	})
 
-	t.Run("实际Token结算保留请求素材数", func(t *testing.T) {
+	t.Run("实际秒数结算保留请求素材数", func(t *testing.T) {
 		facts := callObject(t, "extractUsage", map[string]any{
 			"upstreamModel": "seedance-2-5-official", "usagePurpose": "facts", "requestBody": map[string]any{
 				"prompt": "ocean", "duration": 5,
@@ -575,23 +564,23 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 				"videos": []any{map[string]any{"url": "https://cdn.example/ref.mp4", "role": "reference_video"}},
 			},
 		})
-		assert.Equal(t, float64(756000), facts["tokens"])
-		expression := `tier("base", u("tokens") * 70 / 1000000 + u("image_input_count") * 0.10 + u("video_input_count") * 0.30)`
+		assert.Equal(t, float64(5), facts["seconds"])
+		expression := `tier("base", u("seconds") * 0.02 + u("input_images") * 0.10 + u("input_videos") * 0.30)`
 		snapshot := &billingexpr.BillingSnapshot{
 			ExprString: expression, ExprHash: billingexpr.ExprHashString(expression),
 			GroupRatio: 1, QuotaPerUnit: 500000, ExprVersion: 1, TaskUsageBilling: true, UsageFacts: facts,
 		}
 		reserved, _, err := service.EvaluateTaskCompletionUsage(snapshot, nil)
 		require.NoError(t, err)
-		assert.Equal(t, 26660000, reserved.ActualQuotaAfterGroup)
+		assert.Equal(t, 250000, reserved.ActualQuotaAfterGroup)
 		actual := callObject(t, "extractUsageOnComplete", map[string]any{"upstreamModel": "seedance-2-5-official"},
-			map[string]any{"status": "SUCCESS"}, map[string]any{"usage": map[string]any{"total_tokens": 100000}})
+			map[string]any{"status": "SUCCESS"}, map[string]any{"seconds": 10, "usage": map[string]any{"total_tokens": 100000}})
 		settled, finalFacts, err := service.EvaluateTaskCompletionUsage(snapshot, actual)
 		require.NoError(t, err)
-		assert.Equal(t, 3700000, settled.ActualQuotaAfterGroup)
-		assert.Equal(t, float64(100000), finalFacts["tokens"])
-		assert.Equal(t, float64(1), finalFacts["image_input_count"])
-		assert.Equal(t, float64(1), finalFacts["video_input_count"])
-		assert.Equal(t, float64(756000), snapshot.UsageFacts["tokens"])
+		assert.Equal(t, 300000, settled.ActualQuotaAfterGroup)
+		assert.Equal(t, float64(10), finalFacts["seconds"])
+		assert.Equal(t, float64(1), finalFacts["input_images"])
+		assert.Equal(t, float64(1), finalFacts["input_videos"])
+		assert.Equal(t, float64(5), snapshot.UsageFacts["seconds"])
 	})
 }

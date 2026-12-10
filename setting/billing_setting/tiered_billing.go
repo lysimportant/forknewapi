@@ -137,6 +137,7 @@ func TaskExprCompatible(expression string, schema map[string]jsplugin.UsageField
 	if strings.TrimSpace(expression) == "" {
 		return false
 	}
+	expression = NormalizeLegacyVideoTaskExpr(expression, schema)
 	if _, err := billingexpr.CompileFromCache(expression); err != nil {
 		return false
 	}
@@ -247,6 +248,7 @@ func smokeTestExpr(exprStr string) error {
 // declared by its plugin. Literal u() keys must be declared; dynamic calls are
 // still exercised by the generated runtime vectors when possible.
 func SmokeTestTaskExpr(exprStr string, schema map[string]jsplugin.UsageFieldSchema) error {
+	exprStr = NormalizeLegacyVideoTaskExpr(exprStr, schema)
 	if _, err := billingexpr.CompileFromCache(exprStr); err != nil {
 		return err
 	}

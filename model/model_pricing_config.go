@@ -323,11 +323,13 @@ func GetModelPricingSnapshot(names []string) (*ModelPricingSnapshot, error) {
 				if !overridden && entry.Effective["billing_setting.billing_mode"] == billing_setting.BillingModeTieredExpr {
 					expression, _ = entry.Effective["billing_setting.billing_expr"].(string)
 				}
+				validationSchema := taskPricingValidationSchema(generation, name, plugin)
+				compatibleExpr := billing_setting.NormalizeLegacyVideoTaskExpr(expression, validationSchema)
 				relaysModel := plugin.Meta.RelaysModel(name)
 				entry.PluginVariants = append(entry.PluginVariants, ModelPricingPluginVariant{
 					PluginKey: plugin.Meta.Key, PluginName: plugin.Meta.Name, Icon: plugin.Meta.Icon,
-					UsageSchema: schema, UsageExamples: examples, Configured: configuredExpr, Effective: expression,
-					Compatible: billing_setting.TaskExprCompatible(expression, taskPricingValidationSchema(generation, name, plugin)) && billing_setting.TaskPriceExpr(expression, overridden, relaysModel),
+					UsageSchema: schema, UsageExamples: examples, Configured: configuredExpr, Effective: compatibleExpr,
+					Compatible: billing_setting.TaskExprCompatible(compatibleExpr, validationSchema) && billing_setting.TaskPriceExpr(compatibleExpr, overridden, relaysModel),
 					Relay:      relaysModel,
 				})
 			}

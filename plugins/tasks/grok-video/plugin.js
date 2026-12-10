@@ -14,23 +14,61 @@ export const meta = {
   fetchMode: "per_task",
   protocols: ["openai_video", { name: "openai_responses", supports: ["stream", "sync", "background"] }],
   usageSchema: {
+    count: {
+      type: "number",
+      unit: "count",
+      unitLabel: { en: "video", zh: "条" },
+      description: { en: "Video generation unit price", zh: "视频生成单价" },
+    },
     seconds: {
       type: "number",
       unit: "second",
-      description: {
-        en: "Video duration in seconds; seconds or duration is required, greater than zero and at most 3600.",
-        zh: "视频时长（秒）；请求必须提供seconds或duration，大于0且不超过3600。",
-      },
+      description: { en: "Video generation unit price", zh: "视频生成单价" },
     },
     resolution: {
-      enum: ["unspecified", "480p", "720p", "1080p", "4k"],
-      description: {
-        en: "Shared pricing options: 480p, 720p and 1080p; availability depends on the upstream model. unspecified preserves the provider default; 4k is retained only for existing third-party configurations, not documented xAI support.",
-        zh: "共享定价选项为480p、720p、1080p，实际可用档位取决于上游模型。unspecified 保留上游默认；4k 仅兼容既有第三方配置，不表示 xAI 官方支持。",
+      enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+      enumLabels: {
+        "480P": { en: "480P", zh: "480P" },
+        "720P": { en: "720P", zh: "720P" },
+        "768P": { en: "768P", zh: "768P" },
+        "1080P": { en: "1080P", zh: "1080P" },
+        "2K": { en: "2K", zh: "2K" },
+        "4K": { en: "4K", zh: "4K" },
       },
+      description: { en: "Output video resolution", zh: "输出视频分辨率" },
+    },
+    input_images: {
+      type: "number",
+      unit: "count",
+      unitLabel: { en: "image", zh: "张" },
+      description: { en: "Input image unit price", zh: "输入图片单价" },
+    },
+    input_videos: {
+      type: "number",
+      unit: "count",
+      unitLabel: { en: "video", zh: "段" },
+      description: { en: "Input video unit price", zh: "输入视频单价" },
+    },
+    input_video_seconds: {
+      type: "number",
+      unit: "second",
+      description: { en: "Input video unit price", zh: "输入视频单价" },
+    },
+    input_audios: {
+      type: "number",
+      unit: "count",
+      unitLabel: { en: "audio", zh: "段" },
+      description: { en: "Input audio unit price", zh: "输入音频单价" },
     },
   },
+  usageExamples: [
+    { label: "480P · 6s", facts: { count: 1, seconds: 6, resolution: "480P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+    { label: "720P · 10s", facts: { count: 1, seconds: 10, resolution: "720P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+    { label: "1080P · 10s", facts: { count: 1, seconds: 10, resolution: "1080P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+  ],
 };
+
+const GROK_RESOLUTIONS = ["480p", "720p", "1080p", "4k"];
 
 /** 规范化根地址、/v1 地址或完整 /v1/videos 提交地址；不改变供应商自定义路径前缀。 */
 function apiBase(ctx) {
@@ -62,7 +100,7 @@ function validateRequest(req) {
   for (const key of ["n", "count", "batch_size"]) {
     if (req[key] !== undefined && ![1, "1"].includes(req[key])) throw new Error("only one video per request is supported");
   }
-  if (req.resolution !== undefined && (typeof req.resolution !== "string" || !meta.usageSchema.resolution.enum.slice(1).includes(req.resolution.toLowerCase())))
+  if (req.resolution !== undefined && (typeof req.resolution !== "string" || !GROK_RESOLUTIONS.includes(req.resolution.toLowerCase())))
     throw new Error("resolution must be 480p, 720p or 1080p; 4k is accepted only for legacy third-party compatibility");
   // 计费参数只接受顶层值，防止透传对象另带时长、批量或清晰度绕过预扣校验。
   for (const container of ["metadata", "parameters"]) {
@@ -84,7 +122,7 @@ function resolutionFact(req) {
   if (req.size !== undefined) {
     if (typeof req.size !== "string") throw new Error("size must be a resolution label or pixel dimensions");
     const size = req.size.toLowerCase();
-    if (meta.usageSchema.resolution.enum.slice(1).includes(size)) sizeResolution = size;
+    if (GROK_RESOLUTIONS.includes(size)) sizeResolution = size;
     else {
       const dimensions = /^(\d{1,4})x(\d{1,4})$/.exec(size);
       const shortSide = dimensions ? Math.min(Number(dimensions[1]), Number(dimensions[2])) : 0;
@@ -94,7 +132,7 @@ function resolutionFact(req) {
   }
   const resolution = req.resolution === undefined ? sizeResolution : String(req.resolution).toLowerCase();
   if (sizeResolution && sizeResolution !== resolution) throw new Error("resolution and size conflict");
-  return resolution || "unspecified";
+  return (resolution || "720p").toUpperCase();
 }
 
 /** 构造第三方 /videos 请求；有文件时复用宿主 multipart 文件引用，不读取本机文件。 */
@@ -133,12 +171,21 @@ export function parseSubmitResponse(_ctx, resp) {
   return { taskId, taskData: body };
 }
 
-/** 报告已校验秒数与清晰度；旧倍率入口返回空对象，防止额外乘价。 */
+/** 报告已校验秒数、清晰度及参考素材数；旧倍率入口返回空对象，防止额外乘价。 */
 export function extractUsage(ctx) {
   validateRequest(ctx.requestBody);
   if (ctx.usagePurpose === "billing_ratios") return {};
   const req = ctx.requestBody;
-  return { seconds: Number(req.seconds === undefined ? req.duration : req.seconds), resolution: resolutionFact(req) };
+  const inputImages = (ctx.files && ctx.files.length) ? ctx.files.length : (req.input_reference || req.image ? 1 : 0);
+  return {
+    count: 1,
+    seconds: Number(req.seconds === undefined ? req.duration : req.seconds),
+    resolution: resolutionFact(req),
+    input_images: inputImages,
+    input_videos: 0,
+    input_video_seconds: 0,
+    input_audios: 0,
+  };
 }
 
 /** 成功时按上游明确提供的有效秒数结算；缺失时保留预扣秒数，请求清晰度不变，错误秒数显式报错。 */

@@ -193,135 +193,56 @@ const BUDGET_LIMITS = {
 };
 
 /** 引用素材按文件数提供可选的输入单价；只计算已校验的引用条目，不读取文件内容。 */
-const INPUT_USAGE_SCHEMA = {
-  image_input_count: {
+const USAGE_SCHEMA = {
+  count: {
+    type: "number",
+    unit: "count",
+    unitLabel: { en: "video", zh: "条" },
+    description: { en: "Video generation unit price", zh: "视频生成单价" },
+  },
+  seconds: {
+    type: "number",
+    unit: "second",
+    description: { en: "Video generation unit price", zh: "视频生成单价" },
+  },
+  resolution: {
+    enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+    enumLabels: {
+      "480P": { en: "480P", zh: "480P" },
+      "720P": { en: "720P", zh: "720P" },
+      "768P": { en: "768P", zh: "768P" },
+      "1080P": { en: "1080P", zh: "1080P" },
+      "2K": { en: "2K", zh: "2K" },
+      "4K": { en: "4K", zh: "4K" },
+    },
+    description: { en: "Output video resolution", zh: "输出视频分辨率" },
+  },
+  input_images: {
     type: "number",
     unit: "count",
     unitLabel: { en: "image", zh: "张" },
-    description: { en: "Image input unit price", zh: "图片输入单价" },
+    description: { en: "Input image unit price", zh: "输入图片单价" },
   },
-  video_input_count: {
+  input_videos: {
     type: "number",
     unit: "count",
     unitLabel: { en: "video", zh: "段" },
-    description: { en: "Video input unit price", zh: "视频输入单价" },
-  },
-};
-
-/** Grok 按输出秒数与分辨率定价；图片引用仍可单独定价。 */
-const GROK_USAGE_SCHEMA = {
-  ...INPUT_USAGE_SCHEMA,
-  seconds: {
-    type: "number",
-    unit: "second",
-    description: { en: "Video generation unit price", zh: "视频生成单价" },
-  },
-  resolution: {
-    enum: GROK_RESOLUTIONS,
-    enumLabels: {
-      "720p": { en: "720p", zh: "720p" },
-      "1080p": { en: "1080p", zh: "1080p" },
-    },
-    description: { en: "Output video resolution", zh: "输出视频分辨率" },
-  },
-};
-
-/** Moon Seedance 的 Token 用量与输入素材数可分别定价；tokens 不是金额。 */
-const TOKEN_USAGE_SCHEMA = {
-  ...INPUT_USAGE_SCHEMA,
-  tokens: {
-    type: "number",
-    unit: "token",
-    description: { en: "Video token unit price", zh: "视频 Token 单价" },
-  },
-  resolution: {
-    enum: TOKEN_RESOLUTIONS,
-    enumLabels: {
-      "480p": { en: "480p", zh: "480p" },
-      "720p": { en: "720p", zh: "720p" },
-      "1080p": { en: "1080p", zh: "1080p" },
-      "4k": { en: "4k", zh: "4k" },
-    },
-    description: { en: "Output video resolution", zh: "输出视频分辨率" },
-  },
-  video_input: {
-    enum: ["none", "video"],
-    enumLabels: {
-      none: { en: "No reference video", zh: "无参考视频" },
-      video: { en: "With reference video", zh: "有参考视频" },
-    },
-    description: { en: "Reference video input", zh: "参考视频输入" },
-  },
-};
-
-/** Wan 的 seconds 事实只含输出时长；参考视频时长单独按秒计费，输入素材数可另行定价。 */
-const WAN_USAGE_SCHEMA = {
-  ...INPUT_USAGE_SCHEMA,
-  seconds: {
-    type: "number",
-    unit: "second",
-    description: { en: "Video generation unit price", zh: "视频生成单价" },
+    description: { en: "Input video unit price", zh: "输入视频单价" },
   },
   input_video_seconds: {
     type: "number",
     unit: "second",
     description: { en: "Input video unit price", zh: "输入视频单价" },
   },
-  resolution: {
-    enum: WAN_RESOLUTIONS,
-    enumLabels: {
-      "480P": { en: "480P", zh: "480P" },
-      "720P": { en: "720P", zh: "720P" },
-      "1080P": { en: "1080P", zh: "1080P" },
-    },
-    description: { en: "Output video resolution", zh: "输出视频分辨率" },
-  },
-};
-
-/** 官转的秒数事实只含输出时长；参考素材另按文件数计。 */
-const PT_USAGE_SCHEMA = {
-  ...INPUT_USAGE_SCHEMA,
-  seconds: { type: "number", unit: "second", description: { en: "Video generation unit price", zh: "视频生成单价" } },
-  resolution: {
-    enum: ["480p", "720p"],
-    enumLabels: { "480p": { en: "480p", zh: "480p" }, "720p": { en: "720p", zh: "720p" } },
-    description: { en: "Output video resolution", zh: "输出视频分辨率" },
-  },
-};
-/** 底价按次模型的生成事实固定为一次；输入素材可单独定价。 */
-const BUDGET_PER_REQUEST_USAGE_SCHEMA = {
-  ...INPUT_USAGE_SCHEMA,
-  video_count: { type: "number", unit: "count", description: { en: "Video generation unit price", zh: "视频生成单价" } },
-  resolution: PT_USAGE_SCHEMA.resolution,
-};
-/** 底价按秒模型的秒数事实只含输出时长；输入素材按文件数另计。 */
-const BUDGET_PER_SECOND_USAGE_SCHEMA = {
-  ...INPUT_USAGE_SCHEMA,
-  seconds: { type: "number", unit: "second", description: { en: "Video generation unit price", zh: "视频生成单价" } },
-  resolution: PT_USAGE_SCHEMA.resolution,
-};
-/** H3 暴露输出秒数和输入素材数；不把 Moon 积分换算为美元。 */
-const H3_USAGE_SCHEMA = {
-  ...INPUT_USAGE_SCHEMA,
-  seconds: {
+  input_audios: {
     type: "number",
-    unit: "second",
-    description: { en: "Video generation unit price", zh: "视频生成单价" },
-  },
-  resolution: {
-    enum: H3_RESOLUTIONS,
-    enumLabels: {
-      "480p": { en: "480p", zh: "480p" },
-      "768p": { en: "768p", zh: "768p" },
-      "1080p": { en: "1080p", zh: "1080p" },
-      "2k": { en: "2K", zh: "2K" },
-      "4k": { en: "4K", zh: "4K" },
-    },
-    description: { en: "Output video resolution", zh: "输出视频分辨率" },
+    unit: "count",
+    unitLabel: { en: "audio", zh: "段" },
+    description: { en: "Input audio unit price", zh: "输入音频单价" },
   },
 };
 
-/** Moon 插件元信息；价格沿用管理员配置，不内置人民币到美元的换算。 */
+/** Moon 插件元信息；统一七字段计费契约，价格沿用管理员配置，不内置人民币到美元的换算。 */
 export const meta = {
   apiVersion: 1,
   key: "moon",
@@ -338,22 +259,14 @@ export const meta = {
   modelDiscovery: { protocol: "openai", path: "/v1/models" },
   fetchMode: "per_task",
   requiredCapabilities: ["task-submit-no-retry@1"],
-  usageSchema: TOKEN_USAGE_SCHEMA,
-  usageProfiles: [
-    { models: WAN_MODELS, schema: WAN_USAGE_SCHEMA },
-    { models: PT_MODELS, schema: PT_USAGE_SCHEMA },
-    { models: BUDGET_PER_REQUEST_MODELS, schema: BUDGET_PER_REQUEST_USAGE_SCHEMA },
-    { models: BUDGET_PER_SECOND_MODELS, schema: BUDGET_PER_SECOND_USAGE_SCHEMA },
-    { models: [H3_MODEL], schema: H3_USAGE_SCHEMA },
-    { models: [GROK_MODEL], schema: GROK_USAGE_SCHEMA },
-  ],
+  usageSchema: USAGE_SCHEMA,
   usageExamples: [
-    { label: "5s · 720p", facts: { tokens: 108000, resolution: "720p", video_input: "none", image_input_count: 0, video_input_count: 0 } },
-    { label: "5s · 1080p", facts: { tokens: 243000, resolution: "1080p", video_input: "none", image_input_count: 0, video_input_count: 0 } },
-    { label: "5s · 4k", facts: { tokens: 972000, resolution: "4k", video_input: "none", image_input_count: 0, video_input_count: 0 } },
+    { label: "5s · 720P", facts: { count: 1, seconds: 5, resolution: "720P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+    { label: "5s · 1080P", facts: { count: 1, seconds: 5, resolution: "1080P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+    { label: "5s · 4K", facts: { count: 1, seconds: 5, resolution: "4K", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
     {
-      label: "2.0 · 5s · 720p · 1 image · 1 video",
-      facts: { tokens: 432000, resolution: "720p", video_input: "video", image_input_count: 1, video_input_count: 1 },
+      label: "2.0 · 5s · 720P · 1 image · 1 video",
+      facts: { count: 1, seconds: 5, resolution: "720P", input_images: 1, input_videos: 1, input_video_seconds: 0, input_audios: 0 },
     },
   ],
   protocols: ["openai_video", { name: "openai_responses", supports: ["stream", "sync", "background"] }],
@@ -596,7 +509,7 @@ function validateTokenReferences(req, duration, ratio, model) {
   if ((req.omni_reference_task_type === "edit" || req.omni_reference_task_type === "extend") && ratio !== "adaptive")
     throw new Error("edit and extend require adaptive ratio");
   if (req.omni_reference_task_type === "edit" && duration !== -1) throw new Error("edit requires duration -1");
-  return { imageCount, videoCount, hasReference: imageCount + videoCount + audioCount > 0 };
+  return { imageCount, videoCount, audioCount, hasReference: imageCount + videoCount + audioCount > 0 };
 }
 
 /** 将 image_urls 的 URL 或图片对象归一为已确认的 images 合同；两个字段不得同时出现。 */
@@ -695,6 +608,7 @@ function validateWanRequest(req, model) {
     videoInput: videos.count > 0 ? "video" : "none",
     imageCount: images.count,
     videoCount: videos.count,
+    audioCount: audios.count,
     hasReference: referenceCount + documentCount > 0,
   };
 }
@@ -779,7 +693,7 @@ function validatePTRequest(req, model) {
   if (entries.length > 1) throw new Error("Moon PT reference input forms are mutually exclusive");
   if (req.prompt !== undefined && (typeof req.prompt !== "string" || !req.prompt.trim())) throw new Error("prompt must be a non-empty string");
   let text = req.prompt || "";
-  const counts = { images: 0, videos: 0, audios: 0 };
+  const counts = { images: 0, videos: 0, audios: 0, videoSeconds: 0 };
   const frames = [];
   const addMedia = (type, role, url, durationSeconds) => {
     if (!isPublicMediaURL(url)) throw new Error("Moon PT reference must be a public HTTP(S) URL");
@@ -791,6 +705,7 @@ function validatePTRequest(req, model) {
       if (role !== "reference_" + type) throw new Error("unsupported Moon PT reference role");
       ptReferenceDuration(durationSeconds);
       counts[type === "video" ? "videos" : "audios"]++;
+      if (type === "video") counts.videoSeconds += Number(durationSeconds);
     } else throw new Error("unsupported Moon PT reference type");
   };
   if (req.content !== undefined) {
@@ -874,8 +789,10 @@ function validatePTRequest(req, model) {
     duration,
     resolution,
     ratio,
+    referenceVideoSeconds: counts.videoSeconds,
     imageCount: counts.images,
     videoCount: counts.videos,
+    audioCount: counts.audios,
     hasReference: counts.images + counts.videos + counts.audios > 0,
   };
 }
@@ -891,7 +808,7 @@ function validateBudgetRequest(req, model) {
   const limits = BUDGET_LIMITS[model];
   const range = limits.resolutions[resolution];
   if (duration < range[0] || duration > range[1]) throw new Error("Moon budget duration is outside the model and resolution range");
-  const counts = { images: 0, videos: 0, audios: 0 };
+  const counts = { images: 0, videos: 0, audios: 0, videoSeconds: 0 };
   for (const [fields, type] of [
     [["images", "image_urls", "image_refs", "reference_images"], "images"],
     [["videos", "video_urls", "video_refs"], "videos"],
@@ -913,7 +830,10 @@ function validateBudgetRequest(req, model) {
         if (type === "images" && ["first_frame", "last_frame"].includes(media.role))
           throw new Error("Moon budget plugin does not support first_frame or last_frame roles");
         if (type === "images" && media.role !== undefined && media.role !== "reference_image") throw new Error("unsupported Moon budget image role");
-        if (media.durationSeconds !== undefined) ptReferenceDuration(media.durationSeconds);
+        if (media.durationSeconds !== undefined) {
+          ptReferenceDuration(media.durationSeconds);
+          if (type === "videos") counts.videoSeconds += Number(media.durationSeconds);
+        }
         counts[type]++;
       }
     }
@@ -936,8 +856,10 @@ function validateBudgetRequest(req, model) {
     resolution,
     ratio,
     model,
+    referenceVideoSeconds: counts.videoSeconds,
     imageCount: counts.images,
     videoCount: counts.videos,
+    audioCount: counts.audios,
     hasReference: counts.images + counts.videos + counts.audios > 0,
   };
 }
@@ -1006,6 +928,7 @@ function validateH3Request(req, model) {
     videoInput: videoCount > 0 ? "video" : "none",
     imageCount: imageCount,
     videoCount: videoCount,
+    audioCount: audioCount,
     hasReference: hasReference,
     h3: true,
   };
@@ -1043,6 +966,7 @@ function validateGrokRequest(req, model) {
     grok: true,
     imageCount: req.input_reference !== undefined ? 1 : req.reference_images ? req.reference_images.length : 0,
     videoCount: 0,
+    audioCount: 0,
     hasReference: req.input_reference !== undefined || req.reference_images !== undefined,
   };
 }
@@ -1587,59 +1511,23 @@ export function parseSubmitResponse(_ctx, response) {
   return { taskId: taskId, taskData: body };
 }
 
-/** 预留使用对应分辨率的 16:9 像素上限，与 Moon 保守估算保持一致。 */
-function resolutionPixels(resolution) {
-  if (resolution === "480p") return [854, 480];
-  if (resolution === "1080p") return [1920, 1080];
-  if (resolution === "4k") return [3840, 2160];
-  return [1280, 720];
-}
-
-/** 按 24 × 宽 × 高 / 1024 估算 tokens；自动输出和每段参考视频按模型最大时长预留。 */
-function estimateTokens(duration, resolution, videoInputCount, model) {
-  const maxSeconds = model === "seedance-2-5-official" ? 30 : 15;
-  const seconds = duration === -1 ? maxSeconds : duration;
-  const totalSeconds = seconds + videoInputCount * maxSeconds;
-  const pixels = resolutionPixels(resolution);
-  return (totalSeconds * pixels[0] * pixels[1] * 24) / 1024;
-}
-
-/** 将已校验的请求素材条目转换为输入计费事实；零素材也返回 0，重复引用不去重。 */
-function inputUsageFacts(facts) {
-  return {
-    image_input_count: facts.imageCount || 0,
-    video_input_count: facts.videoCount || 0,
-  };
-}
-
-/** 返回宿主用量事实；billing_ratios 不伪造 Moon 的币值或倍率。 */
+/** 返回宿主统一七字段用量事实；billing_ratios 不重复乘价。 */
 export function extractUsage(ctx) {
   const request = ctx.requestBody || {};
   const model = modelName(ctx, request);
   if (!MODELS.includes(model)) throw new Error("unsupported Moon model");
   if (ctx.usagePurpose === "billing_ratios") return null;
   const facts = validateKnownFields(request, model, true);
-  if (isGrok(model)) return { seconds: facts.duration, resolution: facts.resolution, ...inputUsageFacts(facts) };
-  if (isPT(model)) return { seconds: facts.duration, resolution: facts.resolution, ...inputUsageFacts(facts) };
-  if (isBudget(model)) {
-    return BUDGET_PER_REQUEST_MODELS.includes(model)
-      ? { video_count: 1, resolution: facts.resolution, ...inputUsageFacts(facts) }
-      : { seconds: facts.duration, resolution: facts.resolution, ...inputUsageFacts(facts) };
-  }
-  if (isWan(model)) {
-    return {
-      seconds: facts.duration,
-      input_video_seconds: facts.referenceVideoSeconds || 0,
-      resolution: facts.resolution,
-      ...inputUsageFacts(facts),
-    };
-  }
-  if (isH3(model)) return { seconds: facts.duration, resolution: facts.resolution, ...inputUsageFacts(facts) };
+  const maxTokenSeconds = model === "seedance-2-5-official" ? 30 : 15;
+  const seconds = isTokenModel(model) && facts.duration === -1 ? maxTokenSeconds : facts.duration;
   return {
-    tokens: estimateTokens(facts.duration, facts.resolution, facts.videoCount, model),
-    resolution: facts.resolution,
-    video_input: facts.videoInput,
-    ...inputUsageFacts(facts),
+    count: 1,
+    seconds: seconds,
+    resolution: String(facts.resolution).toUpperCase(),
+    input_images: facts.imageCount || 0,
+    input_videos: facts.videoCount || 0,
+    input_video_seconds: facts.referenceVideoSeconds || 0,
+    input_audios: facts.audioCount || 0,
   };
 }
 
@@ -1654,20 +1542,23 @@ function actualH3Usage(body) {
   else if (typeof rawSeconds === "string" && /^\d+$/.test(rawSeconds.trim())) seconds = Number(rawSeconds);
   if (Number.isInteger(seconds) && seconds >= 4 && seconds <= 15) facts.seconds = seconds;
   const resolution = trimmed(billing.resolution).toLowerCase();
-  if (H3_RESOLUTIONS.includes(resolution)) facts.resolution = resolution;
+  if (H3_RESOLUTIONS.includes(resolution)) facts.resolution = resolution.toUpperCase();
   return Object.keys(facts).length ? facts : null;
 }
 
-/** Seedance 使用实际 tokens，H3 采纳有界事实；Wan/Grok 请求秒数与分辨率保留于提交快照，不从积分或未确认字段推测。 */
+/** H3 采纳有界事实；Token 系列如有有界实际秒数则覆盖，否则沿用提交快照；积分不参与美元定价。 */
 export function extractUsageOnComplete(task, result, body) {
   if (!result || result.status !== "SUCCESS" || !body || typeof body !== "object") return null;
   const source = taskPayload(body);
   const model = modelName(task, source);
   if (isH3(model)) return actualH3Usage(source);
   if (!isTokenModel(model)) return null;
-  const tokens = actualTokens(source);
-  if (tokens === null) throw new Error("Moon completion requires valid usage.total_tokens");
-  return { tokens: tokens };
+  const maxSeconds = model === "seedance-2-5-official" ? 30 : 15;
+  const rawDuration = source.seconds !== undefined ? source.seconds : source.duration;
+  if (typeof rawDuration === "number" && Number.isInteger(rawDuration) && rawDuration >= 1 && rawDuration <= maxSeconds) {
+    return { seconds: rawDuration };
+  }
+  return null;
 }
 
 /** 构造轮询请求；任务 ID 只作为路径参数编码，不拼接用户字段。 */

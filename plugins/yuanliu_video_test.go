@@ -52,7 +52,7 @@ func TestYuanliuModelContracts(t *testing.T) {
 	assert.Empty(t, plugin.Meta.UsageProfiles)
 	assert.Equal(t, "count", plugin.Meta.UsageSchema["count"].Unit)
 	assert.Equal(t, "second", plugin.Meta.UsageSchema["seconds"].Unit)
-	assert.Equal(t, []string{"480p", "720p", "1080p", "2k"}, plugin.Meta.UsageSchema["resolution"].Enum)
+	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
 	for key, want := range map[string]string{"input_images": "image", "input_videos": "video", "input_audios": "audio"} {
 		field, ok := plugin.Meta.UsageSchema[key]
 		require.True(t, ok)
@@ -133,14 +133,14 @@ func TestYuanliuModelContracts(t *testing.T) {
 			assert.Equal(t, model.defaultResolution, payload["resolution"])
 			assert.NotContains(t, payload, "seconds")
 			usage := yuanliuHookObject(t, plugin, "extractUsage", ctx)
-			assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(model.min), "resolution": model.defaultResolution, "input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0)}, usage)
+			assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(model.min), "resolution": strings.ToUpper(model.defaultResolution), "input_images": float64(0), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(0)}, usage)
 			ctx["usagePurpose"] = "billing_ratios"
 			assert.Empty(t, yuanliuHookObject(t, plugin, "extractUsage", ctx))
 			ctx["usagePurpose"] = "facts"
 			completion := yuanliuHookObject(t, plugin, "extractUsageOnComplete", map[string]any{
 				"upstreamModel": model.id, "state": map[string]any{"duration": model.min, "resolution": model.defaultResolution},
 			}, map[string]any{"status": "SUCCESS"}, map[string]any{"seconds": model.max, "billing": map[string]any{"charged": 9876}})
-			assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(model.max), "resolution": model.defaultResolution}, completion)
+			assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(model.max), "resolution": strings.ToUpper(model.defaultResolution)}, completion)
 
 			for _, duration := range []int{model.min - 1, model.max + 1} {
 				invalid := map[string]any{"model": model.alias, "prompt": "ocean", "duration": duration}
@@ -232,7 +232,7 @@ func TestYuanliuDynamicModelLifecycle(t *testing.T) {
 			assert.Equal(t, upstream, payload["model"])
 			assert.Equal(t, float64(45), payload["duration"])
 			assert.Equal(t, resolution, payload["resolution"])
-			wantFacts := map[string]any{"count": float64(1), "seconds": float64(45), "resolution": resolution, "input_images": float64(1), "input_videos": float64(1), "input_audios": float64(1)}
+			wantFacts := map[string]any{"count": float64(1), "seconds": float64(45), "resolution": strings.ToUpper(resolution), "input_images": float64(1), "input_videos": float64(1), "input_video_seconds": float64(0), "input_audios": float64(1)}
 			assert.Equal(t, wantFacts, yuanliuHookObject(t, plugin, "extractUsage", ctx))
 			parsed := yuanliuHookObject(t, plugin, "parseSubmitResponse", ctx, map[string]any{
 				"statusCode": 201, "body": map[string]any{"id": "upstream/new-task", "status": "queued"},
@@ -241,10 +241,10 @@ func TestYuanliuDynamicModelLifecycle(t *testing.T) {
 			result := yuanliuHookObject(t, plugin, "parseTaskResult", ctx, map[string]any{"status": "completed"})
 			assert.Equal(t, "SUCCESS", result["status"])
 			task := map[string]any{"model": alias, "upstreamModel": upstream, "state": parsed["state"]}
-			assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(45), "resolution": resolution}, yuanliuHookObject(t, plugin, "extractUsageOnComplete", task, result, map[string]any{
+			assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(45), "resolution": strings.ToUpper(resolution)}, yuanliuHookObject(t, plugin, "extractUsageOnComplete", task, result, map[string]any{
 				"billing": map[string]any{"charged": 987654321},
 			}))
-			assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(60), "resolution": resolution},
+			assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(60), "resolution": strings.ToUpper(resolution)},
 				yuanliuHookObject(t, plugin, "extractUsageOnComplete", task, result, map[string]any{"seconds": "60"}))
 			query := yuanliuHookObject(t, plugin, "buildQueryRequest", map[string]any{
 				"baseUrl": ctx["baseUrl"], "apiKey": ctx["apiKey"], "taskId": parsed["taskId"],
@@ -259,7 +259,7 @@ func TestYuanliuDynamicModelLifecycle(t *testing.T) {
 		require.ErrorContains(t, err, "duration")
 	}
 	for _, duration := range []int{1, 3600} {
-		assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(duration), "resolution": "720p", "input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0)},
+		assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(duration), "resolution": "720P", "input_images": float64(0), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(0)},
 			yuanliuHookObject(t, plugin, "extractUsage", map[string]any{
 				"upstreamModel": upstream, "requestBody": map[string]any{"prompt": "ocean", "duration": duration, "resolution": "720p"},
 			}))
@@ -342,12 +342,12 @@ func TestYuanliuOctoberModelContracts(t *testing.T) {
 				inputImages = 1
 			}
 			wantUsage := map[string]any{
-				"count": float64(1), "seconds": float64(model.min), "resolution": model.resolutions[0],
-				"input_images": float64(inputImages), "input_videos": float64(0), "input_audios": float64(0),
+				"count": float64(1), "seconds": float64(model.min), "resolution": strings.ToUpper(model.resolutions[0]),
+				"input_images": float64(inputImages), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(0),
 			}
 			assert.Equal(t, wantUsage, yuanliuHookObject(t, plugin, "extractUsage", ctx(body())))
 			// 完成钩子只报告上游确认的时长和清晰度，提交时冻结的参考素材数量由宿主合并保留。
-			assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(model.min), "resolution": model.resolutions[0]}, yuanliuHookObject(t, plugin, "extractUsageOnComplete",
+			assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(model.min), "resolution": strings.ToUpper(model.resolutions[0])}, yuanliuHookObject(t, plugin, "extractUsageOnComplete",
 				map[string]any{"upstreamModel": model.id, "state": map[string]any{"duration": model.min, "resolution": model.resolutions[0]}},
 				map[string]any{"status": "SUCCESS"}, map[string]any{"billing": map[string]any{"charged": 99999}},
 			))
@@ -523,8 +523,8 @@ func TestYuanliuReferenceContracts(t *testing.T) {
 	assert.Equal(t, "auto", payload["aspect_ratio"])
 	assert.NotContains(t, payload, "metadata")
 	assert.Equal(t, map[string]any{
-		"count": float64(1), "seconds": float64(5), "resolution": "720p",
-		"input_images": float64(4), "input_videos": float64(1), "input_audios": float64(1),
+		"count": float64(1), "seconds": float64(5), "resolution": "720P",
+		"input_images": float64(4), "input_videos": float64(1), "input_video_seconds": float64(0), "input_audios": float64(1),
 	}, yuanliuHookObject(t, plugin, "extractUsage", map[string]any{
 		"model": "Yuan-Seedance-2.0-LJ-Full", "upstreamModel": model, "requestBody": command["requestBody"], "usagePurpose": "facts",
 	}))
@@ -670,7 +670,7 @@ func TestYuanliuCanvasGenericReferences(t *testing.T) {
 			assert.Equal(t, []any{"https://cdn.example/audio.mp3", "https://cdn.example/audio.mp3"}, payload["audios"])
 			assert.NotContains(t, payload, "reference_images")
 			assert.NotContains(t, payload, "metadata")
-			assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(4), "resolution": "720p", "input_images": float64(3), "input_videos": float64(0), "input_audios": float64(2)}, yuanliuHookObject(t, plugin, "extractUsage", map[string]any{
+			assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(4), "resolution": "720P", "input_images": float64(3), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(2)}, yuanliuHookObject(t, plugin, "extractUsage", map[string]any{
 				"upstreamModel": upstream, "requestBody": command.RequestBody,
 			}))
 		})
@@ -721,7 +721,7 @@ func TestYuanliuTaskLifecycle(t *testing.T) {
 		})
 	}
 	task := map[string]any{"upstreamModel": "seedance-2.5-guanfang-anmiao", "state": map[string]any{"duration": 4, "resolution": "720p"}}
-	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(4), "resolution": "720p"}, yuanliuHookObject(t, plugin, "extractUsageOnComplete", task, map[string]any{"status": "SUCCESS"}, map[string]any{"billing": map[string]any{"charged": 99}}))
+	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(4), "resolution": "720P"}, yuanliuHookObject(t, plugin, "extractUsageOnComplete", task, map[string]any{"status": "SUCCESS"}, map[string]any{"billing": map[string]any{"charged": 99}}))
 	for _, invalid := range []map[string]any{{"seconds": 99999999}, {"seconds": "18446744073686646784"}, {"seconds": 4.5}, {"seconds": 0}, {"seconds": 4, "duration": 5}, {"size": "4k"}, {"resolution": "480p", "size": "720p"}} {
 		_, err := plugin.Engine.Call(t.Context(), "extractUsageOnComplete", task, map[string]any{"status": "SUCCESS"}, invalid)
 		require.Error(t, err)

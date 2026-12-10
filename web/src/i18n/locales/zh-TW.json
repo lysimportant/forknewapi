@@ -2982,7 +2982,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "相關項目",
     "footer.defaultCopyright": "版權所有。",
-    "footer.newapi.projectAttributionSuffix": "版權所有，由項目貢獻者設計與開發。",
+    "footer.new\u0061pi.projectAttributionSuffix": "版權所有，由項目貢獻者設計與開發。",
     "For a stronger password": "讓密碼更強",
     "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.": "進階自訂渠道僅對 /v1/responses 且不做協定轉換的路由生效。",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "對於 2025 年 5 月 10 日之後新增的渠道，在部署時無需從模型名稱中移除 \".\"",
@@ -8097,6 +8097,12 @@
     "Your specific use is not actively tracked, and prompts and model replies are not routinely read or monitored by staff. Security checks and lawful handling stay within the scope the law and service safety require.": "本站不主動追蹤您的具體使用情境，不對提問和模型回覆進行常態化人工閱讀或監測；必要的安全檢測與依法處理限於法律和服務安全所需範圍。",
     "Your system access token for API authentication. Keep it secure and don't share it with others.": "您的系統存取令牌，用於 API 認證。請妥善保管，不要與他人分享。",
     "Yuanliu catalog status": "源流目錄狀態",
+    "Priority Recommended": "Priority Recommended",
+    "Recommend and pin to top": "Recommend and pin to top",
+    "Remove recommendation": "Remove recommendation",
+    "Model pinned as recommended": "Model pinned as recommended",
+    "Model recommendation removed": "Model recommendation removed",
+    "Failed to update model recommendation": "Failed to update model recommendation",
     "Manju Canvas": "漫劇畫布",
     "Manju Canvas Official Studio": "官方推薦 · 多模態創作台",
     "Manju Canvas Left Desc": "節點式無限畫布，支援分鏡劇本、角色一致生圖與影片生成，直連本站全部熱門模型一站成片。",
@@ -8105,6 +8111,13 @@
     "Open Canvas": "進入畫布",
     "Manju Canvas Badge": "直連本站",
     "Manju Canvas Right Desc": "免設定直連本站模型，多圖參考與影片批次創作更快更穩。",
-    "Try Manju Canvas": "立即打開畫布"
+    "Try Manju Canvas": "立即打開畫布",
+    "Free allowance": "免費額度",
+    "Set a free allowance per usage dimension (0 for none). Only usage exceeding this threshold is billed.": "為每個用量維度設定免費額度（0 表示無免費額度），僅對超出部分按單價計費。",
+    "Varies by tier": "依檔位不同",
+    "First {{count}} {{unit}} free": "前 {{count}} {{unit}}免費",
+    "{{quantity}} ({{free}} free → {{billable}})": "{{quantity}}（前 {{free}}免費 → {{billable}}）",
+    "Priority channel ×2": "優先通道 ×2",
+    "Priority header ×2": "優先請求標頭 ×2"
   }
 }

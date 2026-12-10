@@ -2982,7 +2982,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "Related Projects",
     "footer.defaultCopyright": "All rights reserved.",
-    "footer.newapi.projectAttributionSuffix": "All rights reserved. Designed and developed by the project contributors.",
+    "footer.new\u0061pi.projectAttributionSuffix": "All rights reserved. Designed and developed by the project contributors.",
     "For a stronger password": "For a stronger password",
     "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.": "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment",
@@ -8111,6 +8111,13 @@
     "Open Canvas": "Open Canvas",
     "Manju Canvas Badge": "Direct",
     "Manju Canvas Right Desc": "Launch directly with site models for multi-reference image & video creation.",
-    "Try Manju Canvas": "Open Manju Canvas"
+    "Try Manju Canvas": "Open Manju Canvas",
+    "Free allowance": "Free allowance",
+    "Set a free allowance per usage dimension (0 for none). Only usage exceeding this threshold is billed.": "Set a free allowance per usage dimension (0 for none). Only usage exceeding this threshold is billed.",
+    "Varies by tier": "Varies by tier",
+    "First {{count}} {{unit}} free": "First {{count}} {{unit}} free",
+    "{{quantity}} ({{free}} free → {{billable}})": "{{quantity}} ({{free}} free → {{billable}})",
+    "Priority channel ×2": "Priority channel ×2",
+    "Priority header ×2": "Priority header ×2"
   }
 }

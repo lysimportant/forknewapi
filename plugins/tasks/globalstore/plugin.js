@@ -101,18 +101,30 @@ export const meta = {
   fetchMode: "per_task",
   requiredCapabilities: ["task-submit-no-retry@1"],
   protocols: ["openai_image", "openai_video"],
-  // 默认用量 = 视频：管理员可选「按次」(count) 或「清晰度 + 秒数」计费。
+  // 默认用量 = 视频：统一七字段契约。
   usageSchema: {
     count: {
       type: "number",
       unit: "count",
-      unitLabel: { en: "video", zh: "个" },
-      description: { en: "Per-call price of one video", zh: "视频按次单价" },
+      unitLabel: { en: "video", zh: "条" },
+      description: { en: "Video generation unit price", zh: "视频生成单价" },
     },
     seconds: {
       type: "number",
       unit: "second",
       description: { en: "Video generation unit price", zh: "视频生成单价" },
+    },
+    resolution: {
+      enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+      enumLabels: {
+        "480P": { en: "480P", zh: "480P" },
+        "720P": { en: "720P", zh: "720P" },
+        "768P": { en: "768P", zh: "768P" },
+        "1080P": { en: "1080P", zh: "1080P" },
+        "2K": { en: "2K", zh: "2K" },
+        "4K": { en: "4K", zh: "4K" },
+      },
+      description: { en: "Output video resolution", zh: "输出视频分辨率" },
     },
     input_images: {
       type: "number",
@@ -126,21 +138,21 @@ export const meta = {
       unitLabel: { en: "video", zh: "段" },
       description: { en: "Input video unit price", zh: "输入视频单价" },
     },
+    input_video_seconds: {
+      type: "number",
+      unit: "second",
+      description: { en: "Input video unit price", zh: "输入视频单价" },
+    },
     input_audios: {
       type: "number",
       unit: "count",
       unitLabel: { en: "audio", zh: "段" },
       description: { en: "Input audio unit price", zh: "输入音频单价" },
     },
-    video_resolution: {
-      enum: ["480p", "720p", "1080p", "2k", "4k"],
-      enumLabels: { "2k": { en: "2K", zh: "2K" }, "4k": { en: "4K", zh: "4K" } },
-      description: { en: "Requested video resolution", zh: "请求视频清晰度" },
-    },
   },
   usageExamples: [
-    { label: "720p · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, video_resolution: "720p" } },
-    { label: "720p · 5s · 参考素材", facts: { count: 1, seconds: 5, input_images: 1, input_videos: 1, input_audios: 1, video_resolution: "720p" } },
+    { label: "720P · 5s", facts: { count: 1, seconds: 5, resolution: "720P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+    { label: "720P · 5s · 参考素材", facts: { count: 1, seconds: 5, resolution: "720P", input_images: 1, input_videos: 1, input_video_seconds: 0, input_audios: 1 } },
   ],
   usageProfiles: [
     {
@@ -153,16 +165,28 @@ export const meta = {
     {
       modelTypes: ["video"],
       schema: {
-        count: { type: "number", unit: "count", unitLabel: { en: "video", zh: "个" }, description: { en: "Video generation unit price", zh: "视频按次单价" } },
+        count: { type: "number", unit: "count", unitLabel: { en: "video", zh: "条" }, description: { en: "Video generation unit price", zh: "视频生成单价" } },
         seconds: { type: "number", unit: "second", description: { en: "Video generation unit price", zh: "视频生成单价" } },
+        resolution: {
+          enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+          enumLabels: {
+            "480P": { en: "480P", zh: "480P" },
+            "720P": { en: "720P", zh: "720P" },
+            "768P": { en: "768P", zh: "768P" },
+            "1080P": { en: "1080P", zh: "1080P" },
+            "2K": { en: "2K", zh: "2K" },
+            "4K": { en: "4K", zh: "4K" },
+          },
+          description: { en: "Output video resolution", zh: "输出视频分辨率" },
+        },
         input_images: { type: "number", unit: "count", unitLabel: { en: "image", zh: "张" }, description: { en: "Input image unit price", zh: "输入图片单价" } },
         input_videos: { type: "number", unit: "count", unitLabel: { en: "video", zh: "段" }, description: { en: "Input video unit price", zh: "输入视频单价" } },
+        input_video_seconds: { type: "number", unit: "second", description: { en: "Input video unit price", zh: "输入视频单价" } },
         input_audios: { type: "number", unit: "count", unitLabel: { en: "audio", zh: "段" }, description: { en: "Input audio unit price", zh: "输入音频单价" } },
-        video_resolution: { enum: ["480p", "720p", "1080p", "2k", "4k"], enumLabels: { "2k": { en: "2K", zh: "2K" }, "4k": { en: "4K", zh: "4K" } }, description: { en: "Output video resolution", zh: "输出视频分辨率" } },
       },
       examples: [
-        { label: "720p · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, video_resolution: "720p" } },
-        { label: "720p · 5s · references", facts: { count: 1, seconds: 5, input_images: 1, input_videos: 1, input_audios: 1, video_resolution: "720p" } },
+        { label: "720P · 5s", facts: { count: 1, seconds: 5, resolution: "720P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+        { label: "720P · 5s · references", facts: { count: 1, seconds: 5, resolution: "720P", input_images: 1, input_videos: 1, input_video_seconds: 0, input_audios: 1 } },
       ],
     },
   ],
@@ -701,10 +725,10 @@ function taskKind(body, fallback, action) {
   return "video";
 }
 
-/** 清晰度事实只上报宿主声明的枚举；像素尺寸与上游大小写差异都归为「未知」。 */
+/** 清晰度事实只上报宿主声明的大写枚举；像素尺寸与上游大小写差异都归为「未知」。 */
 function videoUsageResolution(facts) {
-  const raw = trimmed(facts.resolution).toLowerCase();
-  return ["480p", "720p", "1080p", "2k", "4k"].includes(raw) ? raw : "";
+  const raw = trimmed(facts.resolution).toUpperCase();
+  return ["480P", "720P", "768P", "1080P", "2K", "4K"].includes(raw) ? raw : "";
 }
 
 /** 生成 GlobalStore 任务创建请求；提交结果未知时禁止宿主自动重试。 */
@@ -749,11 +773,12 @@ export function extractUsage(ctx) {
     count: 1,
     input_images: facts.references.length,
     input_videos: facts.videos.length,
+    input_video_seconds: 0,
     input_audios: facts.audios.length,
   };
   usage.seconds = facts.duration;
   const resolution = videoUsageResolution(facts);
-  if (resolution) usage.video_resolution = resolution;
+  if (resolution) usage.resolution = resolution;
   return usage;
 }
 

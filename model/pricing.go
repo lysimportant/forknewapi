@@ -435,6 +435,7 @@ func updatePricing() {
 		if _, usage, ok := taskPricingUsage(pluginGeneration, model); ok && !usesFixedPricing {
 			pricing.BillingUsageSchema = jsplugin.CloneUsageSchema(usage.schema)
 			pricing.BillingUsageExamples = jsplugin.CloneUsageExamples(usage.examples)
+			pricing.BillingExpr = billing_setting.NormalizeLegacyVideoTaskExpr(pricing.BillingExpr, usage.schema)
 		}
 		providers := taskPricingPlugins(pluginGeneration, model)
 		hasProviderOverride, relayed := false, false
@@ -466,7 +467,9 @@ func updatePricing() {
 				if hasExpression || billing_setting.GetBillingMode(model) == billing_setting.BillingModeTieredExpr || relaysModel && !perCall {
 					mode = billing_setting.BillingModeTieredExpr
 				}
-				if mode == billing_setting.BillingModeTieredExpr && (!billing_setting.TaskExprCompatible(expression, taskPricingValidationSchema(pluginGeneration, model, provider)) || !billing_setting.TaskPriceExpr(expression, overridden, relaysModel)) {
+				validationSchema := taskPricingValidationSchema(pluginGeneration, model, provider)
+				expression = billing_setting.NormalizeLegacyVideoTaskExpr(expression, validationSchema)
+				if mode == billing_setting.BillingModeTieredExpr && (!billing_setting.TaskExprCompatible(expression, validationSchema) || !billing_setting.TaskPriceExpr(expression, overridden, relaysModel)) {
 					expression = ""
 				}
 				pricing.BillingPluginVariants = append(pricing.BillingPluginVariants, PricingPluginVariant{

@@ -52,6 +52,7 @@ export type TaskVisualTier = {
   conditions: TaskVisualCondition[]
   constant: number
   unitPrices: Record<string, number>
+  freeAllowances?: Record<string, number>
 }
 
 export type TaskVisualConfig = {
@@ -62,6 +63,7 @@ export type TaskMatrixRow = {
   combination: Record<string, string>
   constant: number
   unitPrices: Record<string, number>
+  freeAllowances?: Record<string, number>
 }
 
 export type TaskMatrixConfig = {
@@ -77,7 +79,34 @@ export type TaskPreviewResult = {
     amount: number
     quantity?: number
     unitPrice?: number
+    freeAllowance?: number
+    billableQuantity?: number
   }[]
+}
+
+function normalizeFreeAllowances(
+  raw: Record<string, number> | undefined,
+  allowedFields: Set<string>
+): Record<string, number> | undefined {
+  if (!raw) return undefined
+  const normalized: Record<string, number> = {}
+  for (const field of allowedFields) {
+    const value = Number(raw[field])
+    if (Number.isFinite(value) && value > 0) {
+      normalized[field] = value
+    }
+  }
+  return Object.keys(normalized).length > 0 ? normalized : undefined
+}
+
+function sameFreeAllowances(
+  left: Record<string, number> | undefined,
+  right: Record<string, number> | undefined,
+  numberFields: [string, BillingUsageFieldSchema][]
+): boolean {
+  return numberFields.every(
+    ([field]) => (left?.[field] ?? 0) === (right?.[field] ?? 0)
+  )
 }
 
 export function getTaskNumberFields(
@@ -163,14 +192,20 @@ export function taskMatrixToTiers(
   const firstRow = config.rows[0]
   if (numberFields.length === 0 || !firstRow) return []
 
+  const allowedFields = new Set(numberFields.map(([field]) => field))
   const isUniform = config.rows.every(
     (row) =>
       row.constant === firstRow.constant &&
       numberFields.every(
         ([field]) => row.unitPrices[field] === firstRow.unitPrices[field]
-      )
+      ) &&
+      sameFreeAllowances(row.freeAllowances, firstRow.freeAllowances, numberFields)
   )
   if (isUniform) {
+    const freeAllowances = normalizeFreeAllowances(
+      firstRow.freeAllowances,
+      allowedFields
+    )
     return [
       {
         label: 'base',
@@ -182,23 +217,31 @@ export function taskMatrixToTiers(
             firstRow.unitPrices[field] ?? 0,
           ])
         ),
+        ...(freeAllowances ? { freeAllowances } : {}),
       },
     ]
   }
 
-  return config.rows.map((row, index) => ({
-    label: taskMatrixRowLabel(row.combination),
-    conditions:
-      index === config.rows.length - 1
-        ? []
-        : Object.entries(row.combination)
-            .sort(([left], [right]) => left.localeCompare(right))
-            .map(([field, value]) => ({ field, value })),
-    constant: row.constant,
-    unitPrices: Object.fromEntries(
-      numberFields.map(([field]) => [field, row.unitPrices[field] ?? 0])
-    ),
-  }))
+  return config.rows.map((row, index) => {
+    const freeAllowances = normalizeFreeAllowances(
+      row.freeAllowances,
+      allowedFields
+    )
+    return {
+      label: taskMatrixRowLabel(row.combination),
+      conditions:
+        index === config.rows.length - 1
+          ? []
+          : Object.entries(row.combination)
+              .sort(([left], [right]) => left.localeCompare(right))
+              .map(([field, value]) => ({ field, value })),
+      constant: row.constant,
+      unitPrices: Object.fromEntries(
+        numberFields.map(([field]) => [field, row.unitPrices[field] ?? 0])
+      ),
+      ...(freeAllowances ? { freeAllowances } : {}),
+    }
+  })
 }
 
 /**
@@ -216,6 +259,7 @@ export function tryParseTaskMatrixConfig(
   if (tiers.length === 0) return null
 
   const numberFields = getTaskNumberFields(schema)
+  const allowedFields = new Set(numberFields.map(([field]) => field))
   const combinations = getTaskEnumCombinations(schema)
   const fallbackTier = tiers.at(-1)
   if (!fallbackTier || fallbackTier.conditions.length !== 0) return null
@@ -234,12 +278,17 @@ export function tryParseTaskMatrixConfig(
           (condition) => combination[condition.field] === condition.value
         )
       ) ?? fallbackTier
+    const freeAllowances = normalizeFreeAllowances(
+      tier.freeAllowances,
+      allowedFields
+    )
     return {
       combination,
       constant: tier.constant,
       unitPrices: Object.fromEntries(
         numberFields.map(([field]) => [field, tier.unitPrices[field] ?? 0])
       ),
+      ...(freeAllowances ? { freeAllowances } : {}),
     }
   })
   return { rows }
@@ -279,12 +328,23 @@ export function evaluateTaskVisualConfig(
 
     const quantity = Number(sample[field])
     if (!Number.isFinite(quantity) || quantity < 0) return null
+    const rawFree = Number(matchedTier.freeAllowances?.[field] ?? 0)
+    const freeAllowance =
+      Number.isFinite(rawFree) && rawFree > 0 ? rawFree : 0
+    const billableQuantity = Math.max(quantity - freeAllowance, 0)
     const amount =
       schema?.[field]?.unit === 'token'
-        ? (quantity * unitPrice) / TASK_TOKEN_PRICE_SCALE
-        : quantity * unitPrice
+        ? (billableQuantity * unitPrice) / TASK_TOKEN_PRICE_SCALE
+        : billableQuantity * unitPrice
     if (!Number.isFinite(amount)) return null
-    parts.push({ kind: 'usage', field, amount, quantity, unitPrice })
+    parts.push({
+      kind: 'usage',
+      field,
+      amount,
+      quantity,
+      unitPrice,
+      ...(freeAllowance > 0 ? { freeAllowance, billableQuantity } : {}),
+    })
   }
 
   // Keep visual row selection and itemization, but share expression arithmetic
@@ -295,7 +355,12 @@ export function evaluateTaskVisualConfig(
     if (part.kind !== 'usage' || !part.field) continue
     normalizedUsage[part.field] = part.quantity ?? 0
     const scale = schema?.[part.field]?.unit === 'token' ? ' / 1000000' : ''
-    terms.push(`u(${JSON.stringify(part.field)}) * ${part.unitPrice}${scale}`)
+    const free = part.freeAllowance ?? 0
+    const usageExpr =
+      free > 0
+        ? `max(u(${JSON.stringify(part.field)}) - ${free}, 0)`
+        : `u(${JSON.stringify(part.field)})`
+    terms.push(`${usageExpr} * ${part.unitPrice}${scale}`)
   }
   const result = evaluateBillingExpression(
     `tier(${JSON.stringify(matchedTier.label)}, ${terms.join(' + ')})`,
@@ -346,6 +411,10 @@ export function normalizeTaskVisualConfig(
           return [field, Number.isFinite(value) && value >= 0 ? value : 0]
         })
       )
+      const freeAllowances = normalizeFreeAllowances(
+        tier.freeAllowances,
+        numberFields
+      )
       const constant = Number(tier.constant)
       return {
         label: tier.label || (index === 0 ? 'base' : `tier_${index + 1}`),
@@ -354,6 +423,7 @@ export function normalizeTaskVisualConfig(
         ),
         constant: Number.isFinite(constant) && constant >= 0 ? constant : 0,
         unitPrices,
+        ...(freeAllowances ? { freeAllowances } : {}),
       }
     }),
   }
@@ -367,13 +437,21 @@ function generateTaskTierBody(
   if (tier.constant > 0) parts.push(String(tier.constant))
   for (const [field, definition] of numberFields) {
     const price = tier.unitPrices[field] ?? 0
+    if (price === 0) continue
+    const free = tier.freeAllowances?.[field] ?? 0
+    const usageExpr =
+      free > 0
+        ? `max(u(${JSON.stringify(field)}) - ${free}, 0)`
+        : `u(${JSON.stringify(field)})`
     if (definition.unit === 'token') {
-      parts.push(
-        `u(${JSON.stringify(field)}) * ${price} / ${TASK_TOKEN_PRICE_SCALE}`
-      )
+      parts.push(`${usageExpr} * ${price} / ${TASK_TOKEN_PRICE_SCALE}`)
       continue
     }
-    parts.push(`u(${JSON.stringify(field)}) * ${price}`)
+    parts.push(`${usageExpr} * ${price}`)
+  }
+  if (parts.length === 0) {
+    const firstField = numberFields[0]?.[0]
+    parts.push(firstField ? `u(${JSON.stringify(firstField)}) * 0` : '0')
   }
   return parts.join(' + ')
 }
@@ -434,6 +512,7 @@ export function tryParseTaskVisualConfig(
         conditions: tier.conditions,
         constant: tier.constant,
         unitPrices: tier.unitPrices,
+        ...(tier.freeAllowances ? { freeAllowances: tier.freeAllowances } : {}),
       })),
     },
     schema

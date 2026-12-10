@@ -14,22 +14,58 @@ export const meta = {
   fetchMode: "per_task",
   protocols: ["openai_video", { name: "openai_responses", supports: ["stream", "sync", "background"] }],
   usageSchema: {
+    count: {
+      type: "number",
+      unit: "count",
+      unitLabel: { en: "video", zh: "条" },
+      description: { en: "Video generation unit price", zh: "视频生成单价" },
+    },
     seconds: {
       type: "number",
       unit: "second",
-      description: {
-        en: "Video duration in seconds; seconds or duration is required, greater than zero and at most 3600.",
-        zh: "视频时长（秒）；请求必须提供seconds或duration，大于0且不超过3600。",
-      },
+      description: { en: "Video generation unit price", zh: "视频生成单价" },
     },
     resolution: {
-      enum: ["768P", "1080P", "2K"],
-      description: {
-        en: "Resolution follows the upstream model suffix: 768P, 1080P or 2K. Explicit resolution and size must match the selected model.",
-        zh: "清晰度按上游模型后缀识别为768P、1080P或2K；显式resolution和size必须与所选模型一致。",
+      enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+      enumLabels: {
+        "480P": { en: "480P", zh: "480P" },
+        "720P": { en: "720P", zh: "720P" },
+        "768P": { en: "768P", zh: "768P" },
+        "1080P": { en: "1080P", zh: "1080P" },
+        "2K": { en: "2K", zh: "2K" },
+        "4K": { en: "4K", zh: "4K" },
       },
+      description: { en: "Output video resolution", zh: "输出视频分辨率" },
+    },
+    input_images: {
+      type: "number",
+      unit: "count",
+      unitLabel: { en: "image", zh: "张" },
+      description: { en: "Input image unit price", zh: "输入图片单价" },
+    },
+    input_videos: {
+      type: "number",
+      unit: "count",
+      unitLabel: { en: "video", zh: "段" },
+      description: { en: "Input video unit price", zh: "输入视频单价" },
+    },
+    input_video_seconds: {
+      type: "number",
+      unit: "second",
+      description: { en: "Input video unit price", zh: "输入视频单价" },
+    },
+    input_audios: {
+      type: "number",
+      unit: "count",
+      unitLabel: { en: "audio", zh: "段" },
+      description: { en: "Input audio unit price", zh: "输入音频单价" },
     },
   },
+  usageExamples: [
+    { label: "768P · 6s", facts: { count: 1, seconds: 6, resolution: "768P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+    { label: "1080P · 6s", facts: { count: 1, seconds: 6, resolution: "1080P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+    { label: "2K · 6s", facts: { count: 1, seconds: 6, resolution: "2K", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+  ],
 };
 
 /** 规范化根地址或 /v1 地址；不改变供应商自定义路径前缀。 */
@@ -86,7 +122,7 @@ function resolutionFact(req, model) {
     if (typeof req[key] !== "string") throw new Error(key + " must be a resolution label or pixel dimensions");
     const value = req[key].toUpperCase();
     let actual = value;
-    if (!meta.usageSchema.resolution.enum.includes(value)) {
+    if (!["768P", "1080P", "2K"].includes(value)) {
       const dimensions = /^(\d{1,4})X(\d{1,4})$/.exec(value);
       const shortSide = dimensions ? Math.min(Number(dimensions[1]), Number(dimensions[2])) : 0;
       actual = { 768: "768P", 1080: "1080P", 1440: "2K" }[shortSide];
@@ -133,7 +169,16 @@ export function extractUsage(ctx) {
   validateRequest(ctx.requestBody, ctx.upstreamModel || ctx.model);
   if (ctx.usagePurpose === "billing_ratios") return {};
   const req = ctx.requestBody;
-  return { seconds: Number(req.seconds === undefined ? req.duration : req.seconds), resolution: resolutionFact(req, ctx.upstreamModel || ctx.model) };
+  const inputImages = (ctx.files && ctx.files.length) ? ctx.files.length : (req.input_reference || req.image ? 1 : 0);
+  return {
+    count: 1,
+    seconds: Number(req.seconds === undefined ? req.duration : req.seconds),
+    resolution: resolutionFact(req, ctx.upstreamModel || ctx.model),
+    input_images: inputImages,
+    input_videos: 0,
+    input_video_seconds: 0,
+    input_audios: 0,
+  };
 }
 
 /** 成功时按上游明确提供的有效秒数结算；缺失时保留预扣秒数，模型清晰度不变，错误秒数显式报错。 */

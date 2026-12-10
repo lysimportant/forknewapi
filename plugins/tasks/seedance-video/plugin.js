@@ -20,7 +20,7 @@ export const meta = {
     count: {
       type: "number",
       unit: "count",
-      unitLabel: { en: "video", zh: "个" },
+      unitLabel: { en: "video", zh: "条" },
       description: { en: "Video generation unit price", zh: "视频生成单价" },
     },
     seconds: {
@@ -28,10 +28,17 @@ export const meta = {
       unit: "second",
       description: { en: "Video generation unit price", zh: "视频生成单价" },
     },
-    video_resolution: {
-      enum: ["480p", "720p", "1080p", "2k"],
+    resolution: {
+      enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+      enumLabels: {
+        "480P": { en: "480P", zh: "480P" },
+        "720P": { en: "720P", zh: "720P" },
+        "768P": { en: "768P", zh: "768P" },
+        "1080P": { en: "1080P", zh: "1080P" },
+        "2K": { en: "2K", zh: "2K" },
+        "4K": { en: "4K", zh: "4K" },
+      },
       description: { en: "Output video resolution", zh: "输出视频分辨率" },
-      enumLabels: { "2k": { en: "2K", zh: "2K" } },
     },
     input_images: {
       type: "number",
@@ -45,6 +52,11 @@ export const meta = {
       unitLabel: { en: "video", zh: "段" },
       description: { en: "Input video unit price", zh: "输入视频单价" },
     },
+    input_video_seconds: {
+      type: "number",
+      unit: "second",
+      description: { en: "Input video unit price", zh: "输入视频单价" },
+    },
     input_audios: {
       type: "number",
       unit: "count",
@@ -53,11 +65,11 @@ export const meta = {
     },
   },
   usageExamples: [
-    { label: "480p", facts: { count: 1, seconds: 5, video_resolution: "480p", input_images: 0, input_videos: 0, input_audios: 0 } },
-    { label: "720p", facts: { count: 1, seconds: 5, video_resolution: "720p", input_images: 0, input_videos: 0, input_audios: 0 } },
-    { label: "1080p", facts: { count: 1, seconds: 5, video_resolution: "1080p", input_images: 0, input_videos: 0, input_audios: 0 } },
-    { label: "2K", facts: { count: 1, seconds: 5, video_resolution: "2k", input_images: 0, input_videos: 0, input_audios: 0 } },
-    { label: "reference · 720p", facts: { count: 1, seconds: 5, video_resolution: "720p", input_images: 2, input_videos: 1, input_audios: 1 } },
+    { label: "480P", facts: { count: 1, seconds: 5, resolution: "480P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+    { label: "720P", facts: { count: 1, seconds: 5, resolution: "720P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+    { label: "1080P", facts: { count: 1, seconds: 5, resolution: "1080P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+    { label: "2K", facts: { count: 1, seconds: 5, resolution: "2K", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+    { label: "reference · 720P", facts: { count: 1, seconds: 5, resolution: "720P", input_images: 2, input_videos: 1, input_video_seconds: 0, input_audios: 1 } },
   ],
 };
 
@@ -327,13 +339,14 @@ export function extractUsage(ctx) {
     count: 1,
     input_images: (body.images || []).length,
     input_videos: (body.reference_videos || []).length,
+    input_video_seconds: 0,
     input_audios: (body.reference_audios || []).length,
   };
-  const rawResolution = typeof body.resolution === "string" ? body.resolution.trim().toLowerCase() : "";
-  const resolution = ["480", "720", "1080"].includes(rawResolution) ? rawResolution + "p" : rawResolution;
-  if (body.duration !== undefined && meta.usageSchema.video_resolution.enum.includes(resolution)) {
+  const rawResolution = typeof body.resolution === "string" ? body.resolution.trim().toUpperCase() : "";
+  const resolution = ["480", "720", "768", "1080"].includes(rawResolution) ? rawResolution + "P" : rawResolution;
+  if (body.duration !== undefined && meta.usageSchema.resolution.enum.includes(resolution)) {
     facts.seconds = body.duration;
-    facts.video_resolution = resolution;
+    facts.resolution = resolution;
   }
   return facts;
 }

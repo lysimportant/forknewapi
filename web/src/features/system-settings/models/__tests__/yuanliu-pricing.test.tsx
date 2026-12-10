@@ -17,9 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createRef, useState } from 'react'
+import { createRef, useRef, useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import type { ModelPricingPluginVariant } from '@/features/model-pricing/api'
@@ -71,13 +71,15 @@ function renderProvider(expression?: string, modelExpression = '1') {
     const [expressions, setExpressions] = useState<Record<string, string>>(
       expression === undefined ? {} : { yuanliu: expression }
     )
+    const latest = useRef(expressions)
     return (
       <TaskPluginPricingEditor
         variants={[yuanVariant()]}
         expressions={expressions}
         onChange={(update) => {
           const next =
-            typeof update === 'function' ? update(expressions) : update
+            typeof update === 'function' ? update(latest.current) : update
+          latest.current = next
           change(next)
           setExpressions(next)
         }}
@@ -92,22 +94,18 @@ function renderProvider(expression?: string, modelExpression = '1') {
   return change
 }
 
-it('opens saved Yuan call pricing with three billing modes without writing the draft', async () => {
+it('opens saved Yuan call pricing in the unified matrix without writing the draft', async () => {
   const original = 'tier( "legacy", u("count") * 0.25 )'
   const rules = '(param("watermark") == true ? 1.5 : 1)'
   const change = renderProvider(combineBillingExpr(original, rules))
   await userEvent.setup().click(screen.getByRole('tab', { name: 'Yuan' }))
-  expect(screen.getByRole('tab', { name: 'Per-call' })).toHaveAttribute(
-    'aria-selected',
-    'true'
-  )
-  expect(screen.getByRole('textbox', { name: 'Price per call' })).toHaveValue(
-    '0.25'
-  )
-  expect(
-    screen.getByRole('tab', { name: 'Seconds × resolution' })
-  ).toBeVisible()
-  expect(screen.getByRole('tab', { name: 'Expression editor' })).toBeVisible()
+  for (const resolution of ['480p', '720p', '1080p', '2k']) {
+    expect(
+      screen.getByRole('textbox', {
+        name: `Unit price: count: resolution: ${resolution}`,
+      })
+    ).toHaveValue('0.25')
+  }
   expect(
     screen.getByRole('textbox', { name: 'Request rule pricing' })
   ).toHaveValue(rules)
@@ -120,33 +118,22 @@ it('writes Yuan resolution and seconds prices while retaining call and provider 
   const change = renderProvider(combineBillingExpr(original, rules))
   const user = userEvent.setup()
   await user.click(screen.getByRole('tab', { name: 'Yuan' }))
-  await user.click(screen.getByRole('tab', { name: 'Seconds × resolution' }))
   const hdPrice = screen.getByRole('textbox', {
-    name: '1080p Price per second',
+    name: 'Unit price: seconds: resolution: 1080p',
   })
   await user.clear(hdPrice)
   await user.type(hdPrice, '0.08')
-  expect(change).toHaveBeenLastCalledWith({
-    yuanliu: combineBillingExpr(
-      'u("resolution") == "480p" ? tier("480p", u("seconds") * 0)\n' +
-        '  : u("resolution") == "720p" ? tier("720p", u("seconds") * 0)\n' +
-        '  : u("resolution") == "1080p" ? tier("1080p", u("seconds") * 0.08)\n' +
-        '  : tier("2k", u("seconds") * 0)',
-      rules
-    ),
-  })
-  await user.click(screen.getByRole('tab', { name: 'Per-call' }))
-  expect(screen.getByRole('textbox', { name: 'Price per call' })).toHaveValue(
-    '0.25'
+  const updated = change.mock.lastCall?.[0]?.yuanliu ?? ''
+  expect(updated).toContain(
+    'u("resolution") == "1080p" ? tier("1080p", u("count") * 0.25 + u("seconds") * 0.08)'
   )
-  expect(change).toHaveBeenLastCalledWith({
-    yuanliu: combineBillingExpr(original, rules),
-  })
-  await user.click(screen.getByRole('tab', { name: 'Seconds × resolution' }))
-  await user.click(screen.getByRole('tab', { name: 'Default' }))
+  expect(updated).toContain(rules)
+  await user.click(screen.getByRole('tab', { name: 'Default price' }))
   await user.click(screen.getByRole('tab', { name: 'Yuan' }))
   expect(
-    screen.getByRole('textbox', { name: '1080p Price per second' })
+    screen.getByRole('textbox', {
+      name: 'Unit price: seconds: resolution: 1080p',
+    })
   ).toHaveValue('0.08')
 })
 
@@ -154,18 +141,15 @@ it('reads all four saved Yuan resolution prices and simulates with its own usage
   const change = renderProvider(resolutionExpression)
   const user = userEvent.setup()
   await user.click(screen.getByRole('tab', { name: 'Yuan' }))
-  expect(
-    screen.getByRole('tab', { name: 'Seconds × resolution' })
-  ).toHaveAttribute('aria-selected', 'true')
   for (const [resolution, price] of [
     ['480p', '0.01'],
     ['720p', '0.02'],
     ['1080p', '0.03'],
-    ['2K', '0.04'],
+    ['2k', '0.04'],
   ]) {
     expect(
       screen.getByRole('textbox', {
-        name: `${resolution} Price per second`,
+        name: `Unit price: seconds: resolution: ${resolution}`,
       })
     ).toHaveValue(price)
   }
@@ -178,46 +162,50 @@ it('reads all four saved Yuan resolution prices and simulates with its own usage
 })
 
 it('preserves legacy Yuan formulas and request rules unless replacement is confirmed', async () => {
-  const custom = 'tier("legacy", u("seconds") * 0.04 + 0.2)'
+  const custom =
+    'u("seconds") > 10 ? tier("long", u("seconds") * 0.03) : tier("short", u("seconds") * 0.04)'
   const rules = '(param("watermark") == true ? 1.5 : 1)'
   const change = renderProvider(combineBillingExpr(custom, rules))
   const user = userEvent.setup()
   await user.click(screen.getByRole('tab', { name: 'Yuan' }))
   expect(
-    screen.getByRole('tab', { name: 'Expression editor' })
-  ).toHaveAttribute('aria-selected', 'true')
+    screen.getByRole('combobox', { name: 'Editor mode' })
+  ).toHaveTextContent('Expression editor')
   expect(
     screen.getByRole('textbox', { name: 'Billing expression' })
   ).toHaveValue(combineBillingExpr(custom, rules))
   expect(change).not.toHaveBeenCalled()
-  await user.click(screen.getByRole('tab', { name: 'Seconds × resolution' }))
+
+  await user.click(screen.getByRole('combobox', { name: 'Editor mode' }))
+  await user.click(await screen.findByRole('option', { name: 'Visual editor' }))
   const dialog = screen.getByRole('alertdialog', {
-    name: 'Switch billing method?',
+    name: 'Switch to visual pricing?',
   })
   await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
   expect(change).not.toHaveBeenCalled()
-  await user.click(screen.getByRole('tab', { name: 'Seconds × resolution' }))
-  await user.click(screen.getByRole('button', { name: 'Apply billing method' }))
-  expect(change.mock.lastCall?.[0].yuanliu).toContain('u("resolution")')
-  expect(change.mock.lastCall?.[0].yuanliu).not.toContain('u("count")')
-  expect(change.mock.lastCall?.[0].yuanliu).toContain(rules)
-  await user.click(screen.getByRole('tab', { name: 'Expression editor' }))
+
+  await user.click(screen.getByRole('combobox', { name: 'Editor mode' }))
+  await user.click(await screen.findByRole('option', { name: 'Visual editor' }))
+  await user.click(
+    screen.getByRole('button', { name: 'Switch to visual editor' })
+  )
   expect(change).toHaveBeenLastCalledWith({
-    yuanliu: combineBillingExpr(custom, rules),
+    yuanliu: 'tier("base", u("count") * 0)',
   })
 })
 
-it('starts a new Yuan override with exclusive call pricing for incompatible model pricing', async () => {
+it('starts a new Yuan override with zero count expression for incompatible model pricing', async () => {
   const change = renderProvider(undefined, 'tier("base", u("credits") * 0)')
   const user = userEvent.setup()
   await user.click(screen.getByRole('tab', { name: 'Yuan' }))
   await user.click(
     screen.getByRole('switch', { name: 'Set separately for this provider' })
   )
-  expect(screen.getByRole('tab', { name: 'Per-call' })).toHaveAttribute(
-    'aria-selected',
-    'true'
-  )
+  expect(
+    screen.getByRole('textbox', {
+      name: 'Unit price: count: resolution: 480p',
+    })
+  ).toBeVisible()
   expect(change).toHaveBeenLastCalledWith({
     yuanliu: 'tier("base", u("count") * 0)',
   })
@@ -260,15 +248,10 @@ it.each([
         />
       </QueryClientProvider>
     )
-    await waitFor(() =>
-      expect(screen.getByRole('tab', { name: 'Per-call' })).toHaveAttribute(
-        'aria-selected',
-        'true'
-      )
-    )
-    expect(screen.getByRole('textbox', { name: 'Price per call' })).toHaveValue(
-      saved.expectedPrice
-    )
+    const count480 = await screen.findByRole('textbox', {
+      name: 'Unit price: count: resolution: 480p',
+    })
+    expect(count480).toHaveValue(saved.expectedPrice)
     expect((await ref.current?.commitDraft())?.billingExpr).toBe(
       saved.expression || 'tier("base", u("count") * 0)'
     )

@@ -43,7 +43,7 @@ func TestSeedanceVideoPluginContracts(t *testing.T) {
 		assert.Equal(t, want, field.UnitLabel["en"])
 	}
 	require.Len(t, plugin.Meta.UsageExamples, 5)
-	for i, label := range []string{"480p", "720p", "1080p", "2K", "reference · 720p"} {
+	for i, label := range []string{"480P", "720P", "1080P", "2K", "reference · 720P"} {
 		assert.Equal(t, label, plugin.Meta.UsageExamples[i].Label)
 	}
 
@@ -87,7 +87,7 @@ func TestSeedanceVideoPluginContracts(t *testing.T) {
 	require.NoError(t, err)
 	encoded, err = common.Marshal(usage)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"count":1,"input_images":1,"input_videos":0,"input_audios":0}`, string(encoded))
+	assert.JSONEq(t, `{"count":1,"input_images":1,"input_videos":0,"input_video_seconds":0,"input_audios":0}`, string(encoded))
 
 	t.Run("参考素材按数量计量且首尾帧不计入", func(t *testing.T) {
 		usage, callErr := plugin.Engine.Call(t.Context(), "extractUsage", map[string]any{
@@ -103,7 +103,7 @@ func TestSeedanceVideoPluginContracts(t *testing.T) {
 		require.NoError(t, callErr)
 		encoded, marshalErr := common.Marshal(usage)
 		require.NoError(t, marshalErr)
-		assert.JSONEq(t, `{"count":1,"seconds":5,"video_resolution":"720p","input_images":2,"input_videos":1,"input_audios":1}`, string(encoded))
+		assert.JSONEq(t, `{"count":1,"seconds":5,"resolution":"720P","input_images":2,"input_videos":1,"input_video_seconds":0,"input_audios":1}`, string(encoded))
 	})
 
 	t.Run("参考素材数量受宿主上限约束", func(t *testing.T) {
@@ -328,25 +328,25 @@ func TestSeedanceVideoBillingSchemes(t *testing.T) {
 	plugin, err := jsplugin.NewRegistry().RegisterFactory(source, jsplugin.Options{})
 	require.NoError(t, err)
 	assert.Equal(t, "second", plugin.Meta.UsageSchema["seconds"].Unit)
-	assert.Equal(t, []string{"480p", "720p", "1080p", "2k"}, plugin.Meta.UsageSchema["video_resolution"].Enum)
+	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
 
 	const perCall = `u("count") * 0.35`
-	const perSecond = `u("video_resolution") == "480p" ? tier("480p", u("seconds") * 0.01) : u("video_resolution") == "720p" ? tier("720p", u("seconds") * 0.02) : u("video_resolution") == "1080p" ? tier("1080p", u("seconds") * 0.03) : tier("2k", u("seconds") * 0.04)`
-	const zeroPrice = `u("video_resolution") == "480p" ? tier("480p", u("seconds") * 0) : u("video_resolution") == "720p" ? tier("720p", u("seconds") * 0) : u("video_resolution") == "1080p" ? tier("1080p", u("seconds") * 0) : tier("2k", u("seconds") * 0)`
+	const perSecond = `u("resolution") == "480P" ? tier("480P", u("seconds") * 0.01) : u("resolution") == "720P" ? tier("720P", u("seconds") * 0.02) : u("resolution") == "1080P" ? tier("1080P", u("seconds") * 0.03) : tier("2K", u("seconds") * 0.04)`
+	const zeroPrice = `u("resolution") == "480P" ? tier("480P", u("seconds") * 0) : u("resolution") == "720P" ? tier("720P", u("seconds") * 0) : u("resolution") == "1080P" ? tier("1080P", u("seconds") * 0) : tier("2K", u("seconds") * 0)`
 	for _, tc := range []struct {
 		name       string
 		fields     map[string]any
 		resolution string
 		cost       float64
 	}{
-		{name: "480p", fields: map[string]any{"duration": 2.5, "resolution": "480p"}, resolution: "480p", cost: 0.025},
-		{name: "720p", fields: map[string]any{"duration": 2.5, "resolution": "720p"}, resolution: "720p", cost: 0.05},
-		{name: "1080p", fields: map[string]any{"duration": 2.5, "resolution": "1080p"}, resolution: "1080p", cost: 0.075},
-		{name: "2K", fields: map[string]any{"duration": 2.5, "resolution": "2K"}, resolution: "2k", cost: 0.1},
-		{name: "480入口别名", fields: map[string]any{"seconds": "2.5", "size": "480"}, resolution: "480p", cost: 0.025},
-		{name: "720无后缀", fields: map[string]any{"duration": 2.5, "resolution": "720"}, resolution: "720p", cost: 0.05},
-		{name: "1080无后缀", fields: map[string]any{"duration": 2.5, "resolution": "1080"}, resolution: "1080p", cost: 0.075},
-		{name: "2K去空白", fields: map[string]any{"duration": 2.5, "resolution": " 2K "}, resolution: "2k", cost: 0.1},
+		{name: "480p", fields: map[string]any{"duration": 2.5, "resolution": "480p"}, resolution: "480P", cost: 0.025},
+		{name: "720p", fields: map[string]any{"duration": 2.5, "resolution": "720p"}, resolution: "720P", cost: 0.05},
+		{name: "1080p", fields: map[string]any{"duration": 2.5, "resolution": "1080p"}, resolution: "1080P", cost: 0.075},
+		{name: "2K", fields: map[string]any{"duration": 2.5, "resolution": "2K"}, resolution: "2K", cost: 0.1},
+		{name: "480入口别名", fields: map[string]any{"seconds": "2.5", "size": "480"}, resolution: "480P", cost: 0.025},
+		{name: "720无后缀", fields: map[string]any{"duration": 2.5, "resolution": "720"}, resolution: "720P", cost: 0.05},
+		{name: "1080无后缀", fields: map[string]any{"duration": 2.5, "resolution": "1080"}, resolution: "1080P", cost: 0.075},
+		{name: "2K去空白", fields: map[string]any{"duration": 2.5, "resolution": " 2K "}, resolution: "2K", cost: 0.1},
 		{name: "旧按次无计量"},
 		{name: "缺时长", fields: map[string]any{"resolution": "1080p"}},
 		{name: "缺清晰度", fields: map[string]any{"duration": 2.5}},
@@ -374,10 +374,10 @@ func TestSeedanceVideoBillingSchemes(t *testing.T) {
 			require.Nil(t, adaptor.ValidateRequestAndSetAction(c, info))
 			facts, err := adaptor.ExtractUsageFactsValidated(c, info)
 			require.NoError(t, err)
-			expectedFacts := map[string]any{"count": float64(1), "input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0)}
+			expectedFacts := map[string]any{"count": float64(1), "input_images": float64(0), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(0)}
 			if tc.resolution != "" {
 				expectedFacts["seconds"] = 2.5
-				expectedFacts["video_resolution"] = tc.resolution
+				expectedFacts["resolution"] = tc.resolution
 			}
 			assert.Equal(t, expectedFacts, facts)
 			ratios, err := adaptor.EstimateBillingValidated(c, info)
@@ -490,7 +490,7 @@ func TestSeedanceVideoHostFlow(t *testing.T) {
 			assert.True(t, adaptor.SkipSubmitRetry())
 			facts, err := adaptor.ExtractUsageFactsValidated(c, info)
 			require.NoError(t, err)
-			assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(30), "video_resolution": "720p", "input_images": float64(1), "input_videos": float64(0), "input_audios": float64(0)}, facts)
+			assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(30), "resolution": "720P", "input_images": float64(1), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(0)}, facts)
 			ratios, err := adaptor.EstimateBillingValidated(c, info)
 			require.NoError(t, err)
 			assert.Empty(t, ratios)

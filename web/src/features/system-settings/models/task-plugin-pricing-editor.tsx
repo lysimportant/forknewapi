@@ -38,15 +38,10 @@ import { taskExpressionCompatible } from '@/features/pricing/lib/plugin-pricing'
 import {
   createDefaultTaskVisualConfig,
   generateTaskExprFromConfig,
-  supportsUnifiedVideoPricing,
 } from '@/features/pricing/lib/task-expr'
 import { PluginIcon } from '@/features/task-plugins/components/plugin-icon'
 
 import { SettingsSwitchField } from '../components/settings-form-layout'
-import {
-  DEFAULT_SEEDANCE_BILLING_EXPR,
-  SeedanceUsagePricingEditor,
-} from './seedance-usage-pricing-editor'
 import { TaskUsagePricingEditor } from './task-usage-pricing-editor'
 
 type TaskPluginPricingEditorProps = {
@@ -175,16 +170,6 @@ export function TaskPluginPricingEditor(props: TaskPluginPricingEditorProps) {
       )}
       {props.variants.map((variant) => {
         const key = variant.plugin_key
-        const usesUnifiedVideoPricing =
-          supportsUnifiedVideoPricing(variant.usage_schema) &&
-          (key === 'seedance-video' ||
-            key === 'yuanliu' ||
-            key === 'nskeven-video' ||
-            key === 'v6k-video' ||
-            key === 'megaviews-video')
-        const UsagePricingEditor = usesUnifiedVideoPricing
-          ? SeedanceUsagePricingEditor
-          : TaskUsagePricingEditor
         const separate = Object.hasOwn(props.expressions, key)
         if (variant.stale) {
           return (
@@ -285,8 +270,6 @@ export function TaskPluginPricingEditor(props: TaskPluginPricingEditorProps) {
                   }
                   if (usesExpression && modelCompatible) {
                     next[key] = props.modelExpression
-                  } else if (usesUnifiedVideoPricing) {
-                    next[key] = DEFAULT_SEEDANCE_BILLING_EXPR
                   } else {
                     next[key] = generateTaskExprFromConfig(
                       createDefaultTaskVisualConfig(variant.usage_schema),
@@ -312,10 +295,16 @@ export function TaskPluginPricingEditor(props: TaskPluginPricingEditorProps) {
               </Alert>
             )}
             {separate ? (
-              <UsagePricingEditor
+              <TaskUsagePricingEditor
                 currency={props.currency}
                 modelName={props.modelName}
-                isVideo={props.isVideo}
+                isVideo={
+                  props.isVideo ||
+                  Boolean(
+                    variant.usage_schema.resolution?.enum?.length ||
+                      variant.usage_schema.video_resolution?.enum?.length
+                  )
+                }
                 billingExpr={split.billingExpr}
                 requestRuleExpr={split.requestRuleExpr}
                 usageSchema={variant.usage_schema}

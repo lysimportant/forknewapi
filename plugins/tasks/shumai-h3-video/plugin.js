@@ -18,24 +18,45 @@ export const meta = {
   requiredCapabilities: ["task-submit-no-retry@1"],
   protocols: [{ name: "openai_responses", supports: ["stream", "sync", "background"] }, "openai_video"],
   usageSchema: {
+    count: {
+      type: "number",
+      unit: "count",
+      unitLabel: { en: "video", zh: "条" },
+      description: { en: "Video generation unit price", zh: "视频生成单价" },
+    },
     seconds: {
       type: "number",
       unit: "second",
       description: { en: "Video generation unit price", zh: "视频生成单价" },
     },
     resolution: {
-      enum: ["480p", "768p", "1080p"],
+      enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+      enumLabels: {
+        "480P": { en: "480P", zh: "480P" },
+        "720P": { en: "720P", zh: "720P" },
+        "768P": { en: "768P", zh: "768P" },
+        "1080P": { en: "1080P", zh: "1080P" },
+        "2K": { en: "2K", zh: "2K" },
+        "4K": { en: "4K", zh: "4K" },
+      },
       description: { en: "Output video resolution", zh: "输出视频分辨率" },
-    },
-    mode: {
-      enum: ["text", "frames", "reference", "reference-15s", "image-audio", "image-audio-15s", "image-audio-quality", "image-audio-fast", "lipsync"],
-      description: { en: "Video generation mode", zh: "视频生成模式" },
     },
     input_images: {
       type: "number",
       unit: "count",
       unitLabel: { en: "image", zh: "张" },
       description: { en: "Input image unit price", zh: "输入图片单价" },
+    },
+    input_videos: {
+      type: "number",
+      unit: "count",
+      unitLabel: { en: "video", zh: "段" },
+      description: { en: "Input video unit price", zh: "输入视频单价" },
+    },
+    input_video_seconds: {
+      type: "number",
+      unit: "second",
+      description: { en: "Input video unit price", zh: "输入视频单价" },
     },
     input_audios: {
       type: "number",
@@ -45,10 +66,10 @@ export const meta = {
     },
   },
   usageExamples: [
-    { label: "text · 480p · 5s", facts: { seconds: 5, resolution: "480p", mode: "text", input_images: 0, input_audios: 0 } },
-    { label: "frames · 768p · 10s", facts: { seconds: 10, resolution: "768p", mode: "frames", input_images: 0, input_audios: 0 } },
-    { label: "reference · 1080p · 10s · 3 images", facts: { seconds: 10, resolution: "1080p", mode: "reference", input_images: 3, input_audios: 0 } },
-    { label: "image-audio · 1080p · 10s · 3 images + 2 audios", facts: { seconds: 10, resolution: "1080p", mode: "image-audio", input_images: 3, input_audios: 2 } },
+    { label: "480P · 5s", facts: { count: 1, seconds: 5, resolution: "480P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+    { label: "768P · 10s", facts: { count: 1, seconds: 10, resolution: "768P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+    { label: "1080P · 10s · 3 images", facts: { count: 1, seconds: 10, resolution: "1080P", input_images: 3, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+    { label: "1080P · 10s · 3 images + 2 audios", facts: { count: 1, seconds: 10, resolution: "1080P", input_images: 3, input_videos: 0, input_video_seconds: 0, input_audios: 2 } },
   ],
 };
 
@@ -339,10 +360,12 @@ export function extractUsage(ctx) {
   if (ctx.usagePurpose === "billing_ratios") return {};
   const references = built.facts.mode !== "text" && built.facts.mode !== "frames";
   return {
+    count: 1,
     seconds: built.facts.duration,
-    resolution: built.facts.tier,
-    mode: built.facts.mode,
+    resolution: built.facts.tier.toUpperCase(),
     input_images: references ? built.facts.images.length : 0,
+    input_videos: 0,
+    input_video_seconds: 0,
     input_audios: references ? built.facts.audios.length : 0,
   };
 }

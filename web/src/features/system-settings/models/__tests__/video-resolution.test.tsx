@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, test, vi } from 'vitest'
 
@@ -78,12 +78,16 @@ describe('视频清晰度浏览与原始计费隔离', () => {
           onRequestRuleExprChange={vi.fn()}
         />
       )
-      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(
-        expected
-      )
+      expect(screen.queryByRole('tab')).not.toBeInTheDocument()
+      const mainTable = screen.getAllByRole('table')[0]
+      expect(
+        within(mainTable)
+          .getAllByRole('row')
+          .slice(1)
+          .map((row) => within(row).getAllByRole('cell')[0]?.textContent)
+      ).toEqual(expected)
       const fullHd = values.find((value) => value.toLowerCase() === '1080p')
       if (!fullHd) throw new Error('测试配置缺少1080p')
-      await userEvent.click(screen.getByRole('tab', { name: fullHd }))
       const input = screen.getByRole('textbox', {
         name: `Unit price: seconds: resolution: ${fullHd}`,
       })
@@ -118,12 +122,8 @@ describe('视频清晰度浏览与原始计费隔离', () => {
       />
     )
     expect(screen.getByText('std → 720P; pro → 1080P')).toBeInTheDocument()
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
-      '720P',
-      '1080P',
-    ])
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument()
     for (const value of ['720P', '1080P']) {
-      await userEvent.click(screen.getByRole('tab', { name: value }))
       expect(
         screen.getByRole('textbox', {
           name: `Unit price: units: resolution: ${value}`,
@@ -147,18 +147,8 @@ describe('视频清晰度浏览与原始计费隔离', () => {
         onRequestRuleExprChange={vi.fn()}
       />
     )
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
-      '360p',
-      '720p',
-      '1080p',
-    ])
-    expect(
-      screen.getByRole('textbox', {
-        name: 'Unit price: seconds: resolution: 360p',
-      })
-    ).toHaveValue('0.4')
-    for (const value of ['720p', '1080p']) {
-      await userEvent.click(screen.getByRole('tab', { name: value }))
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument()
+    for (const value of ['360p', '720p', '1080p']) {
       expect(
         screen.getByRole('textbox', {
           name: `Unit price: seconds: resolution: ${value}`,
@@ -188,11 +178,14 @@ describe('视频清晰度浏览与原始计费隔离', () => {
         onRequestRuleExprChange={vi.fn()}
       />
     )
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
-      '480p',
-      '720p',
-      '1080p',
-    ])
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument()
+    const mainTable = screen.getAllByRole('table')[0]
+    expect(
+      within(mainTable)
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) => within(row).getAllByRole('cell')[0]?.textContent)
+    ).toEqual(['480p', '720p', '1080p'])
     await user.click(
       screen.getByRole('button', { name: 'Additional provider specifications' })
     )
@@ -246,8 +239,7 @@ describe('视频清晰度浏览与原始计费隔离', () => {
     },
   ])(
     '$name只展示真实规格且按短边升序，不写回定价',
-    async ({ values, expected, field = 'resolution' }) => {
-      const user = userEvent.setup()
+    ({ values, expected, field = 'resolution' }) => {
       const onChange = vi.fn()
       render(
         <TaskUsagePricingEditor
@@ -262,11 +254,15 @@ describe('视频清晰度浏览与原始计费隔离', () => {
           onRequestRuleExprChange={vi.fn()}
         />
       )
-      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(
-        expected
-      )
+      expect(screen.queryByRole('tab')).not.toBeInTheDocument()
+      const mainTable = screen.getAllByRole('table')[0]
+      expect(
+        within(mainTable)
+          .getAllByRole('row')
+          .slice(1)
+          .map((row) => within(row).getAllByRole('cell')[0]?.textContent)
+      ).toEqual(expected)
       for (const value of expected) {
-        await user.click(screen.getByRole('tab', { name: value }))
         expect(
           screen.getByRole('textbox', {
             name: `Unit price: seconds: ${field}: ${value}`,
@@ -321,7 +317,7 @@ describe('视频清晰度浏览与原始计费隔离', () => {
   )
 })
 
-test('超过五档仍可编辑额外规格，Enter沿可见行移动且不改价格', async () => {
+test('超过六档仍可编辑额外规格，Enter沿可见行移动且不改价格', async () => {
   const user = userEvent.setup()
   const onChange = vi.fn()
   render(
@@ -331,19 +327,30 @@ test('超过五档仍可编辑额外规格，Enter沿可见行移动且不改价
       requestRuleExpr=''
       usageSchema={{
         seconds: { type: 'number', unit: 'second' },
-        resolution: { enum: ['8k', '4k', '2k', '1080p', '720p', '480p'] },
+        resolution: { enum: ['10k', '8k', '4k', '2k', '1080p', '720p', '480p'] },
         audio: { enum: ['true', 'false'] },
       }}
       onBillingExprChange={onChange}
       onRequestRuleExprChange={vi.fn()}
     />
   )
-  expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+  expect(screen.queryByRole('tab')).not.toBeInTheDocument()
+  const mainTable = screen.getAllByRole('table')[0]
+  const visibleResolutions = [
+    ...new Set(
+      within(mainTable)
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) => within(row).getAllByRole('cell')[1]?.textContent)
+    ),
+  ]
+  expect(visibleResolutions).toEqual([
     '480p',
     '720p',
     '1080p',
     '2k',
     '4k',
+    '8k',
   ])
   await user.click(
     screen.getByRole('textbox', {
@@ -361,7 +368,7 @@ test('超过五档仍可编辑额外规格，Enter沿可见行移动且不改价
   )
   expect(
     screen.getByRole('textbox', {
-      name: 'Unit price: seconds: audio: true · resolution: 8k',
+      name: 'Unit price: seconds: audio: true · resolution: 10k',
     })
   ).toHaveValue('0.4')
   expect(onChange).not.toHaveBeenCalled()

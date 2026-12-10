@@ -51,7 +51,7 @@ func TestShumaiH3VideoContract(t *testing.T) {
 	require.NoError(t, err)
 	encoded, err = common.Marshal(facts)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"seconds":5,"resolution":"480p","mode":"text","input_images":0,"input_audios":0}`, string(encoded))
+	assert.JSONEq(t, `{"count":1,"seconds":5,"resolution":"480P","input_images":0,"input_videos":0,"input_video_seconds":0,"input_audios":0}`, string(encoded))
 }
 
 // TestShumaiH3VideoModesAndBounds 验证媒体模式、分辨率边界和任务状态映射。
@@ -85,7 +85,7 @@ func TestShumaiH3VideoModesAndBounds(t *testing.T) {
 				"mode": "reference", "prompt": "sunflower", "duration": 10, "resolution": "1080p",
 				"images": []any{"https://example.com/a.png", "https://example.com/b.png", "https://example.com/c.png"},
 			},
-			want: `{"seconds":10,"resolution":"1080p","mode":"reference","input_images":3,"input_audios":0}`,
+			want: `{"count":1,"seconds":10,"resolution":"1080P","input_images":3,"input_videos":0,"input_video_seconds":0,"input_audios":0}`,
 		},
 		{
 			name: "image-audio counts both media lists",
@@ -94,7 +94,7 @@ func TestShumaiH3VideoModesAndBounds(t *testing.T) {
 				"images": []any{"https://example.com/a.png", "https://example.com/b.png"},
 				"audios": []any{"https://example.com/a.mp3", "https://example.com/b.mp3"},
 			},
-			want: `{"seconds":10,"resolution":"1080p","mode":"image-audio","input_images":2,"input_audios":2}`,
+			want: `{"count":1,"seconds":10,"resolution":"1080P","input_images":2,"input_videos":0,"input_video_seconds":0,"input_audios":2}`,
 		},
 		{
 			name: "first and last frames are not references",
@@ -102,7 +102,7 @@ func TestShumaiH3VideoModesAndBounds(t *testing.T) {
 				"mode": "frames", "prompt": "sunflower", "duration": 10, "resolution": "768p",
 				"images": []any{"https://example.com/first.png", "https://example.com/last.png"},
 			},
-			want: `{"seconds":10,"resolution":"768p","mode":"frames","input_images":0,"input_audios":0}`,
+			want: `{"count":1,"seconds":10,"resolution":"768P","input_images":0,"input_videos":0,"input_video_seconds":0,"input_audios":0}`,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

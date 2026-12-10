@@ -76,83 +76,35 @@ export const meta = {
       unit: "second",
       description: { en: "Input video unit price", zh: "输入视频单价" },
     },
-    video_resolution: {
-      enum: ["480p", "720p", "1080p"],
+    resolution: {
+      enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+      enumLabels: {
+        "480P": { en: "480P", zh: "480P" },
+        "720P": { en: "720P", zh: "720P" },
+        "768P": { en: "768P", zh: "768P" },
+        "1080P": { en: "1080P", zh: "1080P" },
+        "2K": { en: "2K", zh: "2K" },
+        "4K": { en: "4K", zh: "4K" },
+      },
       description: { en: "Output video resolution", zh: "输出视频分辨率" },
     },
   },
   usageExamples: [
-    {
-      label: "480p · 5s",
-      facts: {
-        count: 1,
-        seconds: 5,
-        input_images: 0,
-        input_videos: 0,
-        input_audios: 0,
-        input_video_seconds: 0,
-        video_resolution: "480p",
-      },
-    },
-    {
-      label: "720p · 5s",
-      facts: {
-        count: 1,
-        seconds: 5,
-        input_images: 0,
-        input_videos: 0,
-        input_audios: 0,
-        input_video_seconds: 0,
-        video_resolution: "720p",
-      },
-    },
-    {
-      label: "1080p · 5s",
-      facts: {
-        count: 1,
-        seconds: 5,
-        input_images: 0,
-        input_videos: 0,
-        input_audios: 0,
-        input_video_seconds: 0,
-        video_resolution: "1080p",
-      },
-    },
+    { label: "480P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "480P" } },
+    { label: "720P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "720P" } },
+    { label: "768P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "768P" } },
+    { label: "1080P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "1080P" } },
+    { label: "2K · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "2K" } },
+    { label: "4K · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "4K" } },
   ],
 };
-
-const H3_RESOLUTIONS = ["480p", "720p", "768p", "1080p", "2k", "4k"];
-meta.usageProfiles = [
-  {
-    modelContains: ["h3"],
-    schema: Object.assign({}, meta.usageSchema, {
-      video_resolution: {
-        enum: H3_RESOLUTIONS,
-        description: meta.usageSchema.video_resolution.description,
-      },
-    }),
-    examples: meta.usageExamples.concat(
-      ["768p", "2k", "4k"].map(function (resolution) {
-        return {
-          label: "H3 " + resolution + " · 5s",
-          facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, video_resolution: resolution },
-        };
-      })
-    ),
-  },
-];
 
 /** 与宿主 MaxTaskDurationSeconds 保持一致的安全上限，不代表模型支持的时长。 */
 const MIN_SECONDS = 1;
 const MAX_SECONDS = 3600;
 /** 参考素材数量的安全上限，避免异常请求把计费事实放大到无意义的量级。 */
 const MAX_INPUT_MEDIA = 128;
-/** 通用计费用量仍使用原有三档；H3 的新增档位只在 H3 profile 中生效。 */
-const RESOLUTIONS = ["480p", "720p", "1080p"];
-
-function isH3Model(model) {
-  return trimmed(model).toLowerCase().includes("h3");
-}
+const RESOLUTIONS = ["480P", "720P", "768P", "1080P", "2K", "4K"];
 
 /** 仅接收已确认的入口字段及平台别名，未知字段直接报错而不是静默丢弃。 */
 const REQUEST_FIELDS = new Set([
@@ -396,26 +348,28 @@ function sizeRatio(size) {
   return size.width / divisor + ":" + size.height / divisor;
 }
 
-/** OpenAIVideo 的 size 没有档位概念，只能按短边归一到平台目录里的清晰度档。 */
-function sizeResolution(size, model) {
+/** OpenAIVideo 的 size 没有档位概念，只能按短边归一到平台目录里的清晰度档（上游保留小写）。 */
+function sizeResolution(size) {
   const shortEdge = Math.min(size.width, size.height);
-  if (isH3Model(model) && shortEdge >= 2160) return "4k";
-  if (isH3Model(model) && shortEdge >= 1440) return "2k";
+  if (shortEdge >= 2160) return "4k";
+  if (shortEdge >= 1440) return "2k";
   if (shortEdge >= 1000) return "1080p";
-  if (isH3Model(model) && shortEdge >= 768) return "768p";
+  if (shortEdge >= 768) return "768p";
   if (shortEdge >= 640) return "720p";
   if (shortEdge >= 400) return "480p";
   return "";
 }
 
-/** 把上游清晰度写法归一到计费枚举；无法识别时返回空串（不写用量事实）。 */
-function resolutionFact(value, model) {
-  const text = trimmed(value).toLowerCase();
-  if (isH3Model(model) && H3_RESOLUTIONS.indexOf(text) >= 0) return text;
+/** 把上游清晰度写法归一到统一六档大写计费枚举；无法识别时返回空串（不写用量事实）。 */
+function resolutionFact(value) {
+  const text = trimmed(value).toUpperCase();
   if (RESOLUTIONS.indexOf(text) >= 0) return text;
-  if (text === "1080" || text === "fhd") return "1080p";
-  if (text === "720" || text === "hd") return "720p";
-  if (text === "480" || text === "sd") return "480p";
+  if (text === "2160P" || text === "2160") return "4K";
+  if (text === "1440P" || text === "1440") return "2K";
+  if (text === "1080" || text === "FHD") return "1080P";
+  if (text === "768") return "768P";
+  if (text === "720" || text === "HD") return "720P";
+  if (text === "480" || text === "SD") return "480P";
   return "";
 }
 
@@ -544,10 +498,10 @@ function normalizeRequest(request, model) {
     const derivedRatio = sizeRatio(size);
     if (ratio !== undefined && ratio !== derivedRatio) fail("ratio conflicts with size");
     ratio = derivedRatio;
-    const derivedResolution = sizeResolution(size, model);
+    const derivedResolution = sizeResolution(size);
     if (derivedResolution) {
-      const fact = resolutionFact(resolution, model);
-      if (fact && fact !== derivedResolution) fail("resolution conflicts with size");
+      const fact = resolutionFact(resolution);
+      if (fact && fact !== resolutionFact(derivedResolution)) fail("resolution conflicts with size");
       if (resolution === undefined) resolution = derivedResolution;
     }
   }
@@ -783,8 +737,8 @@ export function extractUsage(ctx) {
     input_video_seconds: parsed.usage.input_video_seconds,
   };
   if (parsed.body.duration !== undefined) facts.seconds = parsed.body.duration;
-  const resolution = parsed.body.resolution !== undefined ? resolutionFact(parsed.body.resolution, model) : "";
-  if (resolution) facts.video_resolution = resolution;
+  const resolution = parsed.body.resolution !== undefined ? resolutionFact(parsed.body.resolution) : "";
+  if (resolution) facts.resolution = resolution;
   return facts;
 }
 

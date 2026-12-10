@@ -56,6 +56,7 @@ export function getTaskMatrixDisplayTiers(
       .map(([field, value]) => ({ field, value })),
     constant: row.constant,
     unitPrices: { ...row.unitPrices },
+    ...(row.freeAllowances ? { freeAllowances: { ...row.freeAllowances } } : {}),
   }))
 }
 

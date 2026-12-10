@@ -286,7 +286,7 @@ const USAGE_SCHEMA = {
   count: {
     type: "number",
     unit: "count",
-    unitLabel: { en: "video", zh: "个" },
+    unitLabel: { en: "video", zh: "条" },
     description: { en: "Video generation unit price", zh: "视频生成单价" },
   },
   seconds: {
@@ -295,9 +295,16 @@ const USAGE_SCHEMA = {
     description: { en: "Video generation unit price", zh: "视频生成单价" },
   },
   resolution: {
-    enum: ["480p", "720p", "1080p", "2k"],
+    enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+    enumLabels: {
+      "480P": { en: "480P", zh: "480P" },
+      "720P": { en: "720P", zh: "720P" },
+      "768P": { en: "768P", zh: "768P" },
+      "1080P": { en: "1080P", zh: "1080P" },
+      "2K": { en: "2K", zh: "2K" },
+      "4K": { en: "4K", zh: "4K" },
+    },
     description: { en: "Output video resolution", zh: "输出视频分辨率" },
-    enumLabels: { "2k": { en: "2K", zh: "2K" } },
   },
   input_images: {
     type: "number",
@@ -309,6 +316,11 @@ const USAGE_SCHEMA = {
     type: "number",
     unit: "count",
     unitLabel: { en: "video", zh: "段" },
+    description: { en: "Input video unit price", zh: "输入视频单价" },
+  },
+  input_video_seconds: {
+    type: "number",
+    unit: "second",
     description: { en: "Input video unit price", zh: "输入视频单价" },
   },
   input_audios: {
@@ -608,9 +620,10 @@ export function extractUsage(ctx) {
   return {
     count: 1,
     seconds: request.duration,
-    resolution: request.resolution,
+    resolution: request.resolution.toUpperCase(),
     input_images: request.images.length,
     input_videos: request.videos.length,
+    input_video_seconds: 0,
     input_audios: request.audios.length,
   };
 }
@@ -664,10 +677,10 @@ export function extractUsageOnComplete(task, result, body) {
   const resolution = consistentValue(
     [data.resolution, data.size].map((value) => (typeof value === "string" ? value.toLowerCase() : value)),
     "upstream resolution",
-    state.resolution
+    typeof state.resolution === "string" ? state.resolution.toLowerCase() : state.resolution
   );
   if (!spec.resolutions.includes(resolution)) throw new Error("unsupported upstream Yuanliu resolution");
-  return { count: 1, seconds: duration, resolution };
+  return { count: 1, seconds: duration, resolution: resolution.toUpperCase() };
 }
 
 /** 只有成功任务声明视频制品；制品始终由宿主鉴权代理交付。 */

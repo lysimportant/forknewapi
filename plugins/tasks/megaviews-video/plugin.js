@@ -75,18 +75,26 @@ export const meta = {
       unit: "second",
       description: { en: "Input video unit price", zh: "输入视频单价" },
     },
-    video_resolution: {
-      enum: ["480p", "720p", "768p", "1080p", "4k"],
+    resolution: {
+      enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+      enumLabels: {
+        "480P": { en: "480P", zh: "480P" },
+        "720P": { en: "720P", zh: "720P" },
+        "768P": { en: "768P", zh: "768P" },
+        "1080P": { en: "1080P", zh: "1080P" },
+        "2K": { en: "2K", zh: "2K" },
+        "4K": { en: "4K", zh: "4K" },
+      },
       description: { en: "Output video resolution", zh: "输出视频分辨率" },
-      enumLabels: { "768p": { en: "768P", zh: "768P" }, "4k": { en: "4K", zh: "4K" } },
     },
   },
   usageExamples: [
-    { label: "480p · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, video_resolution: "480p" } },
-    { label: "720p · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, video_resolution: "720p" } },
-    { label: "768p · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, video_resolution: "768p" } },
-    { label: "1080p · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, video_resolution: "1080p" } },
-    { label: "4k · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, video_resolution: "4k" } },
+    { label: "480P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "480P" } },
+    { label: "720P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "720P" } },
+    { label: "768P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "768P" } },
+    { label: "1080P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "1080P" } },
+    { label: "2K · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "2K" } },
+    { label: "4K · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "4K" } },
   ],
 };
 
@@ -95,8 +103,8 @@ const MIN_SECONDS = 1;
 const MAX_SECONDS = 3600;
 /** 平台随机种子范围为 0 到 2147483647；0 是明确指定的种子，不是缺省值。 */
 const MAX_SEED = 2147483647;
-/** 计费用量事实只使用五档规范清晰度；上游按模型可能写 720P、2K 等。 */
-const RESOLUTIONS = ["480p", "720p", "768p", "1080p", "4k"];
+/** 计费用量事实统一使用六档大写清晰度；上游按模型可能写小写或其它等价写法。 */
+const RESOLUTIONS = ["480P", "720P", "768P", "1080P", "2K", "4K"];
 
 /** 仅接收已确认的入口字段及平台别名，未知字段直接报错而不是静默丢弃。 */
 const REQUEST_FIELDS = new Set([
@@ -351,10 +359,11 @@ function sizeRatio(size) {
   return size.width / divisor + ":" + size.height / divisor;
 }
 
-/** OpenAIVideo 的 size 没有档位概念，只能按短边归一到平台支持的清晰度档。 */
+/** OpenAIVideo 的 size 没有档位概念，只能按短边归一到平台支持的清晰度档（上游保留小写）。 */
 function sizeResolution(size) {
   const shortEdge = Math.min(size.width, size.height);
   if (shortEdge >= 2000) return "4k";
+  if (shortEdge >= 1440) return "2k";
   if (shortEdge >= 1000) return "1080p";
   if (shortEdge >= 740) return "768p";
   if (shortEdge >= 640) return "720p";
@@ -362,15 +371,16 @@ function sizeResolution(size) {
   return "";
 }
 
-/** 把上游清晰度写法归一到计费枚举；无法识别时返回空串（不写用量事实）。 */
+/** 把上游清晰度写法归一到统一六档大写计费枚举；无法识别时返回空串（不写用量事实）。 */
 function resolutionFact(value) {
-  const text = trimmed(value).toLowerCase();
+  const text = trimmed(value).toUpperCase();
   if (RESOLUTIONS.indexOf(text) >= 0) return text;
-  if (text === "2160p" || text === "2160") return "4k";
-  if (text === "1080" || text === "fhd") return "1080p";
-  if (text === "768") return "768p";
-  if (text === "720" || text === "hd") return "720p";
-  if (text === "480" || text === "sd") return "480p";
+  if (text === "2160P" || text === "2160") return "4K";
+  if (text === "1440P" || text === "1440") return "2K";
+  if (text === "1080" || text === "FHD") return "1080P";
+  if (text === "768") return "768P";
+  if (text === "720" || text === "HD") return "720P";
+  if (text === "480" || text === "SD") return "480P";
   return "";
 }
 
@@ -506,7 +516,7 @@ function normalizeRequest(request) {
     const derivedResolution = sizeResolution(size);
     if (derivedResolution) {
       const fact = resolutionFact(resolution);
-      if (fact && fact !== derivedResolution) fail("resolution conflicts with size");
+      if (fact && fact !== resolutionFact(derivedResolution)) fail("resolution conflicts with size");
       if (resolution === undefined) resolution = derivedResolution;
     }
   }
@@ -748,7 +758,7 @@ export function extractUsage(ctx) {
   const facts = { count: 1 };
   if (body.duration !== undefined) facts.seconds = body.duration;
   const resolution = body.resolution !== undefined ? resolutionFact(body.resolution) : "";
-  if (resolution) facts.video_resolution = resolution;
+  if (resolution) facts.resolution = resolution;
   return Object.assign(facts, parsed.usage);
 }
 

@@ -100,7 +100,7 @@ export function getVideoResolutions(schema: BillingUsageSchema): string[] {
     )
 }
 
-/** 主入口优先保留1080档及720/768档，最多五项；仅选择实际schema价格行，配置入口不代表上游支持。 */
+/** 主入口优先保留1080档及720/768档，最多六项；仅选择实际schema价格行，配置入口不代表上游支持。 */
 export function getPrimaryVideoResolutions(
   schema: BillingUsageSchema,
   modelName?: string
@@ -111,14 +111,16 @@ export function getPrimaryVideoResolutions(
       ? documentedModelResolutions[modelName]
       : undefined
   const base = documented?.length
-    ? resolutions.filter((value) => documented.includes(value))
+    ? resolutions.filter((value) =>
+        documented.some((item) => item.toLowerCase() === value.toLowerCase())
+      )
     : resolutions
   const has768 = base.some((value) => resolutionShortEdge(value) === 768)
   const required = resolutions.filter((value) => {
     const edge = resolutionShortEdge(value)
     return edge === 1080 || (edge === 720 && !has768)
   })
-  const selected = new Set([...new Set([...required, ...base])].slice(0, 5))
+  const selected = new Set([...new Set([...required, ...base])].slice(0, 6))
   return resolutions.filter((value) => selected.has(value))
 }
 
@@ -126,7 +128,9 @@ export function getPrimaryVideoResolutions(
 export function getVideoResolutionField(
   schema: BillingUsageSchema
 ): string | undefined {
-  return ['resolution', 'size'].find((field) => schema[field]?.enum?.length)
+  return ['resolution', 'video_resolution', 'size'].find(
+    (field) => schema[field]?.enum?.length
+  )
 }
 
 /** 从目录元数据或既有视频模型名称识别展示入口，不推断供应商具体档位能力。 */

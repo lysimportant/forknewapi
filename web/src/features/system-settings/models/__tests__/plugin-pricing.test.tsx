@@ -259,18 +259,18 @@ it.each([
       </QueryClientProvider>
     )
 
-    const perCallTab = await screen.findByRole('tab', { name: 'Per-call' })
-    expect(perCallTab).toHaveAttribute('aria-selected', 'true')
+    const rowInput480 = await screen.findByRole('textbox', {
+      name: 'Unit price: count: video_resolution: 480p',
+    })
+    expect(rowInput480).toBeVisible()
     const user = userEvent.setup()
-    await user.click(screen.getByRole('tab', { name: 'Seconds × resolution' }))
-    for (const resolution of ['480p', '720p', '1080p', '2K']) {
+    for (const resolution of ['480p', '720p', '1080p', '2k']) {
       expect(
         screen.getByRole('textbox', {
-          name: `${resolution} Price per second`,
+          name: `Unit price: count: video_resolution: ${resolution}`,
         })
       ).toBeVisible()
     }
-    await user.click(perCallTab)
     await user.click(screen.getByRole('button', { name: 'Save model prices' }))
     await waitFor(() =>
       expect(save).toHaveBeenCalledWith('/api/option/model_pricing', {
@@ -582,7 +582,7 @@ it('opens task expression pricing when only provider metadata supplies a schema'
   expect(screen.getByRole('textbox', { name: 'seconds' })).toBeVisible()
 })
 
-/** Seedance 渠道的定价元数据，模型名称可以是渠道配置的任意精确 ID。 */
+/** Seedance 渠道的统一七字段定价元数据，模型名称可以是渠道配置的任意精确 ID。 */
 function seedanceVariant(configured = ''): ModelPricingPluginVariant {
   return {
     plugin_key: 'seedance-video',
@@ -590,8 +590,12 @@ function seedanceVariant(configured = ''): ModelPricingPluginVariant {
     usage_schema: {
       count: { type: 'number', unit: 'count' },
       seconds: { type: 'number', unit: 'second' },
-      video_resolution: {
-        enum: ['480p', '720p', '1080p', '2k'],
+      input_images: { type: 'number', unit: 'count' },
+      input_videos: { type: 'number', unit: 'count' },
+      input_video_seconds: { type: 'number', unit: 'second' },
+      input_audios: { type: 'number', unit: 'count' },
+      resolution: {
+        enum: ['480P', '720P', '768P', '1080P', '2K', '4K'],
       },
     },
     configured,
@@ -600,7 +604,7 @@ function seedanceVariant(configured = ''): ModelPricingPluginVariant {
   }
 }
 
-/** NSKeven/V6K 等插件视频渠道的定价元数据，清晰度档位由插件 schema 决定。 */
+/** NSKeven/V6K 等插件视频渠道的统一七字段定价元数据。 */
 function unifiedVideoVariant(
   pluginKey: string,
   pluginName: string,
@@ -612,8 +616,12 @@ function unifiedVideoVariant(
     usage_schema: {
       count: { type: 'number', unit: 'count' },
       seconds: { type: 'number', unit: 'second' },
-      video_resolution: {
-        enum: ['480p', '720p', '1080p', '4k'],
+      input_images: { type: 'number', unit: 'count' },
+      input_videos: { type: 'number', unit: 'count' },
+      input_video_seconds: { type: 'number', unit: 'second' },
+      input_audios: { type: 'number', unit: 'count' },
+      resolution: {
+        enum: ['480P', '720P', '768P', '1080P', '2K', '4K'],
       },
     },
     configured,
@@ -622,22 +630,9 @@ function unifiedVideoVariant(
   }
 }
 
-/** MegaAi 渠道的定价元数据，清晰度档位与插件 usageSchema 保持一致。 */
+/** MegaAi 渠道的统一七字段定价元数据。 */
 function megaAiVariant(configured = ''): ModelPricingPluginVariant {
-  return {
-    plugin_key: 'megaviews-video',
-    plugin_name: 'MegaAi 视频',
-    usage_schema: {
-      count: { type: 'number', unit: 'count' },
-      seconds: { type: 'number', unit: 'second' },
-      video_resolution: {
-        enum: ['480p', '720p', '768p', '1080p', '4k'],
-      },
-    },
-    configured,
-    effective: configured,
-    compatible: true,
-  }
+  return unifiedVideoVariant('megaviews-video', 'MegaAi 视频', configured)
 }
 
 /** MegaAi 支持输入素材计费后的完整用量 schema。 */
@@ -686,7 +681,7 @@ function megaAiMediaVariant(configured = ''): ModelPricingPluginVariant {
   }
 }
 
-it('keeps Seedance call and resolution prices separate until the draft is committed', async () => {
+it('edits unified resolution and additive prices while preserving request rules', async () => {
   const original = 'tier( "original", u("count") * 0.25 )'
   const rules = 'header("x-priority") == "high" ? 2 : 1'
   const { ref, dirty } = renderEditor(
@@ -701,10 +696,11 @@ it('keeps Seedance call and resolution prices separate until the draft is commit
   const save = vi.spyOn(api, 'patch')
   const user = userEvent.setup()
   await waitFor(() =>
-    expect(screen.getByRole('tab', { name: 'Per-call' })).toHaveAttribute(
-      'aria-selected',
-      'true'
-    )
+    expect(
+      screen.getByRole('textbox', {
+        name: 'Unit price: seconds: resolution: 480P',
+      })
+    ).toBeVisible()
   )
   expect(dirty).toHaveBeenLastCalledWith(false)
   expect(await ref.current?.commitDraft()).toMatchObject({
@@ -712,94 +708,30 @@ it('keeps Seedance call and resolution prices separate until the draft is commit
     requestRuleExpr: rules,
   })
 
-  await user.click(screen.getByRole('tab', { name: 'Seconds × resolution' }))
-  const hdPrice = screen.getByRole('textbox', {
-    name: '1080p Price per second',
+  const hdSeconds = screen.getByRole('textbox', {
+    name: 'Unit price: seconds: resolution: 1080P',
   })
-  await user.clear(hdPrice)
-  await user.type(hdPrice, '0.08')
+  await user.clear(hdSeconds)
+  await user.type(hdSeconds, '0.08')
   const draft = await ref.current?.commitDraft()
-  expect(draft?.billingExpr).toBe(
-    'u("video_resolution") == "480p" ? tier("480p", u("seconds") * 0)\n' +
-      '  : u("video_resolution") == "720p" ? tier("720p", u("seconds") * 0)\n' +
-      '  : u("video_resolution") == "1080p" ? tier("1080p", u("seconds") * 0.08)\n' +
-      '  : tier("2k", u("seconds") * 0)'
+  expect(draft?.billingExpr).toContain(
+    'u("resolution") == "1080P" ? tier("1080P", u("count") * 0.25 + u("seconds") * 0.08)'
   )
   expect(draft?.requestRuleExpr).toBe(rules)
-  expect(draft?.billingExpr).not.toContain('u("count")')
-
-  await user.click(screen.getByRole('tab', { name: 'Per-call' }))
-  expect(screen.getByRole('textbox', { name: 'Price per call' })).toHaveValue(
-    '0.25'
-  )
-  expect((await ref.current?.commitDraft())?.billingExpr).toBe(original)
-  await user.click(screen.getByRole('tab', { name: 'Seconds × resolution' }))
-  expect(
-    screen.getByRole('textbox', { name: '1080p Price per second' })
-  ).toHaveValue('0.08')
-  await user.click(screen.getByRole('tab', { name: 'Expression editor' }))
-  await user.click(screen.getByRole('tab', { name: 'Per-call' }))
-  expect((await ref.current?.commitDraft())?.billingExpr).toBe(original)
-  await user.click(screen.getByRole('tab', { name: 'Seconds × resolution' }))
-  expect(
-    screen.getByRole('textbox', { name: '1080p Price per second' })
-  ).toHaveValue('0.08')
   expect(save).not.toHaveBeenCalled()
 })
 
 it.each([
   {
-    kind: 'per-call without a tier',
-    expression: 'u("count") * 0.35',
-    mode: 'Per-call',
-    priceLabel: 'Price per call',
-    price: '0.35',
+    key: 'seedance-video',
+    variant: seedanceVariant(),
   },
   {
-    kind: 'the saved token sentinel',
-    expression: 'tier("base", p * 0 + c * 0)',
-    mode: 'Default price',
-    priceLabel: 'Input price',
-    price: '0',
+    key: 'megaviews-video',
+    variant: megaAiVariant(),
   },
-  {
-    kind: 'equal resolution prices',
-    expression:
-      'u("video_resolution") == "480p" ? tier("480p", u("seconds") * 0.1)\n' +
-      '  : u("video_resolution") == "720p" ? tier("720p", u("seconds") * 0.1)\n' +
-      '  : u("video_resolution") == "1080p" ? tier("1080p", u("seconds") * 0.1)\n' +
-      '  : tier("2k", u("seconds") * 0.1)',
-    mode: 'Seconds × resolution',
-    priceLabel: '2K Price per second',
-    price: '0.1',
-  },
-])('opens Seedance $kind without rewriting saved pricing', async (saved) => {
-  const { ref, dirty } = renderEditor(
-    {
-      name: 'saved-channel-model',
-      billingMode: 'tiered_expr',
-      billingExpr: saved.expression,
-    },
-    [seedanceVariant()]
-  )
-  await waitFor(() =>
-    expect(screen.getByRole('tab', { name: saved.mode })).toHaveAttribute(
-      'aria-selected',
-      'true'
-    )
-  )
-  expect(screen.getByRole('textbox', { name: saved.priceLabel })).toHaveValue(
-    saved.price
-  )
-  expect((await ref.current?.commitDraft())?.billingExpr).toBe(saved.expression)
-  expect(dirty).toHaveBeenLastCalledWith(false)
-})
-
-it.each([
-  { key: 'seedance-video', variant: seedanceVariant() },
-  { key: 'megaviews-video', variant: megaAiVariant() },
 ])(
-  'starts an unconfigured sole $key provider with exclusive per-call pricing',
+  'starts an unconfigured sole $key provider with default zero-count expression',
   async ({ variant }) => {
     const { ref } = renderEditor(
       { name: 'channel-configured-model', billingMode: 'tiered_expr' },
@@ -807,7 +739,9 @@ it.each([
     )
     await waitFor(() =>
       expect(
-        screen.getByRole('textbox', { name: 'Price per call' })
+        screen.getByRole('textbox', {
+          name: 'Unit price: seconds: resolution: 480P',
+        })
       ).toBeVisible()
     )
     expect((await ref.current?.commitDraft())?.billingExpr).toBe(
@@ -816,50 +750,7 @@ it.each([
   }
 )
 
-it('preserves custom Seedance pricing and rules until replacement is confirmed', async () => {
-  const custom = 'tier("custom", u("count") * 0.2 + u("seconds") * 0.04)'
-  const rules = 'param("watermark") == true ? 1.5 : 1'
-  const { ref, dirty } = renderEditor(
-    {
-      name: 'custom-channel-model',
-      billingMode: 'tiered_expr',
-      billingExpr: custom,
-      requestRuleExpr: rules,
-    },
-    [seedanceVariant()]
-  )
-  const user = userEvent.setup()
-  await waitFor(() =>
-    expect(
-      screen.getByRole('tab', { name: 'Expression editor' })
-    ).toHaveAttribute('aria-selected', 'true')
-  )
-  expect(dirty).toHaveBeenLastCalledWith(false)
-  await user.click(screen.getByRole('tab', { name: 'Seconds × resolution' }))
-  const dialog = screen.getByRole('alertdialog', {
-    name: 'Switch billing method?',
-  })
-  expect(await ref.current?.commitDraft()).toMatchObject({
-    billingExpr: custom,
-    requestRuleExpr: rules,
-  })
-  await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
-  expect(
-    screen.getByRole('tab', { name: 'Expression editor' })
-  ).toHaveAttribute('aria-selected', 'true')
-  await user.click(screen.getByRole('tab', { name: 'Seconds × resolution' }))
-  await user.click(screen.getByRole('button', { name: 'Apply billing method' }))
-  const draft = await ref.current?.commitDraft()
-  expect(draft?.requestRuleExpr).toBe(rules)
-  expect(draft?.billingExpr?.match(/u\("seconds"\) \* 0/g)).toHaveLength(4)
-  await user.click(screen.getByRole('tab', { name: 'Expression editor' }))
-  expect(await ref.current?.commitDraft()).toMatchObject({
-    billingExpr: custom,
-    requestRuleExpr: rules,
-  })
-})
-
-it('uses the Seedance editor only for its provider key on a shared model', async () => {
+it('uses TaskUsagePricingEditor per provider key on a shared model', async () => {
   const generic = 'tier("base", u("seconds") * 0.4)'
   const { ref } = renderEditor(
     {
@@ -881,10 +772,10 @@ it('uses the Seedance editor only for its provider key on a shared model', async
     ]
   )
   const user = userEvent.setup()
-  expect(screen.queryByRole('tab', { name: 'Seconds × resolution' })).toBeNull()
   await user.click(screen.getByRole('tab', { name: 'Seedance Video' }))
-  await user.click(screen.getByRole('tab', { name: 'Seconds × resolution' }))
-  const input = screen.getByRole('textbox', { name: '2K Price per second' })
+  const input = screen.getByRole('textbox', {
+    name: 'Unit price: seconds: resolution: 2K',
+  })
   await user.clear(input)
   await user.type(input, '0.12')
   await user.click(screen.getByRole('tab', { name: 'Default price' }))
@@ -893,10 +784,7 @@ it('uses the Seedance editor only for its provider key on a shared model', async
   const draft = await ref.current?.commitDraft()
   expect(draft?.billingExpr).toBe(generic)
   expect(draft?.pluginBillingExpr?.['seedance-video']).toContain(
-    'tier("2k", u("seconds") * 0.12)'
-  )
-  expect(draft?.pluginBillingExpr?.['seedance-video']).not.toContain(
-    'u("count")'
+    'u("resolution") == "2K" ? tier("2K", u("count") * 0.3 + u("seconds") * 0.12)'
   )
 })
 
@@ -904,93 +792,46 @@ it.each([
   {
     key: 'nskeven-video',
     variant: unifiedVideoVariant('nskeven-video', 'NSKeven 视频'),
-    priceLabel: '1080p Price per second',
+    tab: '1080P',
     price: '0.06',
-    expression:
-      'u("video_resolution") == "480p" ? tier("480p", u("seconds") * 0)\n' +
-      '  : u("video_resolution") == "720p" ? tier("720p", u("seconds") * 0)\n' +
-      '  : u("video_resolution") == "1080p" ? tier("1080p", u("seconds") * 0.06)\n' +
-      '  : tier("4k", u("seconds") * 0)',
   },
   {
     key: 'megaviews-video',
     variant: megaAiVariant(),
-    priceLabel: '768p Price per second',
+    tab: '768P',
     price: '0.05',
-    expression:
-      'u("video_resolution") == "480p" ? tier("480p", u("seconds") * 0)\n' +
-      '  : u("video_resolution") == "720p" ? tier("720p", u("seconds") * 0)\n' +
-      '  : u("video_resolution") == "768p" ? tier("768p", u("seconds") * 0.05)\n' +
-      '  : u("video_resolution") == "1080p" ? tier("1080p", u("seconds") * 0)\n' +
-      '  : tier("4k", u("seconds") * 0)',
   },
 ])(
-  'derives $key resolution tiers from the plugin usage schema',
-  async ({ key, variant, priceLabel, price, expression }) => {
+  'derives all six resolution matrix rows for $key from the unified usage schema',
+  async ({ key, variant, tab, price }) => {
     const { ref } = renderEditor(
       { name: `${key}-any-video-model`, billingMode: 'tiered_expr' },
       [variant]
     )
     const user = userEvent.setup()
     await waitFor(() =>
-      expect(screen.getByRole('tab', { name: 'Per-call' })).toHaveAttribute(
-        'aria-selected',
-        'true'
-      )
-    )
-    await user.click(screen.getByRole('tab', { name: 'Seconds × resolution' }))
-    expect(
-      screen.getByRole('textbox', { name: '4K Price per second' })
-    ).toBeVisible()
-    expect(
-      screen.queryByRole('textbox', { name: '2K Price per second' })
-    ).toBeNull()
-    const input = screen.getByRole('textbox', { name: priceLabel })
-    await user.clear(input)
-    await user.type(input, price)
-    expect((await ref.current?.commitDraft())?.billingExpr).toBe(expression)
-  }
-)
-
-it.each([
-  {
-    key: 'nskeven-video',
-    variant: unifiedVideoVariant('nskeven-video', 'NSKeven 视频'),
-  },
-  { key: 'megaviews-video', variant: megaAiVariant() },
-])(
-  'lets a channel-mapped model use the unified video tabs for $key',
-  async ({ key, variant }) => {
-    const generic = 'tier("base", u("seconds") * 0.4)'
-    const { ref } = renderEditor(
-      {
-        name: `shared-${key}-model`,
-        billingMode: 'tiered_expr',
-      },
-      [
-        variant,
-        {
-          plugin_key: 'another-video',
-          plugin_name: 'Another Video',
-          usage_schema: {
-            seconds: { type: 'number', unit: 'second' },
-          },
-          configured: '',
-          effective: generic,
-          compatible: true,
-        },
-      ],
-      vi.fn(),
-      key
-    )
-    await waitFor(() =>
       expect(
-        screen.getByRole('textbox', { name: 'Price per call' })
+        screen.getByRole('textbox', {
+          name: 'Unit price: seconds: resolution: 480P',
+        })
       ).toBeVisible()
     )
-    expect(await ref.current?.commitDraft()).toMatchObject({
-      billingExpr: 'tier("base", u("count") * 0)',
+    for (const tier of ['480P', '720P', '768P', '1080P', '2K', '4K']) {
+      expect(
+        screen.getByRole('textbox', {
+          name: `Unit price: seconds: resolution: ${tier}`,
+        })
+      ).toBeVisible()
+    }
+    const input = screen.getByRole('textbox', {
+      name: `Unit price: seconds: resolution: ${tab}`,
     })
+    await user.clear(input)
+    await user.type(input, price)
+    const draft = await ref.current?.commitDraft()
+    expect(draft?.billingExpr).toContain(
+      `tier(${JSON.stringify(tab)}, u("seconds") * ${price})`
+    )
   }
 )
 
@@ -1002,7 +843,7 @@ it.each([
   },
   { key: 'megaviews-video', name: 'MegaAi 视频', variant: megaAiVariant() },
 ])(
-  'offers the unified video tabs on a $key provider override',
+  'offers unified TaskUsagePricingEditor tabs on a $key provider override',
   async ({ key, name, variant }) => {
     const generic = 'tier("base", u("seconds") * 0.4)'
     const { ref } = renderEditor(
@@ -1031,24 +872,16 @@ it.each([
     await user.click(
       screen.getByRole('switch', { name: 'Set separately for this provider' })
     )
-    await user.click(screen.getByRole('tab', { name: 'Seconds × resolution' }))
-    const dialog = screen.getByRole('alertdialog', {
-      name: 'Switch billing method?',
+    const price = screen.getByRole('textbox', {
+      name: 'Unit price: seconds: resolution: 720P',
     })
-    await user.click(
-      within(dialog).getByRole('button', { name: 'Apply billing method' })
-    )
-    const price = screen.getByRole('textbox', { name: '720p Price per second' })
     await user.clear(price)
     await user.type(price, '0.05')
     const draft = await ref.current?.commitDraft()
     expect(draft?.pluginBillingExpr?.[key]).toContain(
-      'u("video_resolution") == "720p" ? tier("720p", u("seconds") * 0.05)'
+      'u("resolution") == "720P" ? tier("720P", u("seconds") * 0.05)'
     )
-    expect(draft?.pluginBillingExpr?.[key]).toContain(
-      'tier("4k", u("seconds") * 0)'
-    )
-    expect(draft?.pluginBillingExpr?.[key]).not.toContain('u("count")')
+    expect(draft?.pluginBillingExpr?.[key]).not.toContain('u("count") * 0 +')
   }
 )
 
@@ -1084,6 +917,37 @@ it('shows reference media prices for a unified video schema that declares them',
   expect(screen.queryByRole('tab', { name: 'Seconds × resolution' })).toBeNull()
 })
 
+it('configures matrix prices, free allowance, usage surcharge, and request rule preset together', async () => {
+  const { ref } = renderEditor({ name: 'kling-4.0', billingMode: 'tiered_expr' }, [
+    megaAiMediaVariant(),
+  ])
+  const user = userEvent.setup()
+  const img480 = await screen.findByRole('textbox', {
+    name: 'Input image unit price: video_resolution: 480p',
+  })
+  await user.clear(img480)
+  await user.type(img480, '0.02')
+
+  const freeImg = screen.getByRole('spinbutton', {
+    name: 'Free allowance: input_images',
+  })
+  await user.clear(freeImg)
+  await user.type(freeImg, '5')
+  expect(screen.getByText('First 5 unit free')).toBeVisible()
+
+  await user.click(screen.getByRole('switch', { name: 'Usage surcharge' }))
+  const threshold = screen.getByRole('spinbutton', { name: 'Threshold' })
+  await user.clear(threshold)
+  await user.type(threshold, '15')
+
+  await user.click(screen.getByRole('button', { name: 'Priority channel ×2' }))
+
+  const draft = await ref.current?.commitDraft()
+  expect(draft?.billingExpr).toContain('max(u("input_images") - 5, 0) * 0.02')
+  expect(draft?.billingExpr).toContain('> 15 ? 2 : 1')
+  expect(draft?.requestRuleExpr).toBe('(param("fast_mode") == true ? 2 : 1)')
+})
+
 it('configures ordinary pricing while preserving unified video prices and request rules', async () => {
   const expression = 'tier("base", u("count") * 0.3)'
   const rules = '(header("x-priority") == "high" ? 2 : 1)'
@@ -1105,9 +969,11 @@ it('configures ordinary pricing while preserving unified video prices and reques
   await user.clear(price)
   await user.type(price, '2.5')
   await user.click(screen.getByRole('tab', { name: 'Seedance Video' }))
-  expect(screen.getByRole('textbox', { name: 'Price per call' })).toHaveValue(
-    '0.3'
-  )
+  expect(
+    screen.getByRole('textbox', {
+      name: 'Unit price: count: resolution: 480P',
+    })
+  ).toHaveValue('0.3')
   expect(await ref.current?.commitDraft()).toMatchObject({
     billingExpr: 'tier("base", p * 2.5 + c * 0)',
     requestRuleExpr: '',

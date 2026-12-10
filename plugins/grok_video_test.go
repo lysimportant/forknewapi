@@ -55,11 +55,11 @@ func TestGrokVideoContracts(t *testing.T) {
 		{name: "提交响应保留上游ID", hook: "parseSubmitResponse", args: []any{nil, map[string]any{"body": map[string]any{"request_id": "vendor-id", "status": "queued"}}}, want: `{"taskId":"vendor-id","taskData":{"request_id":"vendor-id","status":"queued"}}`},
 		{name: "错误响应不能提交成功", hook: "parseSubmitResponse", args: []any{nil, map[string]any{"body": map[string]any{"id": "invalid", "error": "rejected"}}}, wantError: "rejected"},
 		{name: "未识别包装不能伪造任务ID", hook: "parseSubmitResponse", args: []any{nil, map[string]any{"body": map[string]any{"data": map[string]any{"id": "nested"}}}}, wantError: "id is missing"},
-		{name: "十秒四K报告秒数及档位", hook: "extractUsage", args: []any{map[string]any{"usagePurpose": "facts", "requestBody": map[string]any{"prompt": "ocean", "seconds": 10, "resolution": "4K"}}}, want: `{"seconds":10,"resolution":"4k"}`},
-		{name: "像素尺寸与清晰度一致可正确计档", hook: "extractUsage", args: []any{map[string]any{"usagePurpose": "facts", "requestBody": map[string]any{"prompt": "ocean", "seconds": 10, "size": "3840x2160", "resolution": "4k"}}}, want: `{"seconds":10,"resolution":"4k"}`},
+		{name: "十秒四K报告秒数及档位", hook: "extractUsage", args: []any{map[string]any{"usagePurpose": "facts", "requestBody": map[string]any{"prompt": "ocean", "seconds": 10, "resolution": "4K"}}}, want: `{"count":1,"seconds":10,"resolution":"4K","input_images":0,"input_videos":0,"input_video_seconds":0,"input_audios":0}`},
+		{name: "像素尺寸与清晰度一致可正确计档", hook: "extractUsage", args: []any{map[string]any{"usagePurpose": "facts", "requestBody": map[string]any{"prompt": "ocean", "seconds": 10, "size": "3840x2160", "resolution": "4k"}}}, want: `{"count":1,"seconds":10,"resolution":"4K","input_images":0,"input_videos":0,"input_video_seconds":0,"input_audios":0}`},
 		{name: "不猜测未列于官方文档的2K档", hook: "buildSubmitRequest", args: []any{map[string]any{"requestBody": map[string]any{"prompt": "ocean", "seconds": 10, "resolution": "2k"}}}, wantError: "resolution must be"},
-		{name: "竖屏像素尺寸不按缺省档收费", hook: "extractUsage", args: []any{map[string]any{"usagePurpose": "facts", "requestBody": map[string]any{"prompt": "ocean", "seconds": 10, "size": "720x1280"}}}, want: `{"seconds":10,"resolution":"720p"}`},
-		{name: "默认规格不猜测供应商清晰度", hook: "extractUsage", args: []any{map[string]any{"usagePurpose": "facts", "requestBody": map[string]any{"prompt": "ocean", "seconds": 10}}}, want: `{"seconds":10,"resolution":"unspecified"}`},
+		{name: "竖屏像素尺寸不按缺省档收费", hook: "extractUsage", args: []any{map[string]any{"usagePurpose": "facts", "requestBody": map[string]any{"prompt": "ocean", "seconds": 10, "size": "720x1280"}}}, want: `{"count":1,"seconds":10,"resolution":"720P","input_images":0,"input_videos":0,"input_video_seconds":0,"input_audios":0}`},
+		{name: "默认规格不猜测供应商清晰度", hook: "extractUsage", args: []any{map[string]any{"usagePurpose": "facts", "requestBody": map[string]any{"prompt": "ocean", "seconds": 10}}}, want: `{"count":1,"seconds":10,"resolution":"720P","input_images":0,"input_videos":0,"input_video_seconds":0,"input_audios":0}`},
 		{name: "旧倍率分支不得重复乘价", hook: "extractUsage", args: []any{map[string]any{"usagePurpose": "billing_ratios", "requestBody": map[string]any{"prompt": "ocean", "seconds": 10, "resolution": "1080p"}}}, want: `{}`},
 		{name: "完成时拒绝上游非法时长", hook: "extractUsageOnComplete", args: []any{nil, map[string]any{"status": "SUCCESS"}, map[string]any{"seconds": 99999999, "count": 99999999}}, wantError: "upstream seconds"},
 		{name: "失败没有成功用量", hook: "extractUsageOnComplete", args: []any{nil, map[string]any{"status": "FAILURE"}}, want: `null`},
@@ -124,14 +124,14 @@ func TestGrokVideoContracts(t *testing.T) {
 		})
 	}
 
-	for _, resolution := range []string{"480p", "720p", "1080p", "4k"} {
+	for _, resolution := range []string{"480P", "720P", "1080P", "4K"} {
 		t.Run("声明并接受清晰度_"+resolution, func(t *testing.T) {
 			assert.Contains(t, plugin.Meta.UsageSchema["resolution"].Enum, resolution)
 			facts, callErr := plugin.Engine.Call(t.Context(), "extractUsage", map[string]any{"requestBody": map[string]any{"prompt": "ocean", "seconds": 10, "resolution": resolution}, "usagePurpose": "facts"})
 			require.NoError(t, callErr)
 			encoded, encodeErr := common.Marshal(facts)
 			require.NoError(t, encodeErr)
-			assert.JSONEq(t, `{"seconds":10,"resolution":"`+resolution+`"}`, string(encoded))
+			assert.JSONEq(t, `{"count":1,"seconds":10,"resolution":"`+resolution+`","input_images":0,"input_videos":0,"input_video_seconds":0,"input_audios":0}`, string(encoded))
 		})
 	}
 	for _, invalid := range []map[string]any{{}, {"seconds": nil}, {"seconds": 0}, {"seconds": -1}, {"duration": 3601}, {"duration": "18446744073686646784"}, {"seconds": false}, {"seconds": ""}, {"seconds": 6, "duration": 8}, {"n": 2}, {"count": 0}, {"batch_size": 2}, {"resolution": "8k"}, {"resolution": "480p", "size": "4k"}, {"resolution": "720p", "size": "3840x2160"}, {"size": "8k"}, {"size": "unknown"}, {"size": "7680x4320"}} {
@@ -162,22 +162,20 @@ func TestGrokVideoSecondsBilling(t *testing.T) {
 	plugin, err := jsplugin.NewRegistry().RegisterFactory(source, jsplugin.Options{})
 	require.NoError(t, err)
 	assert.Contains(t, plugin.Meta.UsageSchema, "seconds")
-	assert.NotContains(t, plugin.Meta.UsageSchema, "count")
-	// 单价仅为测试夹具，不代表供应商报价；缺省档必须与显式清晰度独立计费。
-	const expression = `u("resolution") == "unspecified" ? tier("unspecified", u("seconds") * 0.1) : u("resolution") == "480p" ? tier("480p", u("seconds") * 0.2) : u("resolution") == "720p" ? tier("720p", u("seconds") * 0.3) : u("resolution") == "1080p" ? tier("1080p", u("seconds") * 0.4) : tier("4k", u("seconds") * 0.5)`
+	assert.Contains(t, plugin.Meta.UsageSchema, "count")
+	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
+	// 单价仅为测试夹具，不代表供应商报价。
+	const expression = `u("resolution") == "480P" ? tier("480P", u("seconds") * 0.2) : u("resolution") == "720P" ? tier("720P", u("seconds") * 0.3) : u("resolution") == "1080P" ? tier("1080P", u("seconds") * 0.4) : tier("4K", u("seconds") * 0.5)`
 	for _, test := range []struct {
 		resolution string
 		price      float64
 		quota10    int
 	}{
-		{"unspecified", 0.1, 500000}, {"480p", 0.2, 1000000}, {"720p", 0.3, 1500000}, {"1080p", 0.4, 2000000}, {"4k", 0.5, 2500000},
+		{"480P", 0.2, 1000000}, {"720P", 0.3, 1500000}, {"1080P", 0.4, 2000000}, {"4K", 0.5, 2500000},
 	} {
 		t.Run(test.resolution, func(t *testing.T) {
 			for _, seconds := range []int{6, 10} {
-				body := map[string]any{"prompt": "ocean", "seconds": seconds}
-				if test.resolution != "unspecified" {
-					body["resolution"] = test.resolution
-				}
+				body := map[string]any{"prompt": "ocean", "seconds": seconds, "resolution": test.resolution}
 				facts, callErr := plugin.Engine.Call(t.Context(), "extractUsage", map[string]any{"requestBody": body, "usagePurpose": "facts"})
 				require.NoError(t, callErr)
 				encoded, encodeErr := common.Marshal(facts)
@@ -237,7 +235,7 @@ func TestGrokVideoSecondsBilling(t *testing.T) {
 					if hook == "extractUsage" {
 						encoded, encodeErr := common.Marshal(result)
 						require.NoError(t, encodeErr)
-						assert.JSONEq(t, test.want[:len(test.want)-1]+`,"resolution":"unspecified"}`, string(encoded))
+						assert.JSONEq(t, test.want[:len(test.want)-1]+`,"count":1,"resolution":"720P","input_images":0,"input_videos":0,"input_video_seconds":0,"input_audios":0}`, string(encoded))
 					}
 				}
 			}

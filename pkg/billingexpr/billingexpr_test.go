@@ -232,6 +232,37 @@ func TestMathHelpers(t *testing.T) {
 	if math.Abs(cost-want) > 1e-6 {
 		t.Errorf("cost = %f, want %f", cost, want)
 	}
+
+	// Mixed integer literals and numeric usage values must coerce cleanly.
+	costMixed, _, err := billingexpr.RunExpr(`max(p * 2 + c * 8, 100) + min(10, 3.5) + abs(-5) + ceil(1) + floor(2)`, billingexpr.TokenParams{P: 10, C: 1})
+	require.NoError(t, err)
+	assert.InDelta(t, 100+3.5+5+1+2, costMixed, 1e-9)
+
+	for _, imgCount := range []any{3, float64(3), int64(3)} {
+		costFree, _, err := billingexpr.RunExprWithRequest(
+			`max(u("input_images") - 5, 0) * 0.02`,
+			billingexpr.TokenParams{},
+			billingexpr.RequestInput{Usage: map[string]any{"input_images": imgCount}},
+		)
+		require.NoError(t, err)
+		assert.InDelta(t, 0.0, costFree, 1e-9)
+	}
+	for _, imgCount := range []any{7, float64(7)} {
+		costPaid, _, err := billingexpr.RunExprWithRequest(
+			`max(u("input_images") - 5, 0) * 0.02`,
+			billingexpr.TokenParams{},
+			billingexpr.RequestInput{Usage: map[string]any{"input_images": imgCount}},
+		)
+		require.NoError(t, err)
+		assert.InDelta(t, 0.04, costPaid, 1e-9)
+	}
+
+	_, _, err = billingexpr.RunExprWithRequest(
+		`max(u("input_images"), 0)`,
+		billingexpr.TokenParams{},
+		billingexpr.RequestInput{Usage: map[string]any{"input_images": "bad"}},
+	)
+	require.Error(t, err)
 }
 
 func TestRequestProbeHelpers(t *testing.T) {

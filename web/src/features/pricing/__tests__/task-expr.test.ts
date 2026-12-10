@@ -496,6 +496,93 @@ describe('task usage surcharge', () => {
     assert.equal(applyTaskSurcharge(8, null, { seconds: 20 }), 8)
   })
 
+  test('omits zero-priced fields and supports additive 7-field unified video pricing', () => {
+    const unifiedSchema: BillingUsageSchema = {
+      count: { type: 'number', unit: 'count' },
+      seconds: { type: 'number', unit: 'second' },
+      resolution: { enum: ['480P', '720P', '768P', '1080P', '2K', '4K'] },
+      input_images: { type: 'number', unit: 'count' },
+      input_videos: { type: 'number', unit: 'count' },
+      input_video_seconds: { type: 'number', unit: 'second' },
+      input_audios: { type: 'number', unit: 'count' },
+    }
+    const perCallOnly = generateTaskExprFromConfig(
+      {
+        tiers: [
+          {
+            label: 'base',
+            conditions: [],
+            constant: 0,
+            unitPrices: {
+              count: 0.25,
+              seconds: 0,
+              input_images: 0,
+              input_videos: 0,
+              input_video_seconds: 0,
+              input_audios: 0,
+            },
+          },
+        ],
+      },
+      unifiedSchema
+    )
+    assert.equal(perCallOnly, 'tier("base", u("count") * 0.25)')
+
+    const additive = generateTaskExprFromConfig(
+      {
+        tiers: [
+          {
+            label: '1080P',
+            conditions: [{ field: 'resolution', value: '1080P' }],
+            constant: 0,
+            unitPrices: {
+              count: 0.1,
+              seconds: 0.05,
+              input_images: 0.02,
+              input_videos: 0.03,
+              input_video_seconds: 0.01,
+              input_audios: 0.015,
+            },
+          },
+          {
+            label: 'base',
+            conditions: [],
+            constant: 0,
+            unitPrices: {
+              count: 0,
+              seconds: 0,
+              input_images: 0,
+              input_videos: 0,
+              input_video_seconds: 0,
+              input_audios: 0,
+            },
+          },
+        ],
+      },
+      unifiedSchema
+    )
+    assert.ok(!additive.includes('* 0 +'))
+    const parsed = tryParseTaskVisualConfig(additive, unifiedSchema)
+    assert.ok(parsed)
+    assert.equal(generateTaskExprFromConfig(parsed, unifiedSchema), additive)
+
+    const evaluated = evaluateBillingExpression(additive, {
+      usage: {
+        count: 1,
+        seconds: 10,
+        resolution: '1080P',
+        input_images: 2,
+        input_videos: 1,
+        input_video_seconds: 5,
+        input_audios: 1,
+      },
+    })
+    assert.equal(evaluated.status, 'success')
+    if (evaluated.status === 'success') {
+      assert.ok(Math.abs(evaluated.cost - (0.1 + 0.5 + 0.04 + 0.03 + 0.05 + 0.015)) < 1e-12)
+    }
+  })
+
   test('generated expression prices long durations with the surcharge', () => {
     const expression = combineTaskSurcharge(baseExpression, surcharge, schema)
     const short = evaluateBillingExpression(expression, {
@@ -510,5 +597,116 @@ describe('task usage surcharge', () => {
     assert.equal(short.cost, 4)
     assert.equal(long.cost, 16)
     assert.equal(long.matchedTier, 'base')
+  })
+
+  test('generates, parses, and evaluates per-dimension free allowances ("first N free")', () => {
+    const mediaSchema: BillingUsageSchema = {
+      count: { type: 'number', unit: 'count' },
+      seconds: { type: 'number', unit: 'second' },
+      input_images: { type: 'number', unit: 'count' },
+      resolution: { enum: ['480P', '1080P'] },
+    }
+    const config: TaskVisualConfig = {
+      tiers: [
+        {
+          label: '480P',
+          conditions: [{ field: 'resolution', value: '480P' }],
+          constant: 0,
+          unitPrices: { count: 0, seconds: 0.1, input_images: 0.02 },
+          freeAllowances: { input_images: 5 },
+        },
+        {
+          label: '1080P',
+          conditions: [],
+          constant: 0,
+          unitPrices: { count: 0, seconds: 0.2, input_images: 0.02 },
+          freeAllowances: { input_images: 5 },
+        },
+      ],
+    }
+
+    const expression = generateTaskExprFromConfig(config, mediaSchema)
+    assert.equal(
+      expression,
+      'u("resolution") == "480P" ? tier("480P", max(u("input_images") - 5, 0) * 0.02 + u("seconds") * 0.1) : tier("1080P", max(u("input_images") - 5, 0) * 0.02 + u("seconds") * 0.2)'
+    )
+
+    const parsed = tryParseTaskVisualConfig(expression, mediaSchema)
+    assert.ok(parsed)
+    assert.deepEqual(parsed.tiers[0].freeAllowances, { input_images: 5 })
+    assert.deepEqual(parsed.tiers[1].freeAllowances, { input_images: 5 })
+    assert.equal(generateTaskExprFromConfig(parsed, mediaSchema), expression)
+
+    // Supports reversed argument order max(0, u("field") - N) and token scaling
+    const tokenFreeSchema: BillingUsageSchema = {
+      tokens: { type: 'number', unit: 'token' },
+      input_images: { type: 'number', unit: 'count' },
+    }
+    const reversedExpr =
+      'tier("base", max(0, u("input_images") - 5) * 0.02 + max(u("tokens") - 1000, 0) * 9.8 / 1000000)'
+    const parsedReversed = parseTaskTiersFromExpr(reversedExpr, tokenFreeSchema)
+    assert.equal(parsedReversed.length, 1)
+    assert.deepEqual(parsedReversed[0].freeAllowances, {
+      input_images: 5,
+      tokens: 1000,
+    })
+
+    // Zero-priced field omits term even if freeAllowances is present
+    const zeroPriceExpr = generateTaskExprFromConfig(
+      {
+        tiers: [
+          {
+            label: 'base',
+            conditions: [],
+            constant: 0,
+            unitPrices: { count: 0.25, seconds: 0, input_images: 0 },
+            freeAllowances: { input_images: 5 },
+          },
+        ],
+      },
+      mediaSchema
+    )
+    assert.equal(zeroPriceExpr, 'tier("base", u("count") * 0.25)')
+
+    // Visual preview evaluates free allowances accurately
+    const underQuota = evaluateTaskVisualConfig(
+      config,
+      { resolution: '480P', seconds: 10, input_images: 5 },
+      mediaSchema
+    )
+    assert.ok(underQuota)
+    assert.equal(underQuota.total, 1)
+    assert.deepEqual(
+      underQuota.parts.find((part) => part.field === 'input_images'),
+      {
+        kind: 'usage',
+        field: 'input_images',
+        amount: 0,
+        quantity: 5,
+        unitPrice: 0.02,
+        freeAllowance: 5,
+        billableQuantity: 0,
+      }
+    )
+
+    const overQuota = evaluateTaskVisualConfig(
+      config,
+      { resolution: '480P', seconds: 10, input_images: 7 },
+      mediaSchema
+    )
+    assert.ok(overQuota)
+    assert.ok(Math.abs(overQuota.total - 1.04) < 1e-12)
+    assert.deepEqual(
+      overQuota.parts.find((part) => part.field === 'input_images'),
+      {
+        kind: 'usage',
+        field: 'input_images',
+        amount: 0.04,
+        quantity: 7,
+        unitPrice: 0.02,
+        freeAllowance: 5,
+        billableQuantity: 2,
+      }
+    )
   })
 })

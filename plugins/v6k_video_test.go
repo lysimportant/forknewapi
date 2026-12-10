@@ -64,9 +64,10 @@ func TestV6KVideoPluginContract(t *testing.T) {
 	assert.Equal(t, "Input image unit price", plugin.Meta.UsageSchema["input_images"].Description["en"])
 	assert.Equal(t, "张", plugin.Meta.UsageSchema["input_images"].UnitLabel["zh"])
 	assert.Equal(t, "count", plugin.Meta.UsageSchema["input_videos"].Unit)
+	assert.Equal(t, "second", plugin.Meta.UsageSchema["input_video_seconds"].Unit)
 	assert.Equal(t, "输入音频单价", plugin.Meta.UsageSchema["input_audios"].Description["zh"])
-	assert.Equal(t, []string{"480p", "720p", "1080p", "4k"}, plugin.Meta.UsageSchema["video_resolution"].Enum)
-	assert.Equal(t, "输出视频分辨率", plugin.Meta.UsageSchema["video_resolution"].Description["zh"])
+	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
+	assert.Equal(t, "输出视频分辨率", plugin.Meta.UsageSchema["resolution"].Description["zh"])
 	require.NotEmpty(t, plugin.Meta.UsageExamples)
 	for _, example := range plugin.Meta.UsageExamples {
 		assert.Len(t, example.Facts, len(plugin.Meta.UsageSchema))
@@ -324,28 +325,28 @@ func TestV6KVideoProtocolAndTaskResults(t *testing.T) {
 func TestV6KVideoUsage(t *testing.T) {
 	plugin := loadV6KVideoPlugin(t)
 	withSeconds := v6kCallObject(t, plugin, "extractUsage", v6kSubmitContext("dola2.5", map[string]any{"prompt": "x", "duration": 6}))
-	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(6), "input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0)}, withSeconds)
+	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(6), "input_images": float64(0), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(0)}, withSeconds)
 	withoutSeconds := v6kCallObject(t, plugin, "extractUsage", v6kSubmitContext("dola2.5", map[string]any{"prompt": "x"}))
-	assert.Equal(t, map[string]any{"count": float64(1), "input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0)}, withoutSeconds)
+	assert.Equal(t, map[string]any{"count": float64(1), "input_images": float64(0), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(0)}, withoutSeconds)
 	withResolution := v6kCallObject(t, plugin, "extractUsage", v6kSubmitContext("dola2.5", map[string]any{
 		"prompt": "x", "duration": 6, "resolution": "720P",
 	}))
-	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(6), "video_resolution": "720p", "input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0)}, withResolution)
+	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(6), "resolution": "720P", "input_images": float64(0), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(0)}, withResolution)
 	withSizeOnly := v6kCallObject(t, plugin, "extractUsage", v6kSubmitContext("dola2.5", map[string]any{
 		"prompt": "x", "size": "1920x1080",
 	}))
-	assert.Equal(t, map[string]any{"count": float64(1), "video_resolution": "1080p", "input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0)}, withSizeOnly)
+	assert.Equal(t, map[string]any{"count": float64(1), "resolution": "1080P", "input_images": float64(0), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(0)}, withSizeOnly)
 	unknownResolution := v6kCallObject(t, plugin, "extractUsage", v6kSubmitContext("dola2.5", map[string]any{
 		"prompt": "x", "resolution": "999p",
 	}))
-	assert.Equal(t, map[string]any{"count": float64(1), "input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0)}, unknownResolution)
+	assert.Equal(t, map[string]any{"count": float64(1), "input_images": float64(0), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(0)}, unknownResolution)
 	references := v6kCallObject(t, plugin, "extractUsage", v6kSubmitContext("dola2.5", map[string]any{
 		"prompt": "x", "duration": 6, "image": "https://cdn.example/start.png",
 		"reference_image_urls": []any{"https://cdn.example/a.png", "https://cdn.example/b.png"},
-		"reference_video_urls": []any{"https://cdn.example/v.mp4"},
+		"reference_video_urls": []any{map[string]any{"url": "https://cdn.example/v.mp4", "duration_seconds": 4}},
 		"reference_audio_urls": []any{"https://cdn.example/a.mp3"},
 	}))
-	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(6), "input_images": float64(2), "input_videos": float64(1), "input_audios": float64(1)}, references, "首帧是生成条件，不计入参考图片")
+	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(6), "input_images": float64(2), "input_videos": float64(1), "input_video_seconds": float64(4), "input_audios": float64(1)}, references, "首帧是生成条件，不计入参考图片")
 	ratioContext := v6kSubmitContext("dola2.5", map[string]any{"prompt": "x"})
 	ratioContext["usagePurpose"] = "billing_ratios"
 	assert.Empty(t, v6kCallObject(t, plugin, "extractUsage", ratioContext))

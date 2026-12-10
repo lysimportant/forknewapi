@@ -312,6 +312,7 @@ export type ParsedTaskTier = {
   conditions: TaskTierCondition[]
   constant: number
   unitPrices: Record<string, number>
+  freeAllowances?: Record<string, number>
 }
 
 // ---------------------------------------------------------------------------

@@ -23,20 +23,31 @@ export const meta = {
     count: {
       type: "number",
       unit: "count",
-      unitLabel: { en: "video", zh: "个" },
+      unitLabel: { en: "video", zh: "条" },
       description: { en: "Video generation unit price", zh: "视频生成单价" },
+    },
+    seconds: {
+      type: "number",
+      unit: "second",
+      description: { en: "Video generation unit price", zh: "视频生成单价" },
+    },
+    resolution: {
+      enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+      enumLabels: {
+        "480P": { en: "480P", zh: "480P" },
+        "720P": { en: "720P", zh: "720P" },
+        "768P": { en: "768P", zh: "768P" },
+        "1080P": { en: "1080P", zh: "1080P" },
+        "2K": { en: "2K", zh: "2K" },
+        "4K": { en: "4K", zh: "4K" },
+      },
+      description: { en: "Output video resolution", zh: "输出视频分辨率" },
     },
     input_images: {
       type: "number",
       unit: "count",
       unitLabel: { en: "image", zh: "张" },
       description: { en: "Input image unit price", zh: "输入图片单价" },
-    },
-    input_audios: {
-      type: "number",
-      unit: "count",
-      unitLabel: { en: "audio", zh: "段" },
-      description: { en: "Input audio unit price", zh: "输入音频单价" },
     },
     input_videos: {
       type: "number",
@@ -49,57 +60,16 @@ export const meta = {
       unit: "second",
       description: { en: "Input video unit price", zh: "输入视频单价" },
     },
+    input_audios: {
+      type: "number",
+      unit: "count",
+      unitLabel: { en: "audio", zh: "段" },
+      description: { en: "Input audio unit price", zh: "输入音频单价" },
+    },
   },
   usageExamples: [
-    { label: "text", facts: { count: 1, input_images: 0, input_audios: 0, input_videos: 0, input_video_seconds: 0 } },
-    { label: "reference", facts: { count: 1, input_images: 2, input_audios: 1, input_videos: 1, input_video_seconds: 0 } },
-  ],
-  usageProfiles: [
-    {
-      models: ["无限制-MAX-Video"],
-      schema: {
-        seconds: {
-          type: "number",
-          unit: "second",
-          description: { en: "Video generation unit price", zh: "视频生成单价" },
-        },
-        input_images: {
-          type: "number",
-          unit: "count",
-          unitLabel: { en: "image", zh: "张" },
-          description: { en: "Input image unit price", zh: "输入图片单价" },
-        },
-        input_audios: {
-          type: "number",
-          unit: "count",
-          unitLabel: { en: "audio", zh: "段" },
-          description: { en: "Input audio unit price", zh: "输入音频单价" },
-        },
-      },
-    },
-    {
-      models: ["Seedance2.0"],
-      schema: {
-        count: {
-          type: "number",
-          unit: "count",
-          unitLabel: { en: "video", zh: "个" },
-          description: { en: "Video generation unit price", zh: "视频生成单价" },
-        },
-        input_images: {
-          type: "number",
-          unit: "count",
-          unitLabel: { en: "image", zh: "张" },
-          description: { en: "Input image unit price", zh: "输入图片单价" },
-        },
-        input_audios: {
-          type: "number",
-          unit: "count",
-          unitLabel: { en: "audio", zh: "段" },
-          description: { en: "Input audio unit price", zh: "输入音频单价" },
-        },
-      },
-    },
+    { label: "720P · 5s", facts: { count: 1, seconds: 5, resolution: "720P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+    { label: "720P · 8s · reference", facts: { count: 1, seconds: 8, resolution: "720P", input_images: 2, input_videos: 1, input_video_seconds: 0, input_audios: 1 } },
   ],
 };
 
@@ -640,17 +610,55 @@ export function buildQueryRequest(ctx) {
   return { url: apiBase(ctx) + "/videos/" + encodeURIComponent(id), method: "GET", headers: { Authorization: "Bearer " + ctx.apiKey, Accept: "application/json" } };
 }
 
+function catalogUsageResolution(body) {
+  const raw = trimmed(body && (body.resolution !== undefined ? body.resolution : body.size)).toUpperCase();
+  if (!raw) return "";
+  if (["480P", "720P", "768P", "1080P", "2K", "4K"].includes(raw)) return raw;
+  if (["480", "720", "768", "1080"].includes(raw)) return raw + "P";
+  const dimensions = {
+    "854X480": "480P",
+    "480X854": "480P",
+    "1280X720": "720P",
+    "720X1280": "720P",
+    "1366X768": "768P",
+    "768X1366": "768P",
+    "1920X1080": "1080P",
+    "1080X1920": "1080P",
+    "2560X1440": "2K",
+    "1440X2560": "2K",
+    "3840X2160": "4K",
+    "2160X3840": "4K",
+  };
+  return dimensions[raw] || "";
+}
+
 export function extractUsage(ctx) {
   const built = normalizeRequest(ctx.requestBody, ctx.upstreamModel || ctx.model);
   if (ctx.usagePurpose === "billing_ratios") return {};
-  // Catalog contracts are priced per generation. A requested duration is not
-  // necessarily generated duration, so it must not create a per-second charge.
   if (!MODELS.has(built.facts.model)) {
-    return { count: 1, input_images: built.facts.input_images, input_videos: built.facts.input_videos, input_audios: built.facts.input_audios, input_video_seconds: 0 };
+    const facts = {
+      count: 1,
+      input_images: built.facts.input_images,
+      input_videos: built.facts.input_videos,
+      input_video_seconds: 0,
+      input_audios: built.facts.input_audios,
+    };
+    if (built.body.duration !== undefined) facts.seconds = built.body.duration;
+    const resolution = catalogUsageResolution(built.body);
+    if (resolution) facts.resolution = resolution;
+    return facts;
   }
   // 只统计参考素材；首帧、尾帧是生成条件，不计费。
-  const counts = { input_images: built.facts.input_images, input_audios: built.facts.input_audios };
-  return built.facts.model === MAX_MODEL ? (built.facts.seconds === undefined ? counts : Object.assign({ seconds: built.facts.seconds }, counts)) : Object.assign({ count: 1 }, counts);
+  const facts = {
+    count: 1,
+    input_images: built.facts.input_images,
+    input_videos: 0,
+    input_video_seconds: 0,
+    input_audios: built.facts.input_audios,
+  };
+  if (built.facts.seconds !== undefined) facts.seconds = built.facts.seconds;
+  if (built.facts.model === MAX_MODEL) facts.resolution = "720P";
+  return facts;
 }
 
 function completedDuration(body, model) {

@@ -15,7 +15,7 @@ const VIDEO_USAGE_SCHEMA = {
   count: {
     type: "number",
     unit: "count",
-    unitLabel: { en: "video", zh: "个" },
+    unitLabel: { en: "video", zh: "条" },
     description: { en: "Video generation unit price", zh: "视频生成单价" },
   },
   seconds: {
@@ -35,25 +35,41 @@ const VIDEO_USAGE_SCHEMA = {
     unitLabel: { en: "video", zh: "段" },
     description: { en: "Input video unit price", zh: "输入视频单价" },
   },
+  input_video_seconds: {
+    type: "number",
+    unit: "second",
+    description: { en: "Input video unit price", zh: "输入视频单价" },
+  },
   input_audios: {
     type: "number",
     unit: "count",
     unitLabel: { en: "audio", zh: "段" },
     description: { en: "Input audio unit price", zh: "输入音频单价" },
   },
-  video_resolution: {
-    enum: ["480p", "720p", "1080p", "4k"],
+  resolution: {
+    enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+    enumLabels: {
+      "480P": { en: "480P", zh: "480P" },
+      "720P": { en: "720P", zh: "720P" },
+      "768P": { en: "768P", zh: "768P" },
+      "1080P": { en: "1080P", zh: "1080P" },
+      "2K": { en: "2K", zh: "2K" },
+      "4K": { en: "4K", zh: "4K" },
+    },
     description: { en: "Output video resolution", zh: "输出视频分辨率" },
   },
 };
 
 const H3_RESOLUTIONS = ["480p", "720p", "768p", "1080p", "2k", "4k"];
+const UNIFIED_RESOLUTIONS = ["480P", "720P", "768P", "1080P", "2K", "4K"];
 const VIDEO_USAGE_EXAMPLES = [
-  { label: "480p · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, video_resolution: "480p" } },
-  { label: "720p · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, video_resolution: "720p" } },
-  { label: "1080p · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, video_resolution: "1080p" } },
-  { label: "4k · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, video_resolution: "4k" } },
-  { label: "720p · 5s · 参考素材", facts: { count: 1, seconds: 5, input_images: 1, input_videos: 1, input_audios: 1, video_resolution: "720p" } },
+  { label: "480P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0, resolution: "480P" } },
+  { label: "720P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0, resolution: "720P" } },
+  { label: "768P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0, resolution: "768P" } },
+  { label: "1080P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0, resolution: "1080P" } },
+  { label: "2K · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0, resolution: "2K" } },
+  { label: "4K · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0, resolution: "4K" } },
+  { label: "720P · 5s · 参考素材", facts: { count: 1, seconds: 5, input_images: 1, input_videos: 1, input_video_seconds: 0, input_audios: 1, resolution: "720P" } },
 ];
 
 export const meta = {
@@ -77,21 +93,6 @@ export const meta = {
   protocols: ["openai_video"],
   usageSchema: VIDEO_USAGE_SCHEMA,
   usageExamples: VIDEO_USAGE_EXAMPLES,
-  usageProfiles: [
-    {
-      modelContains: ["h3"],
-      schema: Object.assign({}, VIDEO_USAGE_SCHEMA, {
-        video_resolution: {
-          enum: H3_RESOLUTIONS,
-          description: { en: "Output video resolution", zh: "输出视频分辨率" },
-        },
-      }),
-      examples: VIDEO_USAGE_EXAMPLES.concat([
-        { label: "H3 768p · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, video_resolution: "768p" } },
-        { label: "H3 2k · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, video_resolution: "2k" } },
-      ]),
-    },
-  ],
 };
 
 const MAX_SECONDS = 3600;
@@ -877,11 +878,12 @@ export function extractUsage(ctx) {
     // 只统计参考素材；首帧、尾帧是生成条件，不计费。
     input_images: Math.min(parsed.images.length, MAX_INPUT_MEDIA),
     input_videos: Math.min(parsed.videos.length, MAX_INPUT_MEDIA),
+    input_video_seconds: 0,
     input_audios: Math.min(parsed.audios.length, MAX_INPUT_MEDIA),
   };
   if (parsed.seconds) facts.seconds = parsed.seconds;
-  const allowed = isH3(model) ? H3_RESOLUTIONS : RESOLUTIONS;
-  if (parsed.resolution && allowed.indexOf(parsed.resolution) >= 0) facts.video_resolution = parsed.resolution;
+  const resolution = parsed.resolution ? parsed.resolution.toUpperCase() : "";
+  if (resolution && UNIFIED_RESOLUTIONS.indexOf(resolution) >= 0) facts.resolution = resolution;
   return facts;
 }
 

@@ -801,6 +801,71 @@ test('expands Seedance video-input pricing over all resolutions with equal charg
   }
 })
 
+describe('task matrix free allowances', () => {
+  test('collapses uniform free allowances and splits differing free allowances', () => {
+    const mediaSchema: BillingUsageSchema = {
+      seconds: { type: 'number', unit: 'second' },
+      input_images: { type: 'number', unit: 'count' },
+      mode: { enum: ['std', 'pro'] },
+    }
+    const uniformMatrix: TaskMatrixConfig = {
+      rows: [
+        {
+          combination: { mode: 'std' },
+          constant: 0,
+          unitPrices: { seconds: 0.1, input_images: 0.02 },
+          freeAllowances: { input_images: 5 },
+        },
+        {
+          combination: { mode: 'pro' },
+          constant: 0,
+          unitPrices: { seconds: 0.1, input_images: 0.02 },
+          freeAllowances: { input_images: 5 },
+        },
+      ],
+    }
+    const uniformTiers = taskMatrixToTiers(uniformMatrix, mediaSchema)
+    assert.equal(uniformTiers.length, 1)
+    assert.equal(uniformTiers[0].label, 'base')
+    assert.deepEqual(uniformTiers[0].freeAllowances, { input_images: 5 })
+    const uniformExpr = generateTaskExprFromConfig(
+      { tiers: uniformTiers },
+      mediaSchema
+    )
+    assert.deepEqual(
+      tryParseTaskMatrixConfig(uniformExpr, mediaSchema),
+      uniformMatrix
+    )
+
+    const mixedMatrix: TaskMatrixConfig = {
+      rows: [
+        {
+          combination: { mode: 'std' },
+          constant: 0,
+          unitPrices: { seconds: 0.1, input_images: 0.02 },
+          freeAllowances: { input_images: 5 },
+        },
+        {
+          combination: { mode: 'pro' },
+          constant: 0,
+          unitPrices: { seconds: 0.1, input_images: 0.02 },
+          freeAllowances: { input_images: 10 },
+        },
+      ],
+    }
+    const mixedTiers = taskMatrixToTiers(mixedMatrix, mediaSchema)
+    assert.equal(mixedTiers.length, 2)
+    const mixedExpr = generateTaskExprFromConfig(
+      { tiers: mixedTiers },
+      mediaSchema
+    )
+    assert.deepEqual(
+      tryParseTaskMatrixConfig(mixedExpr, mediaSchema),
+      mixedMatrix
+    )
+  })
+})
+
 test('matches specific and shared conditions in their original order', () => {
   const expression =
     'u("mode") == "std" && u("quality") == "high" ? tier("special", u("seconds") * 0.2) : u("mode") == "std" ? tier("standard", u("seconds") * 0.4) : tier("fallback", u("seconds") * 0.8)'

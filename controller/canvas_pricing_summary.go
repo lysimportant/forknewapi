@@ -86,6 +86,7 @@ func candidatePricingScale(userGroup, candidateGroup string) float64 {
 }
 
 func summarizeTaskExpr(expression string, schema map[string]jsplugin.UsageFieldSchema, scale float64, note string) *canvasPricingSummary {
+	expression = billing_setting.NormalizeLegacyVideoTaskExpr(expression, schema)
 	var enumKey string
 	var enumValues []string
 	for _, preferred := range []string{"video_resolution", "resolution"} {
