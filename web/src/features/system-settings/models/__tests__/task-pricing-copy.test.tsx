@@ -87,7 +87,11 @@ it('uses count unit labels in the price matrix and calculator without changing t
   ).toBeVisible()
   await act(() => i18next.changeLanguage('zhCN'))
   expect(within(screen.getByRole('table')).getByText('$/首')).toBeVisible()
-  expect(screen.getByText('首')).toBeVisible()
+  const unitLabels = screen.getAllByText('首')
+  expect(unitLabels).toHaveLength(2)
+  for (const label of unitLabels) {
+    expect(label).toBeVisible()
+  }
   expect(screen.getByText(/1 首 × \$11\/首 = \$12/)).toBeVisible()
 })
 
@@ -397,4 +401,79 @@ it('restores a stored usage surcharge and removes it when disabled', async () =>
   expect(screen.getByRole('spinbutton', { name: 'Multiplier' })).toHaveValue(2)
   await user.click(screen.getByRole('switch', { name: 'Usage surcharge' }))
   expect(onChange).toHaveBeenLastCalledWith('tier("base", u("seconds") * 0.4)')
+})
+
+it('places seconds first in the video pricing matrix without altering saved expression values', () => {
+  const onBillingExprChange = vi.fn()
+  render(
+    <TaskUsagePricingEditor
+      isVideo
+      billingExpr='u("resolution") == "720P" ? tier("720P", u("count") * 5.5 + u("seconds") * 0.2) : tier("1080P", u("count") * 6.8)'
+      requestRuleExpr=''
+      usageSchema={{
+        count: {
+          type: 'number',
+          unit: 'count',
+          unitLabel: { en: 'video', zh: '条' },
+          description: { en: 'Video generation unit price', zh: '视频生成单价' },
+        },
+        seconds: {
+          type: 'number',
+          unit: 'second',
+          description: { en: 'Video generation unit price', zh: '视频生成单价' },
+        },
+        resolution: {
+          enum: ['480P', '720P', '768P', '1080P', '2K', '4K'],
+          description: { en: 'Output video resolution', zh: '输出视频分辨率' },
+        },
+        input_images: {
+          type: 'number',
+          unit: 'count',
+          unitLabel: { en: 'image', zh: '张' },
+          description: { en: 'Input image unit price', zh: '输入图片单价' },
+        },
+        input_videos: {
+          type: 'number',
+          unit: 'count',
+          unitLabel: { en: 'video', zh: '段' },
+          description: { en: 'Input video unit price', zh: '输入视频单价' },
+        },
+        input_audios: {
+          type: 'number',
+          unit: 'count',
+          unitLabel: { en: 'audio', zh: '段' },
+          description: { en: 'Input audio unit price', zh: '输入音频单价' },
+        },
+        input_video_seconds: {
+          type: 'number',
+          unit: 'second',
+          description: { en: 'Input video unit price', zh: '输入视频单价' },
+        },
+      }}
+      onBillingExprChange={onBillingExprChange}
+      onRequestRuleExprChange={vi.fn()}
+    />
+  )
+
+  const table = screen.getByRole('table')
+  const headers = within(table).getAllByRole('columnheader')
+  expect(headers[0]).toHaveTextContent('Output video resolution')
+  expect(headers[1]).toHaveTextContent('Video generation unit price')
+  expect(headers[1]).toHaveTextContent('$/second')
+  expect(headers[2]).toHaveTextContent('Video generation unit price')
+  expect(headers[2]).toHaveTextContent('$/video')
+
+  const row720P = within(table)
+    .getByText('720P')
+    .closest('tr') as HTMLTableRowElement
+  expect(row720P).not.toBeNull()
+  expect(within(row720P).getByDisplayValue('0.2')).toHaveAttribute(
+    'data-matrix-col',
+    'seconds'
+  )
+  expect(within(row720P).getByDisplayValue('5.5')).toHaveAttribute(
+    'data-matrix-col',
+    'count'
+  )
+  expect(onBillingExprChange).not.toHaveBeenCalled()
 })

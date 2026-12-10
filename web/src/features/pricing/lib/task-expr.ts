@@ -118,6 +118,21 @@ export function getTaskNumberFields(
     .sort(([left], [right]) => left.localeCompare(right))
 }
 
+const DISPLAY_NUMBER_FIELD_PRIORITY: Record<string, number> = {
+  seconds: 0,
+}
+
+export function getTaskDisplayNumberFields(
+  schema: BillingUsageSchema | null | undefined
+): [string, BillingUsageFieldSchema][] {
+  return getTaskNumberFields(schema).sort(([left], [right]) => {
+    const leftPriority = DISPLAY_NUMBER_FIELD_PRIORITY[left] ?? 1
+    const rightPriority = DISPLAY_NUMBER_FIELD_PRIORITY[right] ?? 1
+    if (leftPriority !== rightPriority) return leftPriority - rightPriority
+    return left.localeCompare(right)
+  })
+}
+
 export function getTaskEnumFields(
   schema: BillingUsageSchema | null | undefined
 ): [string, BillingUsageFieldSchema][] {

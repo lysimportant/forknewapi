@@ -56,6 +56,7 @@ import {
   createDefaultTaskMatrixConfig,
   evaluateTaskVisualConfig,
   generateTaskExprFromConfig,
+  getTaskDisplayNumberFields,
   getTaskEnumCombinations,
   getTaskEnumFields,
   getTaskNumberFields,
@@ -139,7 +140,7 @@ function TaskBillingPreview(props: TaskBillingPreviewProps) {
     props.modelName
   )
   const enumFields = getTaskEnumFields(props.usageSchema)
-  const numberFields = getTaskNumberFields(props.usageSchema)
+  const numberFields = getTaskDisplayNumberFields(props.usageSchema)
   const result = props.config
     ? evaluateTaskVisualConfig(props.config, props.sample, props.usageSchema)
     : null
@@ -427,7 +428,7 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
     return sample
   })
   const enumFields = getTaskEnumFields(props.usageSchema)
-  const numberFields = getTaskNumberFields(props.usageSchema)
+  const numberFields = getTaskDisplayNumberFields(props.usageSchema)
   const freeAllowanceFields = numberFields.filter(
     ([field]) => field !== 'count'
   )

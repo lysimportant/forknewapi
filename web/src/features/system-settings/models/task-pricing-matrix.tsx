@@ -56,8 +56,8 @@ import {
 import { PricingAmountInput } from '@/features/model-pricing/pricing-amount-input'
 import { getTaskUsagePriceUnitLabelKey } from '@/features/pricing/lib/dynamic-price'
 import {
+  getTaskDisplayNumberFields,
   getTaskEnumFields,
-  getTaskNumberFields,
   type TaskMatrixRow,
 } from '@/features/pricing/lib/task-expr'
 import {
@@ -468,7 +468,7 @@ export function TaskPricingMatrix(props: TaskPricingMatrixProps) {
   const { t } = useTranslation()
   const containerRef = useRef<HTMLDivElement>(null)
   const enumFields = getTaskEnumFields(props.usageSchema)
-  const numberFields = getTaskNumberFields(props.usageSchema)
+  const numberFields = getTaskDisplayNumberFields(props.usageSchema)
   const entries = props.rows.map((row, index) => ({ row, index }))
   const resolutionField = getVideoResolutionField(props.usageSchema)
   const resolutions = getPrimaryVideoResolutions(
