@@ -1015,3 +1015,39 @@ func TestCanvasAccountSecurityAuditResolvesActorRole(t *testing.T) {
 		assert.NotContains(t, entry.Content, managed.Key)
 	}
 }
+
+// TestCanvasAccountReturnsCredits 验证 /api/canvas/account 按 1 元 = 100 积分返回当前账号剩余积分。
+func TestCanvasAccountReturnsCredits(t *testing.T) {
+	user, identity := setupCanvasAccountControllerTest(t)
+	login := authorizeCanvasAccountForTest(t, identity)
+
+	previousUnit, previousRate := common.QuotaPerUnit, operation_setting.USDExchangeRate
+	t.Cleanup(func() {
+		common.QuotaPerUnit = previousUnit
+		operation_setting.USDExchangeRate = previousRate
+	})
+	common.QuotaPerUnit = 500000
+	operation_setting.USDExchangeRate = 7.3
+
+	for _, testCase := range []struct {
+		name            string
+		quota           int
+		expectedCredits float64
+	}{
+		{name: "one usd", quota: 500000, expectedCredits: 730},
+		{name: "fractional credits", quota: 5000, expectedCredits: 7.3},
+		{name: "zero quota", quota: 0, expectedCredits: 0},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", user.Id).Update("quota", testCase.quota).Error)
+			response := canvasAccountControllerRequest(http.MethodGet, "/api/canvas/account", "", login.Grant.Token, GetCanvasAccount)
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			var state canvasAccountTestResponse[struct {
+				Credits float64 `json:"credits"`
+			}]
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &state))
+			require.True(t, state.Success)
+			assert.InDelta(t, testCase.expectedCredits, state.Data.Credits, 1e-6)
+		})
+	}
+}

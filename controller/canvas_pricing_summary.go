@@ -29,33 +29,37 @@ type canvasPricingSummary struct {
 	Note        string              `json:"note,omitempty"`
 }
 
-func formatCanvasCNY(amount float64) string {
-	if math.IsNaN(amount) || math.IsInf(amount, 0) || amount <= 0 {
-		return "¥0"
+const canvasCreditsPerCNY = 100.0
+
+func formatCanvasCreditNumber(cnyAmount float64) string {
+	credits := cnyAmount * canvasCreditsPerCNY
+	if math.IsNaN(credits) || math.IsInf(credits, 0) || credits <= 0 {
+		return "0"
 	}
 	precision := 2
-	if amount < 0.01 {
+	if credits < 0.01 {
 		precision = 4
-	} else if amount < 0.1 {
-		precision = 3
 	}
-	formatted := strconv.FormatFloat(amount, 'f', precision, 64)
+	formatted := strconv.FormatFloat(credits, 'f', precision, 64)
 	if strings.Contains(formatted, ".") {
 		formatted = strings.TrimRight(formatted, "0")
 		formatted = strings.TrimRight(formatted, ".")
 	}
-	return "¥" + formatted
+	return formatted
+}
+
+func formatCanvasCredits(cnyAmount float64) string {
+	return formatCanvasCreditNumber(cnyAmount) + " 积分"
 }
 
 func formatCanvasRange(minVal, maxVal float64, unit string) (string, string) {
 	if math.Abs(maxVal-minVal) < 1e-9 {
-		p := formatCanvasCNY(minVal)
-		return fmt.Sprintf("%s / %s", p, unit), fmt.Sprintf("%s/%s", p, unit)
+		n := formatCanvasCreditNumber(minVal)
+		return fmt.Sprintf("%s 积分 / %s", n, unit), fmt.Sprintf("%s积分/%s", n, unit)
 	}
-	pMin := formatCanvasCNY(minVal)
-	pMax := formatCanvasCNY(maxVal)
-	pMaxNoSym := strings.TrimPrefix(pMax, "¥")
-	return fmt.Sprintf("%s – %s / %s", pMin, pMax, unit), fmt.Sprintf("%s–%s/%s", pMin, pMaxNoSym, unit)
+	nMin := formatCanvasCreditNumber(minVal)
+	nMax := formatCanvasCreditNumber(maxVal)
+	return fmt.Sprintf("%s – %s 积分 / %s", nMin, nMax, unit), fmt.Sprintf("%s–%s积分/%s", nMin, nMax, unit)
 }
 
 func truncateCanvasNote(text string) string {
@@ -211,7 +215,7 @@ func summarizeTaskExpr(expression string, schema map[string]jsplugin.UsageFieldS
 			if len(enumValues) > 0 {
 				tiers = append(tiers, canvasPricingTier{
 					Label: item.label + " 一口价",
-					Price: formatCanvasCNY(item.price) + " / 条",
+					Price: formatCanvasCredits(item.price) + " / 条",
 				})
 			}
 		}
@@ -241,7 +245,7 @@ func summarizeTaskExpr(expression string, schema map[string]jsplugin.UsageFieldS
 			if len(enumValues) > 0 {
 				tiers = append(tiers, canvasPricingTier{
 					Label: item.label + " 单价",
-					Price: formatCanvasCNY(item.price) + " / 秒",
+					Price: formatCanvasCredits(item.price) + " / 秒",
 				})
 			}
 		}
@@ -263,13 +267,13 @@ func summarizeTaskExpr(expression string, schema map[string]jsplugin.UsageFieldS
 		for _, item := range clipPrices {
 			tiers = append(tiers, canvasPricingTier{
 				Label: item.label + " 按条",
-				Price: formatCanvasCNY(item.price) + " / 条",
+				Price: formatCanvasCredits(item.price) + " / 条",
 			})
 		}
 		for _, item := range secPrices {
 			tiers = append(tiers, canvasPricingTier{
 				Label: item.label + " 按秒",
-				Price: formatCanvasCNY(item.price) + " / 秒",
+				Price: formatCanvasCredits(item.price) + " / 秒",
 			})
 		}
 		if hasRef {
@@ -307,11 +311,11 @@ func summarizeTokenOrFixedExpr(expression string, mediaType string, scale float6
 			unit = "张"
 		}
 		cny := (zeroCost / 1_000_000.0) * scale
-		p := formatCanvasCNY(cny)
+		n := formatCanvasCreditNumber(cny)
 		return &canvasPricingSummary{
 			BillingMode: "按次计费",
-			Headline:    fmt.Sprintf("%s / %s", p, unit),
-			Compact:     fmt.Sprintf("%s/%s", p, unit),
+			Headline:    fmt.Sprintf("%s 积分 / %s", n, unit),
+			Compact:     fmt.Sprintf("%s积分/%s", n, unit),
 			Note:        note,
 		}
 	}
@@ -323,16 +327,16 @@ func summarizeTokenOrFixedExpr(expression string, mediaType string, scale float6
 		inCNY := pCost * scale
 		outCNY := cCost * scale
 		tiers := []canvasPricingTier{
-			{Label: "输入 / 1M", Price: formatCanvasCNY(inCNY)},
-			{Label: "输出 / 1M", Price: formatCanvasCNY(outCNY)},
+			{Label: "输入 / 1M", Price: formatCanvasCredits(inCNY)},
+			{Label: "输出 / 1M", Price: formatCanvasCredits(outCNY)},
 		}
 		if crErr == nil && crCost > 0 {
-			tiers = append(tiers, canvasPricingTier{Label: "缓存读取 / 1M", Price: formatCanvasCNY(crCost * scale)})
+			tiers = append(tiers, canvasPricingTier{Label: "缓存读取 / 1M", Price: formatCanvasCredits(crCost * scale)})
 		}
 		return &canvasPricingSummary{
 			BillingMode: "按量计费",
-			Headline:    fmt.Sprintf("输入 %s · 输出 %s / 1M", formatCanvasCNY(inCNY), formatCanvasCNY(outCNY)),
-			Compact:     fmt.Sprintf("%s/1M", formatCanvasCNY(inCNY)),
+			Headline:    fmt.Sprintf("输入 %s · 输出 %s / 1M", formatCanvasCredits(inCNY), formatCanvasCredits(outCNY)),
+			Compact:     fmt.Sprintf("%s积分/1M", formatCanvasCreditNumber(inCNY)),
 			Tiers:       tiers,
 			Note:        note,
 		}
@@ -372,11 +376,11 @@ func buildCanvasPricingSummary(name string, profile canvasProfile, userGroup str
 			if profile.MediaType == "image" {
 				unit = "张"
 			}
-			p := formatCanvasCNY(modelPrice * scale)
+			n := formatCanvasCreditNumber(modelPrice * scale)
 			return &canvasPricingSummary{
 				BillingMode: "按次计费",
-				Headline:    fmt.Sprintf("%s / %s", p, unit),
-				Compact:     fmt.Sprintf("%s/%s", p, unit),
+				Headline:    fmt.Sprintf("%s 积分 / %s", n, unit),
+				Compact:     fmt.Sprintf("%s积分/%s", n, unit),
 				Note:        note,
 			}
 		}
@@ -387,11 +391,11 @@ func buildCanvasPricingSummary(name string, profile canvasProfile, userGroup str
 			outCNY := inCNY * completionRatio
 			return &canvasPricingSummary{
 				BillingMode: "按量计费",
-				Headline:    fmt.Sprintf("输入 %s · 输出 %s / 1M", formatCanvasCNY(inCNY), formatCanvasCNY(outCNY)),
-				Compact:     fmt.Sprintf("%s/1M", formatCanvasCNY(inCNY)),
+				Headline:    fmt.Sprintf("输入 %s · 输出 %s / 1M", formatCanvasCredits(inCNY), formatCanvasCredits(outCNY)),
+				Compact:     fmt.Sprintf("%s积分/1M", formatCanvasCreditNumber(inCNY)),
 				Tiers: []canvasPricingTier{
-					{Label: "输入 / 1M", Price: formatCanvasCNY(inCNY)},
-					{Label: "输出 / 1M", Price: formatCanvasCNY(outCNY)},
+					{Label: "输入 / 1M", Price: formatCanvasCredits(inCNY)},
+					{Label: "输出 / 1M", Price: formatCanvasCredits(outCNY)},
 				},
 				Note: note,
 			}

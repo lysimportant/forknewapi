@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"html/template"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -22,6 +23,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -324,6 +326,7 @@ func GetCanvasAccount(c *gin.Context) {
 		"user": canvasAccountUserProjection(user), "grant_id": grant.ID,
 		"expires_at": time.Unix(grant.ExpiresAt, 0).UTC().Format(time.RFC3339),
 		"groups":     canvasAccountGroups(user),
+		"credits":    canvasUserCredits(user),
 	}})
 }
 
@@ -531,6 +534,27 @@ func canvasAccountAutoGroups(user *model.User) []string {
 		}
 	}
 	return service.FilterUserTokenAutoGroups(user.Group, filtered)
+}
+
+// canvasUserCredits 按画布展示汇率（1 元 = 100 积分）将内部配额投影为当前剩余积分。
+func canvasUserCredits(user *model.User) float64 {
+	if user == nil || user.Quota <= 0 {
+		return 0
+	}
+	quotaPerUnit := common.QuotaPerUnit
+	if quotaPerUnit <= 0 || math.IsNaN(quotaPerUnit) || math.IsInf(quotaPerUnit, 0) {
+		quotaPerUnit = 500000
+	}
+	usdToCNY := operation_setting.USDExchangeRate
+	if usdToCNY <= 0 || math.IsNaN(usdToCNY) || math.IsInf(usdToCNY, 0) {
+		usdToCNY = 1
+	}
+	credits := (float64(user.Quota) / quotaPerUnit) * usdToCNY * canvasCreditsPerCNY
+	rounded := math.Round(credits*100) / 100
+	if rounded <= 0 {
+		return 0
+	}
+	return rounded
 }
 
 // canvasAccountUserProjection 将内部用户转换为不含敏感字段的外部身份。
