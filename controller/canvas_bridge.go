@@ -33,18 +33,18 @@ import (
 
 // canvasCatalogModel 只公开当前 Key 可访问的精确模型 ID、已确认调用合同和价格版本。
 type canvasCatalogModel struct {
-	ID                string         `json:"id"`
-	Name              string         `json:"name,omitempty"`
-	Description       string         `json:"description,omitempty"`
-	MediaType         string         `json:"media_type,omitempty"`
-	Contract          string         `json:"contract,omitempty"`
-	Capabilities      map[string]any `json:"capabilities,omitempty"`
-	Limitations       map[string]any `json:"limitations,omitempty"`
-	InputMediaTypes   []string       `json:"input_media_types,omitempty"`
-	Available         bool           `json:"available"`
-	UnavailableReason string         `json:"unavailable_reason,omitempty"`
-	PricingVersion    string         `json:"pricing_version"`
-	Recommended       bool           `json:"recommended,omitempty"`
+	ID                string                `json:"id"`
+	Name              string                `json:"name,omitempty"`
+	Description       string                `json:"description,omitempty"`
+	MediaType         string                `json:"media_type,omitempty"`
+	Contract          string                `json:"contract,omitempty"`
+	Capabilities      map[string]any        `json:"capabilities,omitempty"`
+	Limitations       map[string]any        `json:"limitations,omitempty"`
+	InputMediaTypes   []string              `json:"input_media_types,omitempty"`
+	Available         bool                  `json:"available"`
+	UnavailableReason string                `json:"unavailable_reason,omitempty"`
+	PricingVersion    string                `json:"pricing_version"`
+	Recommended       bool                  `json:"recommended,omitempty"`
 	RecommendedOrder  *int                  `json:"recommended_order,omitempty"`
 	PricingSummary    *canvasPricingSummary `json:"pricing_summary,omitempty"`
 }
@@ -412,6 +412,12 @@ func (candidate canvasCandidate) endpointTypes(name string) []constant.EndpointT
 			return nil
 		}
 		return config.SupportedEndpointTypesForModel(name)
+	}
+	// Image2Pro 的 2K 型号使用 OpenAI 图片协议，而非传统的 MJ 任务接口。
+	// 仅在画布推断缺省端点时生效，保留显式端点和其他 Midjourney 渠道的行为。
+	if candidate.Channel.Type == constant.ChannelTypeOpenAI &&
+		(strings.EqualFold(name, "Midjourney v8.2-2K") || strings.EqualFold(candidate.UpstreamModel, "Midjourney v8.2-2K")) {
+		return []constant.EndpointType{constant.EndpointTypeImageGeneration}
 	}
 	return common.GetEndpointTypesByChannelType(candidate.Channel.Type, name)
 }

@@ -205,6 +205,9 @@ func TestCanvasCatalogProfilesFromAuthorizedCandidates(t *testing.T) {
 	}{
 		{name: "openai text without metadata", modelName: "plain-model", candidates: []canvasCandidate{textCandidate}, contracts: []string{"openai-chat-completions"}},
 		{name: "openai image without metadata", modelName: "gpt-image-auto", candidates: []canvasCandidate{textCandidate}, contracts: []string{"openai-images"}},
+		{name: "image2pro midjourney 2k", modelName: "Midjourney v8.2-2K", candidates: []canvasCandidate{textCandidate}, contracts: []string{"openai-images"}},
+		{name: "mapped midjourney 2k", modelName: "mj-2k", candidates: []canvasCandidate{{Channel: textCandidate.Channel, UpstreamModel: "Midjourney v8.2-2K"}}, contracts: []string{"openai-images"}},
+		{name: "midjourney explicit endpoint wins", modelName: "Midjourney v8.2-2K", metadata: model.Model{Endpoints: `["openai"]`}, candidates: []canvasCandidate{textCandidate}, contracts: []string{"openai-chat-completions"}},
 		{name: "empty metadata object", modelName: "plain-model", metadata: model.Model{Endpoints: `{}`}, candidates: []canvasCandidate{textCandidate}, contracts: []string{"openai-chat-completions"}},
 		{name: "explicit endpoint type array", modelName: "plain-model", metadata: model.Model{Endpoints: `["image-generation"]`}, candidates: []canvasCandidate{textCandidate}, contracts: []string{"openai-images"}},
 		{name: "explicit image overrides inferred text", modelName: "plain-model", metadata: model.Model{Endpoints: `{"image-generation":"/v1/images/generations"}`}, candidates: []canvasCandidate{textCandidate}, contracts: []string{"openai-images"}},
