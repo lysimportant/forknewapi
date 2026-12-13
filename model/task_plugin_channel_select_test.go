@@ -95,7 +95,7 @@ func TestTaskModelAliasChannelRouting(t *testing.T) {
 	for _, spec := range []struct{ key, models, routing string }{
 		{"alias-channel-alpha", `[]`, `modelRouting:"channel",`},
 		{"alias-channel-beta", `[]`, `modelRouting:"channel",`},
-		{"alias-declared", `["global-model","declared-a","declared-b"]`, ""},
+		{"alias-declared", `["global-model","declared-a","declared-b","seedance2.5-flash"]`, ""},
 		{"alias-shared-declared", `["global-model"]`, ""},
 	} {
 		source := fmt.Sprintf(`
@@ -182,6 +182,7 @@ export function buildContentRequest(){return {};}
 				{Id: 9, Models: "legacy-ambiguous", ModelMapping: &otherDeclaredMapping},
 				{Id: 10, Models: "unknown-plugin-model", Setting: &unknownSetting},
 				{Id: 11, Models: "invalid-mapping", Setting: &alphaSetting, ModelMapping: &invalidMapping},
+				{Id: 12, Models: "seedance2.5-Flash", Setting: &alphaSetting},
 			}
 			for i := range channels {
 				if channels[i].Type == 0 {
@@ -224,23 +225,31 @@ export function buildContentRequest(){return {};}
 			previousRegistry := jsplugin.DefaultRegistry
 			jsplugin.DefaultRegistry = registry
 			t.Cleanup(func() { jsplugin.DefaultRegistry = previousRegistry })
-			snapshot, err := GetModelPricingSnapshot([]string{"raw-model", "alias-model", "declared-a", "global-model", "ordinary-model"})
+			// V6K 的渠道拼写只用于区分定价，不应覆盖请求路由的大小写归一化。
+			_, routed := ResolveTaskModelAlias(generation, "seedance2.5-Flash")
+			assert.False(t, routed)
+			snapshot, err := GetModelPricingSnapshot([]string{
+				"raw-model", "alias-model", "declared-a", "global-model", "ordinary-model",
+				"seedance2.5-Flash", "seedance2.5-flash", "seedance2.5-FLASH",
+			})
 			require.NoError(t, err)
-			require.Len(t, snapshot.Entries, 5)
+			require.Len(t, snapshot.Entries, 8)
 			for _, entry := range snapshot.Entries {
 				switch entry.ModelName {
-				case "raw-model", "alias-model":
+				case "raw-model", "alias-model", "seedance2.5-Flash":
 					require.Contains(t, entry.UsageSchema, "videos", entry.ModelName)
 					assert.Equal(t, "number", entry.UsageSchema["videos"].Type)
 					assert.Equal(t, "count", entry.UsageSchema["videos"].Unit)
 					assert.Equal(t, "视频生成单价", entry.UsageSchema["videos"].Description["zh"])
 					assert.Equal(t, "alias-channel-alpha", entry.TaskPluginKey)
-				case "declared-a":
+					require.Len(t, entry.PluginVariants, 1)
+					assert.Equal(t, "alias-channel-alpha", entry.PluginVariants[0].PluginKey)
+				case "declared-a", "seedance2.5-flash":
 					assert.Equal(t, "alias-declared", entry.TaskPluginKey)
 				case "global-model":
 					assert.Empty(t, entry.TaskPluginKey)
 					require.Len(t, entry.PluginVariants, 2)
-				case "ordinary-model":
+				case "ordinary-model", "seedance2.5-FLASH":
 					assert.Empty(t, entry.TaskPluginKey)
 					assert.Empty(t, entry.UsageSchema)
 				}

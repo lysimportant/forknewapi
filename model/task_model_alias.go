@@ -24,11 +24,12 @@ type TaskAliasTarget struct {
 }
 
 type taskAliasView struct {
-	generation   uint64
-	expiresAt    time.Time
-	byExact      map[string]TaskAliasTarget
-	byFold       map[string]TaskAliasTarget
-	usageByExact map[string]taskAliasUsage
+	generation         uint64
+	expiresAt          time.Time
+	byExact            map[string]TaskAliasTarget
+	byFold             map[string]TaskAliasTarget
+	pricingOnlyByExact map[string]TaskAliasTarget
+	usageByExact       map[string]taskAliasUsage
 }
 
 type taskAliasUsage struct {
@@ -43,7 +44,7 @@ func taskPricingUsage(g *jsplugin.RoutingGeneration, name string) (*jsplugin.Loa
 		schema, examples := plugin.Meta.UsageForModel(name)
 		return plugin, taskAliasUsage{schema, examples}, true
 	}
-	target, ok := ResolveTaskModelAlias(g, name)
+	target, ok := resolveTaskModelAlias(g, name, true)
 	if !ok {
 		return nil, taskAliasUsage{}, false
 	}
@@ -67,7 +68,7 @@ func taskPricingPlugins(g *jsplugin.RoutingGeneration, name string) []*jsplugin.
 	if len(providers) > 0 {
 		return providers
 	}
-	if target, ok := ResolveTaskModelAlias(g, name); ok && target.ChannelScoped {
+	if target, ok := resolveTaskModelAlias(g, name, true); ok && target.ChannelScoped {
 		if plugin, ok := g.Get(target.PluginKey); ok {
 			return []*jsplugin.LoadedPlugin{plugin}
 		}
@@ -87,7 +88,7 @@ func taskPricingProviderUsage(g *jsplugin.RoutingGeneration, name string, provid
 // including harmless legacy fields such as seconds*0, while allowing fields
 // introduced by its selected profile. This must not rewrite stored prices.
 func taskPricingValidationSchema(g *jsplugin.RoutingGeneration, name string, provider *jsplugin.LoadedPlugin) map[string]jsplugin.UsageFieldSchema {
-	if target, ok := ResolveTaskModelAlias(g, name); ok && target.ChannelScoped && target.PluginKey == provider.Meta.Key {
+	if target, ok := resolveTaskModelAlias(g, name, true); ok && target.ChannelScoped && target.PluginKey == provider.Meta.Key {
 		schema := jsplugin.CloneUsageSchema(provider.Meta.UsageSchema)
 		if schema == nil {
 			schema = make(map[string]jsplugin.UsageFieldSchema)
@@ -113,6 +114,10 @@ var (
 // 渠道模式仅匹配已保存的精确名称，旧别名保持 ASCII 大小写折叠。
 // g 为请求固定的路由代次；代次不一致或缓存过期时从已启用渠道重建，未找到返回 false。
 func ResolveTaskModelAlias(g *jsplugin.RoutingGeneration, name string) (TaskAliasTarget, bool) {
+	return resolveTaskModelAlias(g, name, false)
+}
+
+func resolveTaskModelAlias(g *jsplugin.RoutingGeneration, name string, forPricing bool) (TaskAliasTarget, bool) {
 	if g == nil || name == "" {
 		return TaskAliasTarget{}, false
 	}
@@ -122,6 +127,11 @@ func ResolveTaskModelAlias(g *jsplugin.RoutingGeneration, name string) (TaskAlia
 	}
 	if target, ok := view.byExact[name]; ok {
 		return target, true
+	}
+	if forPricing {
+		if target, ok := view.pricingOnlyByExact[name]; ok {
+			return target, true
+		}
 	}
 	target, ok := view.byFold[jsplugin.ASCIIFold(name)]
 	return target, ok
@@ -187,11 +197,12 @@ func buildTaskAliasView(generation *jsplugin.RoutingGeneration) *taskAliasView {
 		genNum = generation.Number
 	}
 	view := &taskAliasView{
-		generation:   genNum,
-		expiresAt:    time.Now().Add(taskAliasViewTTL),
-		byExact:      make(map[string]TaskAliasTarget),
-		byFold:       make(map[string]TaskAliasTarget),
-		usageByExact: make(map[string]taskAliasUsage),
+		generation:         genNum,
+		expiresAt:          time.Now().Add(taskAliasViewTTL),
+		byExact:            make(map[string]TaskAliasTarget),
+		byFold:             make(map[string]TaskAliasTarget),
+		pricingOnlyByExact: make(map[string]TaskAliasTarget),
+		usageByExact:       make(map[string]taskAliasUsage),
 	}
 	if DB == nil {
 		return view
@@ -237,7 +248,7 @@ func buildTaskAliasView(generation *jsplugin.RoutingGeneration) *taskAliasView {
 			if alias == "" {
 				continue
 			}
-			if _, declared := generation.CanonicalModel(alias); declared {
+			if canonical, declared := generation.CanonicalModel(alias); declared && (canonical == alias || channelPlugin == nil) {
 				continue
 			}
 			tail, cyclic := followChannelModelMapping(modelMap, alias)
@@ -314,9 +325,14 @@ func buildTaskAliasView(generation *jsplugin.RoutingGeneration) *taskAliasView {
 			ChannelScoped: draft.channelScoped,
 		}
 		if draft.channelScoped {
+			exact := view.byExact
+			if _, declared := generation.CanonicalModel(alias); declared {
+				// A channel spelling that folds to a declaration is pricing-only.
+				exact = view.pricingOnlyByExact
+			}
 			for _, spelling := range draft.spellings {
 				target.Alias = spelling
-				view.byExact[spelling] = target
+				exact[spelling] = target
 				if usages := draft.usageByExact[spelling]; len(usages) > 0 {
 					usage := usages[0]
 					for _, other := range usages[1:] {
