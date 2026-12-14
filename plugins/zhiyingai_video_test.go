@@ -1,0 +1,305 @@
+package plugins_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	"github.com/QuantumNous/new-api/plugins"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	zhiyingKey        = "zhiyingai-video"
+	zhiyingFixtureKey = "zhiying-fixture-only"
+	zhiyingPrompt     = "镜头缓慢向前推进，远处的海面泛起波光"
+)
+
+func zhiyingCall(t *testing.T, plugin *jsplugin.LoadedPlugin, hook string, args ...any) map[string]any {
+	t.Helper()
+	value, err := plugin.Engine.Call(t.Context(), hook, args...)
+	require.NoError(t, err, hook)
+	var result map[string]any
+	require.NoError(t, common.UnmarshalJsonStr(mustJSON(t, value), &result))
+	require.NotNil(t, result, hook)
+	return result
+}
+
+func zhiyingSubmitContext(t *testing.T, plugin *jsplugin.LoadedPlugin, model string, body map[string]any) map[string]any {
+	t.Helper()
+	decoded, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
+		"model": model, "upstreamModel": model, "body": map[string]any{"kind": "json", "value": body},
+	})
+	require.NoError(t, err)
+	var intent map[string]any
+	require.NoError(t, common.UnmarshalJsonStr(mustJSON(t, decoded), &intent))
+	require.Equal(t, "submit", intent["kind"])
+	assert.Equal(t, model, intent["model"])
+	return map[string]any{
+		"model": model, "upstreamModel": model, "baseUrl": plugin.Meta.BaseURL,
+		"apiKey": zhiyingFixtureKey, "publicTaskId": "public-" + strings.ReplaceAll(model, ".", "-"),
+		"requestBody": intent["requestBody"], "action": intent["action"], "usagePurpose": "facts",
+	}
+}
+
+func TestZhiyingVideo(t *testing.T) {
+	source, err := plugins.Source(zhiyingKey)
+	require.NoError(t, err)
+	registry := jsplugin.NewRegistry()
+	plugin, err := registry.RegisterFactory(source, jsplugin.Options{Key: zhiyingKey})
+	require.NoError(t, err)
+	assert.Equal(t, zhiyingKey, plugin.Meta.Key)
+	assert.Equal(t, "智赢 AI 视频", plugin.Meta.Name)
+	assert.Equal(t, []jsplugin.ProtocolClaim{{Name: "openai_video"}}, plugin.Meta.Protocols)
+
+	t.Run("usage schema", func(t *testing.T) {
+		schema := plugin.Meta.UsageSchema
+		require.Len(t, schema, 7)
+		for key, unit := range map[string]string{
+			"count": "count", "seconds": "second", "input_images": "count",
+			"input_videos": "count", "input_audios": "count", "input_video_seconds": "second",
+		} {
+			field, ok := schema[key]
+			require.True(t, ok, key)
+			assert.Equal(t, unit, field.Unit, key)
+		}
+		assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, schema["resolution"].Enum)
+	})
+
+	models := []struct {
+		model          string
+		path           string
+		defaultSeconds int
+	}{
+		{"seedance-2.0-official", "/v1/generations", 5},
+		{"seedance-2.0-fast-official", "/v1/generations", 5},
+		{"seedance-2.5-official", "/v1/generations", 30},
+		{"seedance-2.0-fast-discount", "/v1/generations", 15},
+		{"muse", "/v1/generations", 5},
+		{"happywan-rush", "/v1/generations", 45},
+		{"seedance-2.0-special-98", "/v1/seedance-2.0-special-98/generations", 15},
+		{"seedance-2.5-line2", "/v1/sd25-xl2/generations", 5},
+		{"sd-2.5-fullblood-line1", "/v1/sd25-line1/generations", 30},
+		{"happywan-line1", "/v1/happywan-line1/generations", 5},
+		{"happywan-special", "/v1/happywan-special/generations", 45},
+		{"sd-2.5-fullblood-line2", "/v1/generations", 30},
+	}
+	require.Len(t, plugin.Meta.Models, len(models))
+	for _, tc := range models {
+		t.Run(tc.model, func(t *testing.T) {
+			assert.Contains(t, plugin.Meta.Models, tc.model)
+			binding, found := registry.Generation().LookupEndpoint("POST", "/v1/videos", tc.model)
+			require.True(t, found)
+			assert.Same(t, plugin, binding.Plugin)
+
+			body := map[string]any{"model": tc.model, "prompt": zhiyingPrompt}
+			if tc.model == "happywan-rush" {
+				body["generate_audio"] = false
+			}
+			ctx := zhiyingSubmitContext(t, plugin, tc.model, body)
+			submit := zhiyingCall(t, plugin, "buildSubmitRequest", ctx)
+			assert.Equal(t, "POST", submit["method"])
+			assert.Equal(t, plugin.Meta.BaseURL+tc.path, submit["url"])
+			headers, ok := submit["headers"].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, "Bearer "+zhiyingFixtureKey, headers["Authorization"])
+			assert.Equal(t, ctx["publicTaskId"], headers["Idempotency-Key"])
+			payload, ok := submit["body"].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, tc.model, payload["model"])
+			assert.Equal(t, float64(tc.defaultSeconds), payload["duration"])
+			assert.Equal(t, "720p", payload["resolution"])
+			if tc.model == "happywan-rush" {
+				assert.Equal(t, false, payload["generate_audio"])
+			}
+			assert.Equal(t, map[string]any{
+				"count": float64(1), "seconds": float64(tc.defaultSeconds), "resolution": "720P",
+				"input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0), "input_video_seconds": float64(0),
+			}, zhiyingCall(t, plugin, "extractUsage", ctx))
+
+			query := zhiyingCall(t, plugin, "buildQueryRequest", map[string]any{
+				"model": tc.model, "upstreamModel": tc.model, "baseUrl": plugin.Meta.BaseURL, "apiKey": zhiyingFixtureKey,
+				"taskId": "task_fixture_123", "publicTaskId": ctx["publicTaskId"],
+			})
+			assert.Equal(t, "GET", query["method"])
+			assert.Equal(t, plugin.Meta.BaseURL+tc.path+"/task_fixture_123", query["url"])
+			queryHeaders, ok := query["headers"].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, "Bearer "+zhiyingFixtureKey, queryHeaders["Authorization"])
+		})
+	}
+
+	t.Run("fullblood line2 reference usage", func(t *testing.T) {
+		const model = "sd-2.5-fullblood-line2"
+		refs := map[string]any{
+			"reference_images": []any{"file_image_1234567890", "file_image_0987654321"},
+			"reference_videos": []any{"file_video_1234567890"},
+			"reference_audios": []any{"file_audio_1234567890"},
+		}
+		ctx := zhiyingSubmitContext(t, plugin, model, map[string]any{
+			"model": model, "prompt": zhiyingPrompt, "seconds": "5", "resolution": "1080p", "aspect_ratio": "21:9", "metadata": refs,
+			"reference_video_seconds": 9, "input_video_seconds": 8,
+		})
+		submit := zhiyingCall(t, plugin, "buildSubmitRequest", ctx)
+		payload, ok := submit["body"].(map[string]any)
+		require.True(t, ok)
+		assert.Subset(t, payload, refs)
+		assert.Equal(t, "1080p", payload["resolution"])
+		assert.Equal(t, "21:9", payload["aspect_ratio"])
+		assert.Equal(t, float64(5), payload["duration"])
+		assert.JSONEq(t, `{"count":1,"seconds":5,"resolution":"1080P","input_images":2,"input_videos":1,"input_audios":1,"input_video_seconds":0}`,
+			mustJSON(t, zhiyingCall(t, plugin, "extractUsage", ctx)))
+	})
+
+	t.Run("HTTPS references", func(t *testing.T) {
+		for _, model := range []string{"muse", "happywan-rush"} {
+			ctx := zhiyingSubmitContext(t, plugin, model, map[string]any{
+				"model": model, "prompt": zhiyingPrompt, "reference_images": []any{"https://media.example/image.png"},
+				"reference_audios": []any{"https://media.example/audio.wav"},
+			})
+			facts := zhiyingCall(t, plugin, "extractUsage", ctx)
+			assert.Equal(t, float64(1), facts["input_images"], model)
+			assert.Equal(t, float64(1), facts["input_audios"], model)
+		}
+	})
+
+	t.Run("request limits", func(t *testing.T) {
+		const line2 = "sd-2.5-fullblood-line2"
+		fileIDs := func(kind string, count int) []any {
+			ids := make([]any, count)
+			for i := range ids {
+				ids[i] = fmt.Sprintf("file_%s_%016d", kind, i)
+			}
+			return ids
+		}
+		t.Run("line2 accepts all 20 references", func(t *testing.T) {
+			ctx := zhiyingSubmitContext(t, plugin, line2, map[string]any{
+				"model": line2, "prompt": strings.Repeat("影", 15000),
+				"reference_images": fileIDs("image", 10), "reference_videos": fileIDs("video", 5), "reference_audios": fileIDs("audio", 5),
+			})
+			facts := zhiyingCall(t, plugin, "extractUsage", ctx)
+			assert.Equal(t, float64(10), facts["input_images"])
+			assert.Equal(t, float64(5), facts["input_videos"])
+			assert.Equal(t, float64(5), facts["input_audios"])
+		})
+		for _, tc := range []struct {
+			name, model string
+			body        map[string]any
+		}{
+			{"audio only", line2, map[string]any{"reference_audios": fileIDs("audio", 1)}},
+			{"too many images", line2, map[string]any{"reference_images": fileIDs("image", 11)}},
+			{"too many videos", line2, map[string]any{"reference_videos": fileIDs("video", 6)}},
+			{"too many audios", line2, map[string]any{"reference_images": fileIDs("image", 1), "reference_audios": fileIDs("audio", 6)}},
+			{"URL instead of file ID", line2, map[string]any{"reference_images": []any{"https://media.example/image.png"}}},
+			{"unsupported aspect ratio", line2, map[string]any{"aspect_ratio": "4:3"}},
+			{"unsupported resolution", line2, map[string]any{"resolution": "4k"}},
+			{"duration above maximum", line2, map[string]any{"metadata": map[string]any{"duration": 31}}},
+			{"prompt above maximum", line2, map[string]any{"prompt": strings.Repeat("影", 15001)}},
+			{"short rush prompt", "happywan-rush", map[string]any{"prompt": "短镜头"}},
+			{"nonstandard muse duration", "muse", map[string]any{"seconds": 6}},
+			{"images only", "seedance-2.0-fast-discount", map[string]any{"reference_videos": fileIDs("video", 1)}},
+			{"combined limit", "seedance-2.0-official", map[string]any{"reference_images": fileIDs("image", 9), "reference_videos": fileIDs("video", 3), "reference_audios": fileIDs("audio", 1)}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				tc.body["model"] = tc.model
+				if _, ok := tc.body["prompt"]; !ok {
+					tc.body["prompt"] = zhiyingPrompt
+				}
+				_, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
+					"model": tc.model, "upstreamModel": tc.model, "body": map[string]any{"kind": "json", "value": tc.body},
+				})
+				require.Error(t, err)
+			})
+		}
+	})
+
+	t.Run("reference video settlement", func(t *testing.T) {
+		const line2 = "sd-2.5-fullblood-line2"
+		for _, tc := range []struct {
+			name, model string
+			usage       map[string]any
+			want        any // nil means no override of the submitted fact, not a measured zero.
+		}{
+			{"fractional measurement", line2, map[string]any{"reference_video_seconds": 7.5}, 7.5},
+			{"explicit zero", line2, map[string]any{"input_video_seconds": 0}, float64(0)},
+			{"30 second limit", line2, map[string]any{"reference_video_seconds": 30}, float64(30)},
+			{"above 30 seconds", line2, map[string]any{"input_video_seconds": 30.1}, nil},
+			{"45 second limit", "seedance-2.5-line2", map[string]any{"input_video_seconds": 45}, float64(45)},
+			{"above 45 seconds", "happywan-line1", map[string]any{"reference_video_seconds": 46}, nil},
+			{"host limit", "seedance-2.0-official", map[string]any{"input_video_seconds": relaycommon.MaxTaskDurationSeconds}, float64(relaycommon.MaxTaskDurationSeconds)},
+			{"above host limit", "seedance-2.0-official", map[string]any{"reference_video_seconds": relaycommon.MaxTaskDurationSeconds + 1}, nil},
+			{"missing measurement", line2, map[string]any{"seconds": 12}, nil},
+			{"negative measurement", line2, map[string]any{"reference_video_seconds": -1}, nil},
+			{"numeric string", line2, map[string]any{"input_video_seconds": "8"}, nil},
+			{"valid alternate field", line2, map[string]any{"reference_video_seconds": 31, "input_video_seconds": 8}, float64(8)},
+			{"video references unsupported", "muse", map[string]any{"reference_video_seconds": 5}, nil},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := map[string]any{"model": tc.model}
+				body := map[string]any{"status": "succeeded", "result_url": "https://cdn.example/finished.mp4", "usage": tc.usage}
+				result := zhiyingCall(t, plugin, "parseTaskResult", ctx, body)
+				require.Equal(t, "SUCCESS", result["status"])
+				facts := zhiyingCall(t, plugin, "extractUsageOnComplete", ctx, result, body)
+				if tc.want == nil {
+					assert.NotContains(t, facts, "input_video_seconds")
+					return
+				}
+				assert.Equal(t, tc.want, facts["input_video_seconds"])
+			})
+		}
+
+		t.Run("immediate completion", func(t *testing.T) {
+			ctx := map[string]any{"model": line2}
+			accepted := zhiyingCall(t, plugin, "parseSubmitResponse", ctx, map[string]any{
+				"statusCode": 200, "body": map[string]any{
+					"id": "task_immediate", "status": "succeeded", "result_url": "https://cdn.example/finished.mp4",
+					"usage": map[string]any{"reference_video_seconds": 3.5},
+				},
+			})
+			facts := zhiyingCall(t, plugin, "extractUsageOnComplete", ctx, accepted["immediate"], accepted["taskData"])
+			assert.Equal(t, 3.5, facts["input_video_seconds"])
+		})
+	})
+
+	t.Run("task delivery", func(t *testing.T) {
+		const resultURL = "https://cdn.example/finished.mp4"
+		ctx := map[string]any{"model": "sd-2.5-fullblood-line2", "apiKey": zhiyingFixtureKey, "taskId": "task_fixture_123"}
+		accepted := zhiyingCall(t, plugin, "parseSubmitResponse", ctx, map[string]any{
+			"statusCode": 202, "body": map[string]any{"id": "task_fixture_123", "status": "queued"},
+		})
+		assert.Equal(t, "task_fixture_123", accepted["taskId"])
+		assert.NotContains(t, accepted, "immediate")
+		for _, delivery := range []string{"retrieving", "delayed"} {
+			pending := map[string]any{"status": "succeeded", "delivery_status": delivery, "result_url": resultURL}
+			parsed := zhiyingCall(t, plugin, "parseTaskResult", ctx, pending)
+			assert.Equal(t, "IN_PROGRESS", parsed["status"], delivery)
+		}
+		missing := zhiyingCall(t, plugin, "parseTaskResult", ctx, map[string]any{"status": "succeeded"})
+		assert.NotEqual(t, "SUCCESS", missing["status"])
+		failed := zhiyingCall(t, plugin, "parseTaskResult", ctx, map[string]any{"status": "failed"})
+		assert.Equal(t, "FAILURE", failed["status"])
+		assert.NotEmpty(t, failed["reason"])
+
+		delivered := map[string]any{"status": "succeeded", "result_url": resultURL, "duration": 12, "resolution": "1080p"}
+		result := zhiyingCall(t, plugin, "parseTaskResult", ctx, delivered)
+		require.Equal(t, "SUCCESS", result["status"])
+		measured := zhiyingCall(t, plugin, "extractUsageOnComplete", ctx, result, delivered)
+		assert.Equal(t, float64(12), measured["seconds"])
+		assert.Equal(t, "1080P", measured["resolution"])
+		assert.NotContains(t, measured, "input_video_seconds")
+		invalid := zhiyingCall(t, plugin, "extractUsageOnComplete", ctx, result, map[string]any{"duration": 31, "resolution": "4k"})
+		assert.NotContains(t, invalid, "seconds")
+		assert.NotContains(t, invalid, "resolution")
+
+		content := zhiyingCall(t, plugin, "buildContentRequest", map[string]any{
+			"apiKey": zhiyingFixtureKey, "artifactKey": "video", "data": delivered, "clientRequest": map[string]any{"method": "GET"},
+		})
+		assert.Equal(t, resultURL, content["url"])
+		assert.Equal(t, true, content["credentialless"])
+		assert.NotContains(t, content, "headers")
+	})
+}

@@ -1,0 +1,396 @@
+// Video-only snapshot of Canvas Generation API v2.1.0's model catalogs.
+const STANDARD_RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
+const RESOLUTIONS = ["480P", "720P", "768P", "1080P", "2K", "4K"];
+const MEDIA_FIELDS = ["reference_images", "reference_videos", "reference_audios"];
+const FILE_ID = /^file_[A-Za-z0-9_-]{16,100}$/;
+const HTTPS_URL = /^https:\/\/[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::443)?(?:[/?][^\s\\#]*)?$/i;
+const TASK_ID = /^[A-Za-z0-9_-]{1,200}$/;
+
+// Matches the host's upper bound for second-valued task facts.
+const HOST_MAX_TASK_DURATION_SECONDS = 3600;
+
+const seedance20Official = { duration: [5, 15, 5], refs: [9, 3, 3, 12], promptMax: 4000 };
+const happywan = { resolutions: ["480P", "720P", "1080P"], refs: [50, 10, 10, 70], referenceVideoSecondsMax: 45, promptMax: 20000, directMode: true };
+const MODELS = {
+  "seedance-2.0-official": seedance20Official,
+  "seedance-2.0-fast-official": seedance20Official,
+  "seedance-2.5-official": { duration: [5, 30, 30], refs: [30, 10, 10, 50], promptMax: 15000 },
+  "seedance-2.0-fast-discount": { duration: [4, 15, 15], refs: [9, 0, 0, 9], promptMax: 10000 },
+  muse: { duration: [5, 60, 5], seconds: [5, 10, 15, 20, 30, 40, 50, 60], refs: [8, 0, 1, 9], ratios: ["16:9", "9:16", "1:1"], httpsRefs: true },
+  "happywan-rush": {
+    ...happywan,
+    duration: [2, 45, 45],
+    resolutions: ["720P", "1080P"],
+    ratios: ["auto", ...STANDARD_RATIOS],
+    promptMin: 10,
+    httpsRefs: true,
+    generateAudio: true,
+  },
+  "seedance-2.0-special-98": { segment: "seedance-2.0-special-98", duration: [4, 15, 15], refs: [9, 0, 0, 9], promptMax: 4000 },
+  "seedance-2.5-line2": {
+    segment: "sd25-xl2",
+    duration: [4, 30, 5],
+    resolutions: ["480P", "720P", "1080P"],
+    refs: [30, 10, 10, 50],
+    referenceVideoSecondsMax: 45,
+    promptMax: 20000,
+    directMode: true,
+    rejectAudioOnly: true,
+  },
+  "sd-2.5-fullblood-line1": {
+    segment: "sd25-line1",
+    duration: [5, 30, 30],
+    resolutions: ["720P", "1080P", "4K"],
+    refs: [30, 10, 10, 30],
+    referenceVideoSecondsMax: 30,
+    promptMax: 20000,
+    directMode: true,
+  },
+  "sd-2.5-fullblood-line2": {
+    duration: [5, 30, 30],
+    resolutions: ["720P", "1080P"],
+    ratios: ["21:9", "16:9", "1:1", "9:16"],
+    refs: [10, 5, 5, 20],
+    referenceVideoSecondsMax: 30,
+    promptMax: 15000,
+    directMode: true,
+    rejectAudioOnly: true,
+  },
+  "happywan-line1": { ...happywan, segment: "happywan-line1", duration: [4, 45, 5], rejectAudioOnly: true },
+  "happywan-special": { ...happywan, segment: "happywan-special", duration: [4, 45, 45], rejectAudioOnly: true },
+};
+
+export const meta = {
+  apiVersion: 1,
+  key: "zhiyingai-video",
+  name: "智赢 AI 视频",
+  description: { en: "Zhiying AI video generation from text or reference media", zh: "智赢 AI 文本和参考素材视频生成" },
+  version: "1.0.0",
+  author: { name: "new-api contributors" },
+  baseUrl: "https://zhiyingai.org",
+  models: Object.keys(MODELS),
+  fetchMode: "per_task",
+  protocols: ["openai_video"],
+  requiredCapabilities: ["task-submit-no-retry@1"],
+  usageSchema: {
+    count: { type: "number", unit: "count", unitLabel: { en: "video", zh: "条" }, description: { en: "Video generation unit price", zh: "视频生成单价" } },
+    seconds: { type: "number", unit: "second", description: { en: "Video generation unit price", zh: "视频生成单价" } },
+    resolution: {
+      enum: RESOLUTIONS,
+      enumLabels: {
+        "480P": { en: "480P", zh: "480P" },
+        "720P": { en: "720P", zh: "720P" },
+        "768P": { en: "768P", zh: "768P" },
+        "1080P": { en: "1080P", zh: "1080P" },
+        "2K": { en: "2K", zh: "2K" },
+        "4K": { en: "4K", zh: "4K" },
+      },
+      description: { en: "Output video resolution", zh: "输出视频分辨率" },
+    },
+    input_images: { type: "number", unit: "count", unitLabel: { en: "image", zh: "张" }, description: { en: "Input image unit price", zh: "输入图片单价" } },
+    input_videos: { type: "number", unit: "count", unitLabel: { en: "video", zh: "段" }, description: { en: "Input video unit price", zh: "输入视频单价" } },
+    input_audios: { type: "number", unit: "count", unitLabel: { en: "audio", zh: "段" }, description: { en: "Input audio unit price", zh: "输入音频单价" } },
+    input_video_seconds: { type: "number", unit: "second", description: { en: "Input video unit price", zh: "输入视频单价" } },
+  },
+  // The pricing matrix requires all tiers; examples do not enable unsupported upstream resolutions.
+  usageExamples: RESOLUTIONS.map((resolution) => ({
+    label: resolution,
+    facts: { count: 1, seconds: 5, resolution, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0 },
+  })),
+};
+
+function isObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function selectedModel(ctx) {
+  const name = String(ctx.upstreamModel || ctx.model || "").toLowerCase();
+  if (!Object.prototype.hasOwnProperty.call(MODELS, name)) throw new Error("unsupported Zhiying AI video model");
+  return name;
+}
+
+function billingResolution(value) {
+  if (typeof value !== "string") return "";
+  const tier = value.trim().toUpperCase();
+  switch (tier) {
+    case "480":
+    case "720":
+    case "768":
+    case "1080":
+      return tier + "P";
+    case "1088P":
+      return "1080P";
+    case "1440P":
+      return "2K";
+    case "2160P":
+      return "4K";
+    default:
+      return tier;
+  }
+}
+
+function validDuration(value, spec) {
+  return Number.isInteger(value) && value >= spec.duration[0] && value <= spec.duration[1] && (!spec.seconds || spec.seconds.includes(value));
+}
+
+function normalizeRequest(req, name) {
+  if (!isObject(req)) throw new Error("video request must be a JSON object");
+  if (req.metadata !== undefined && !isObject(req.metadata)) throw new Error("metadata must be an object");
+  const metadata = req.metadata || {};
+  const value = (field) => (req[field] === undefined ? metadata[field] : req[field]);
+  const spec = MODELS[name];
+  const ratios = spec.ratios || STANDARD_RATIOS;
+  const tiers = spec.resolutions || ["720P"];
+  if (typeof req.prompt !== "string" || !req.prompt.trim()) throw new Error("prompt is required");
+  const prompt = req.prompt.trim();
+  const promptLength = Array.from(prompt).length;
+  if (promptLength < (spec.promptMin || 1) || (spec.promptMax && promptLength > spec.promptMax))
+    throw new Error("prompt length is outside the selected model's limits");
+
+  let sizeTier;
+  let sizeRatio;
+  if (req.size !== undefined) {
+    const size = typeof req.size === "string" ? req.size.trim() : "";
+    const dimensions = /^(\d{1,4})x(\d{1,4})$/i.exec(size);
+    if (dimensions) {
+      const width = Number(dimensions[1]);
+      const height = Number(dimensions[2]);
+      sizeTier = billingResolution(String(Math.min(width, height)) + "P");
+      sizeRatio = ratios.find((ratio) => {
+        const sides = ratio.split(":");
+        return width > 0 && height > 0 && width * Number(sides[1]) === height * Number(sides[0]);
+      });
+      if (!sizeRatio) throw new Error("size has an unsupported aspect ratio");
+    } else {
+      sizeTier = billingResolution(size);
+    }
+    if (!tiers.includes(sizeTier)) throw new Error("size has an unsupported resolution");
+  }
+  const explicitTier = value("resolution");
+  const tier = explicitTier === undefined ? sizeTier || "720P" : billingResolution(explicitTier);
+  if (!tiers.includes(tier)) throw new Error("resolution is not supported by the selected model");
+  const explicitRatio = value("aspect_ratio");
+  const ratio = explicitRatio === undefined ? sizeRatio || "16:9" : explicitRatio;
+  if (!ratios.includes(ratio)) throw new Error("aspect_ratio is not supported by the selected model");
+  if ((sizeTier && sizeTier !== tier) || (sizeRatio && sizeRatio !== ratio)) throw new Error("size conflicts with resolution or aspect_ratio");
+
+  const requested = req.duration ?? req.seconds ?? metadata.duration ?? metadata.seconds;
+  const duration = requested === undefined ? spec.duration[2] : typeof requested === "string" && /^\d{1,2}$/.test(requested) ? Number(requested) : requested;
+  if (!validDuration(duration, spec)) throw new Error("duration is not supported by the selected model");
+  if (req.duration !== undefined && req.seconds !== undefined && String(req.duration) !== String(req.seconds))
+    throw new Error("seconds conflicts with duration");
+  if (value("n") !== undefined && value("n") !== 1 && value("n") !== "1") throw new Error("only one output video is supported");
+  for (const field of [
+    "image",
+    "image_url",
+    "input_reference",
+    "first_frame",
+    "first_frame_url",
+    "first_frame_image",
+    "firstFrame",
+    "last_frame",
+    "last_frame_url",
+    "last_frame_image",
+    "lastFrame",
+    "start_frame",
+    "start_frame_url",
+    "end_frame",
+    "end_frame_url",
+  ]) {
+    if (value(field) !== undefined) throw new Error("frame inputs are not supported; use reference_images for reference media");
+  }
+
+  const body = { model: name, prompt, resolution: tier.toLowerCase(), duration, aspect_ratio: ratio };
+  let total = 0;
+  for (let i = 0; i < MEDIA_FIELDS.length; i++) {
+    const field = MEDIA_FIELDS[i];
+    const refs = value(field);
+    if (refs === undefined) continue;
+    if (!Array.isArray(refs) || refs.length > spec.refs[i]) throw new Error(field + " exceeds the selected model's limit or is not an array");
+    for (const ref of refs) {
+      if (typeof ref !== "string" || (!FILE_ID.test(ref) && !(spec.httpsRefs && ref.length <= 8192 && HTTPS_URL.test(ref))))
+        throw new Error(field + " must contain valid references for the selected model");
+    }
+    if (new Set(refs).size !== refs.length) throw new Error(field + " must not contain duplicate references");
+    total += refs.length;
+    if (refs.length) body[field] = refs;
+  }
+  if (total > spec.refs[3]) throw new Error("total reference media exceeds the selected model's limit");
+  if (spec.rejectAudioOnly && body.reference_audios && !body.reference_images && !body.reference_videos)
+    throw new Error("reference audio requires a reference image or video for the selected model");
+  const generateAudio = value("generate_audio");
+  if (generateAudio !== undefined) {
+    if (!spec.generateAudio || typeof generateAudio !== "boolean") throw new Error("generate_audio must be a boolean supported by the selected model");
+    body.generate_audio = generateAudio;
+  }
+  for (const [field, allowed] of [
+    ["reference_mode", "multi_reference"],
+    ["reference_image_processing", "direct"],
+  ]) {
+    const setting = value(field);
+    if (setting === undefined) continue;
+    if (!spec.directMode || setting !== allowed) throw new Error(field + " is not supported by the selected model");
+    body[field] = setting;
+  }
+  return body;
+}
+
+function generationEndpoint(ctx, name) {
+  const segment = MODELS[name].segment;
+  const root = (ctx.baseUrl || meta.baseUrl).replace(/\/+$/, "");
+  const apiRoot = /:\/\/[^/]+(?:\/.*)?\/v1$/.test(root) ? root : root + "/v1";
+  return apiRoot + (segment ? "/" + segment : "") + "/generations";
+}
+
+function requestHeaders(ctx) {
+  if (typeof ctx.apiKey !== "string" || !ctx.apiKey.trim()) throw new Error("channel API key is required");
+  return { Authorization: "Bearer " + ctx.apiKey, Accept: "application/json" };
+}
+
+export function buildSubmitRequest(ctx) {
+  const name = selectedModel(ctx);
+  if (typeof ctx.publicTaskId !== "string" || !/^[A-Za-z0-9_-]{8,200}$/.test(ctx.publicTaskId))
+    throw new Error("a valid public task ID is required for idempotency");
+  return {
+    url: generationEndpoint(ctx, name),
+    method: "POST",
+    noRetry: true,
+    headers: { ...requestHeaders(ctx), "Content-Type": "application/json", "Idempotency-Key": ctx.publicTaskId },
+    body: normalizeRequest(ctx.requestBody, name),
+  };
+}
+
+export function buildQueryRequest(ctx) {
+  if (typeof ctx.taskId !== "string" || !TASK_ID.test(ctx.taskId)) throw new Error("invalid upstream video task ID");
+  return { url: generationEndpoint(ctx, selectedModel(ctx)) + "/" + ctx.taskId, method: "GET", headers: requestHeaders(ctx) };
+}
+
+function resultURL(body) {
+  if (!isObject(body) || body.status !== "succeeded" || body.delivery_status === "retrieving" || body.delivery_status === "delayed") return "";
+  return typeof body.result_url === "string" && body.result_url.length <= 8192 && HTTPS_URL.test(body.result_url) ? body.result_url : "";
+}
+
+export function parseTaskResult(_ctx, body) {
+  if (!isObject(body) || (body.object !== undefined && body.object !== "video")) return { status: "UNKNOWN" };
+  if (body.status === "failed") return { status: "FAILURE", reason: "Upstream video generation failed" };
+  if (body.status === "canceled") return { status: "FAILURE", reason: "Upstream video generation was canceled" };
+  if (body.delivery_status === "retrieving" || body.delivery_status === "delayed") return { status: "IN_PROGRESS" };
+  switch (body.status) {
+    case "created":
+    case "queued":
+    case "pending":
+      return { status: "QUEUED" };
+    case "processing":
+    case "review":
+      return { status: "IN_PROGRESS" };
+    case "succeeded":
+      return resultURL(body) ? { status: "SUCCESS", progress: "100%" } : { status: "UNKNOWN" };
+    default:
+      return { status: "UNKNOWN" };
+  }
+}
+
+export function parseSubmitResponse(ctx, response) {
+  const body = response && response.body;
+  if (!response || !Number.isInteger(response.statusCode) || response.statusCode < 200 || response.statusCode >= 300 || !isObject(body) || body.error)
+    throw new Error("upstream rejected video creation");
+  if (typeof body.id !== "string" || !TASK_ID.test(body.id) || (body.object !== undefined && body.object !== "video"))
+    throw new Error("upstream video creation response did not return a valid task ID");
+  const parsed = { taskId: body.id };
+  // The dedicated submit operations only promise an accepted task ID.
+  if (body.status === undefined) return parsed;
+  const result = parseTaskResult(ctx, body);
+  if (result.status === "UNKNOWN") throw new Error("upstream video creation response returned an invalid status or result URL");
+  if (result.status === "SUCCESS" || result.status === "FAILURE") {
+    parsed.immediate = result;
+    parsed.taskData = { status: body.status, result_url: resultURL(body), duration: body.duration, resolution: body.resolution };
+    if (result.status === "SUCCESS") {
+      const seconds = measuredReferenceVideoSeconds(body.usage, MODELS[selectedModel(ctx)]);
+      if (seconds !== undefined) parsed.taskData.usage = { input_video_seconds: seconds };
+    }
+  }
+  return parsed;
+}
+
+export function extractUsage(ctx) {
+  if (ctx.usagePurpose === "billing_ratios") return {};
+  const body = normalizeRequest(ctx.requestBody, selectedModel(ctx));
+  // References are opaque file IDs or URLs; Canvas validates container, size and media duration.
+  // Do not bill self-reported reference seconds or reuse the output duration as input duration.
+  return {
+    count: 1,
+    seconds: body.duration,
+    resolution: billingResolution(body.resolution),
+    input_images: (body.reference_images || []).length,
+    input_videos: (body.reference_videos || []).length,
+    input_audios: (body.reference_audios || []).length,
+    input_video_seconds: 0,
+  };
+}
+
+function measuredReferenceVideoSeconds(usage, spec) {
+  if (!spec.refs[1] || !isObject(usage)) return undefined;
+  const limit = spec.referenceVideoSecondsMax ?? HOST_MAX_TASK_DURATION_SECONDS;
+  return [usage.reference_video_seconds, usage.input_video_seconds].find((seconds) => Number.isFinite(seconds) && seconds >= 0 && seconds <= limit);
+}
+
+export function extractUsageOnComplete(ctx, result, body) {
+  if (!result || result.status !== "SUCCESS" || !isObject(body)) return null;
+  const spec = MODELS[selectedModel(ctx)];
+  const facts = { count: 1 };
+  if (validDuration(body.duration, spec)) facts.seconds = body.duration;
+  const tier = billingResolution(body.resolution);
+  if ((spec.resolutions || ["720P"]).includes(tier)) facts.resolution = tier;
+  const inputSeconds = measuredReferenceVideoSeconds(body.usage, spec);
+  if (inputSeconds !== undefined) facts.input_video_seconds = inputSeconds;
+  return facts;
+}
+
+export function listArtifacts(task) {
+  return task.status === "SUCCESS" && resultURL(task.data) ? [{ key: "video", type: "video", mimeType: "video/mp4" }] : [];
+}
+
+export function buildContentRequest(ctx) {
+  const url = ctx.artifactKey === "video" ? resultURL(ctx.data) : "";
+  if (!url) throw new Error("artifact_not_found");
+  return { url, method: ctx.clientRequest?.method || "GET", credentialless: true };
+}
+
+export const protocols = {
+  openai_video: {
+    decodeRequest: function (ctx) {
+      let input;
+      if (ctx.body?.kind === "json") {
+        input = ctx.body.value;
+      } else if (ctx.body?.kind === "multipart") {
+        if (ctx.body.files?.length) throw new Error("file bytes are not supported; use a Canvas file ID in reference media");
+        input = Object.create(null);
+        for (const [field, values] of Object.entries(ctx.body.fields || {})) {
+          if (values.length !== 1) throw new Error("multipart video fields must be provided once");
+          if (MEDIA_FIELDS.includes(field) || field === "metadata") {
+            try {
+              input[field] = JSON.parse(values[0]);
+            } catch {
+              throw new Error("multipart reference media and metadata must be valid JSON");
+            }
+          } else if (field === "generate_audio" && (values[0] === "true" || values[0] === "false")) {
+            input[field] = values[0] === "true";
+          } else {
+            input[field] = values[0];
+          }
+        }
+      } else {
+        throw new Error("JSON or multipart body required");
+      }
+      const body = normalizeRequest(input, selectedModel(ctx));
+      const action = MEDIA_FIELDS.some((field) => body[field]) ? "reference_to_video" : "text_to_video";
+      return { kind: "submit", model: ctx.model, action, requestBody: { ...body, model: ctx.model } };
+    },
+    render: function (_ctx, task) {
+      const output = { object: "video" };
+      if (Number.isInteger(task.data?.duration) && task.data.duration > 0 && task.data.duration <= 60) output.seconds = String(task.data.duration);
+      if (task.status === "FAILURE") output.error = { code: "video_generation_failed", message: "Upstream video generation did not complete" };
+      return output;
+    },
+  },
+};
