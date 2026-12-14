@@ -31,13 +31,15 @@ func TestManjuVideo(t *testing.T) {
 	plugin, err := registry.RegisterFactory(source, jsplugin.Options{Key: "manju"})
 	require.NoError(t, err)
 
-	t.Run("fixed model and discovery", func(t *testing.T) {
-		assert.Equal(t, []string{model}, plugin.Meta.Models)
-		binding, found := registry.Generation().LookupEndpoint("POST", "/v1/videos", model)
+	t.Run("channel routing and unfiltered discovery", func(t *testing.T) {
+		assert.Equal(t, "channel", plugin.Meta.ModelRouting)
+		assert.Empty(t, plugin.Meta.Models)
+		binding, found := registry.Generation().LookupPluginEndpoint("POST", "/v1/videos", "manju")
 		require.True(t, found)
 		assert.Same(t, plugin, binding.Plugin)
 		assert.Equal(t, "openai_video", binding.Protocol)
 		require.NotNil(t, plugin.Meta.ModelDiscovery)
+		assert.Nil(t, plugin.Meta.ModelDiscovery.ModelTypes)
 		assert.Equal(t, "openai", plugin.Meta.ModelDiscovery.Protocol)
 		assert.Equal(t, "/v1/models", plugin.Meta.ModelDiscovery.Path)
 		assert.Len(t, plugin.Meta.UsageSchema, 7)
@@ -45,12 +47,12 @@ func TestManjuVideo(t *testing.T) {
 		assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
 	})
 
-	decode := func(t *testing.T, fields map[string]any) (map[string]any, error) {
+	decodeModel := func(t *testing.T, model, upstream string, fields map[string]any) (map[string]any, error) {
 		t.Helper()
 		body := map[string]any{"model": model, "prompt": "海边的日落"}
 		maps.Copy(body, fields)
 		value, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
-			"operation": "create", "model": model, "upstreamModel": model, "body": map[string]any{"kind": "json", "value": body},
+			"operation": "create", "model": model, "upstreamModel": upstream, "body": map[string]any{"kind": "json", "value": body},
 		})
 		if err != nil {
 			return nil, err
@@ -59,10 +61,14 @@ func TestManjuVideo(t *testing.T) {
 		require.Equal(t, "submit", intent["kind"])
 		require.Equal(t, model, intent["model"])
 		return map[string]any{
-			"model": model, "upstreamModel": model, "baseUrl": baseURL, "publicTaskId": "public-1",
+			"model": model, "upstreamModel": upstream, "baseUrl": baseURL, "publicTaskId": "public-1",
 			"apiKey": "fixture-only", "authHeader": "Bearer fixture-only", "usagePurpose": "facts",
 			"requestBody": intent["requestBody"], "action": intent["action"],
 		}, nil
+	}
+	decode := func(t *testing.T, fields map[string]any) (map[string]any, error) {
+		t.Helper()
+		return decodeModel(t, model, model, fields)
 	}
 	call := func(t *testing.T, hook string, args ...any) map[string]any {
 		t.Helper()
@@ -70,6 +76,24 @@ func TestManjuVideo(t *testing.T) {
 		require.NoError(t, err, hook)
 		return manjuObject(t, value)
 	}
+
+	t.Run("new catalog IDs and mapped aliases", func(t *testing.T) {
+		const id = "Studio/Video.Next-V3"
+		for _, tc := range []struct{ public, upstream string }{{id, ""}, {id, id}, {"my-alias", id}} {
+			ctx, err := decodeModel(t, tc.public, tc.upstream, map[string]any{"duration": 9})
+			require.NoError(t, err)
+			request := call(t, "buildSubmitRequest", ctx)
+			assert.NotContains(t, request, "model")
+			body := manjuObject(t, request["body"])
+			assert.Equal(t, id, body["model"])
+			assert.Equal(t, 9.0, body["seconds"])
+			assert.Equal(t, body["seconds"], call(t, "extractUsage", ctx)["seconds"])
+		}
+		for _, invalid := range []string{"", "   ", "video\nother"} {
+			_, err := decodeModel(t, invalid, "", map[string]any{"model": id})
+			require.ErrorContains(t, err, "Invalid Manju model ID")
+		}
+	})
 
 	for _, tc := range []struct {
 		name    string

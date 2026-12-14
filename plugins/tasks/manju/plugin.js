@@ -1,5 +1,4 @@
-// Manju Seedance 2.5: https://manju.my/docs/#m-seedance-2-5
-const MODEL = "seedance-2.5";
+// Manju video request format: https://manju.my/docs/#m-seedance-2-5
 const RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
 const RESOLUTIONS = ["480P", "720P", "768P", "1080P", "2K", "4K"];
 const IMAGE_BYTES = 15 * 1024 * 1024;
@@ -12,12 +11,13 @@ const REFERENCES = [
 export const meta = {
   apiVersion: 1,
   key: "manju",
-  name: "Manju Seedance 2.5",
+  name: "Manju Video",
   description: { en: "Manju video generation from text, images, video and audio", zh: "Manju 文生视频与图像、视频、音频参考生成" },
-  version: "1.0.0",
+  version: "1.1.0",
   author: { name: "new-api contributors" },
   baseUrl: "https://manju.my",
-  models: [MODEL],
+  models: [],
+  modelRouting: "channel",
   modelDiscovery: { protocol: "openai", path: "/v1/models" },
   fetchMode: "per_task",
   protocols: ["openai_video"],
@@ -90,7 +90,9 @@ function validReference(value, image) {
 
 // Build the wire body and the billing facts from the same validated input. Metadata is
 // opaque customer data on Manju, never an override for duration or reference usage.
-function videoRequest(input, files) {
+function videoRequest(ctx, input, files) {
+  const model = ctx.upstreamModel || ctx.model;
+  if (typeof model !== "string" || !model.trim() || /[\x00-\x1f\x7f]/.test(model)) throw new Error("Invalid Manju model ID");
   if (!isObject(input)) throw new Error("Video request must be a JSON object");
   if (input.callback_url !== undefined) throw new Error("Manju does not support callback_url");
   const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
@@ -105,7 +107,7 @@ function videoRequest(input, files) {
   if (!validSeconds(seconds)) throw new Error("Video duration must be an integer from 4 to 30 seconds");
 
   if (input.resolution !== undefined && !["720p", "720P"].includes(input.resolution))
-    throw new Error("Manju Seedance 2.5 supports only 720p");
+    throw new Error("This Manju video request requires 720p");
   let ratio = input.ratio === undefined ? input.aspect_ratio : input.ratio;
   if (input.size !== undefined && !["720p", "720P"].includes(input.size)) {
     const match = typeof input.size === "string" && /^(\d{3,4})x(\d{3,4})$/i.exec(input.size);
@@ -119,7 +121,7 @@ function videoRequest(input, files) {
   }
   if (ratio === undefined) ratio = "16:9";
   if (!RATIOS.includes(ratio) || (input.aspect_ratio !== undefined && input.aspect_ratio !== ratio)) throw new Error("Invalid or conflicting video ratio");
-  const body = { model: MODEL, prompt, seconds, ratio, resolution: "720p" };
+  const body = { model, prompt, seconds, ratio, resolution: "720p" };
   if (input.metadata !== undefined) {
     if (!isObject(input.metadata)) throw new Error("Metadata must be a JSON object");
     const json = JSON.stringify(input.metadata);
@@ -162,22 +164,17 @@ function authHeaders(ctx) {
   return { Authorization: "Bearer " + ctx.apiKey, Accept: "application/json" };
 }
 
-function submission(ctx) {
-  if (String(ctx.upstreamModel || ctx.model || ctx.requestBody?.model).toLowerCase() !== MODEL) throw new Error("Unsupported Manju model");
-  return videoRequest(ctx.requestBody, ctx.files);
-}
-
 export function buildSubmitRequest(ctx) {
   return {
     url: videosURL(ctx), method: "POST", noRetry: true,
     headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-    body: submission(ctx),
+    body: videoRequest(ctx, ctx.requestBody, ctx.files),
   };
 }
 
 export function extractUsage(ctx) {
   if (ctx.usagePurpose === "billing_ratios") return {};
-  const body = submission(ctx);
+  const body = videoRequest(ctx, ctx.requestBody, ctx.files);
   return {
     count: 1, seconds: body.seconds, resolution: body.resolution.toUpperCase(),
     input_images: body.reference_images?.length || 0,
@@ -280,11 +277,10 @@ export const protocols = {
   openai_video: {
     decodeRequest(ctx) {
       if (ctx.stream) throw new Error("Manju video generation is asynchronous");
-      if (String(ctx.upstreamModel || ctx.model).toLowerCase() !== MODEL) throw new Error("Unsupported Manju model");
       const multipart = ctx.body?.kind === "multipart";
       if (!multipart && ctx.body?.kind !== "json") throw new Error("JSON or multipart body required");
       const input = multipart ? multipartFields(ctx.body.fields || {}) : ctx.body.value;
-      const body = videoRequest(input, multipart ? ctx.body.files : []);
+      const body = videoRequest(ctx, input, multipart ? ctx.body.files : []);
       const action = REFERENCES.some(({ field }) => body[field]) ? "reference_to_video" : "text_to_video";
       // Keep the original fields only. The host passes file refs separately to both driver hooks.
       return { kind: "submit", model: ctx.model, action, requestBody: input };

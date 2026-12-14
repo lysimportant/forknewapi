@@ -882,6 +882,54 @@ func TestFetchTaskPluginZhiyingVideoModels(t *testing.T) {
 	}
 }
 
+func TestFetchTaskPluginManjuModelsPreservesUpstreamCatalog(t *testing.T) {
+	const key = "manju"
+	db := setupModelListControllerTestDB(t)
+	require.True(t, jsplugin.DefaultRegistry.Generation().FactoryKey(key))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "/v1/models", r.URL.Path)
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"seedance-2.5"},{"id":"Manju-Video-X"},{"id":"manju-video-x"},
+			{"id":"Studio-V3"},{"id":"Motion-Plus"},{"id":"deployment-42"}
+		]}`))
+	}))
+	defer server.Close()
+
+	checkCatalog := func(t *testing.T, response taskPluginDiscoveryResponse) {
+		t.Helper()
+		require.True(t, response.Success, response.Message)
+		assert.Equal(t, "upstream", response.Source)
+		assert.ElementsMatch(t, []string{
+			"seedance-2.5", "Manju-Video-X", "manju-video-x", "Studio-V3", "Motion-Plus", "deployment-42",
+		}, response.Data)
+		assert.Empty(t, response.UnsupportedModels)
+	}
+	t.Run("create preview", func(t *testing.T) {
+		checkCatalog(t, previewTaskPluginModels(t, map[string]any{
+			"type": constant.ChannelTypeTaskPlugin, "task_plugin_key": key,
+			"base_url": server.URL + "/v1", "key": "synthetic-preview",
+		}))
+	})
+	t.Run("saved channel", func(t *testing.T) {
+		channel := &model.Channel{
+			Type: constant.ChannelTypeTaskPlugin, Name: "Manju discovery", BaseURL: &server.URL,
+			Key: "synthetic-saved", Models: "seedance-2.5",
+		}
+		channel.SetSetting(dto.ChannelSettings{TaskPluginKey: key})
+		require.NoError(t, db.Create(channel).Error)
+		id := fmt.Sprint(channel.Id)
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Params = gin.Params{{Key: "id", Value: id}}
+		ctx.Request = httptest.NewRequest(http.MethodGet, "/api/channel/fetch_models/"+id, nil)
+		FetchUpstreamModels(ctx)
+		var response taskPluginDiscoveryResponse
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+		checkCatalog(t, response)
+	})
+}
+
 func TestFetchTaskPluginImage2ProModelsUsesUpstreamCatalog(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
