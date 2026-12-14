@@ -429,6 +429,17 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
   })
   const enumFields = getTaskEnumFields(props.usageSchema)
   const numberFields = getTaskDisplayNumberFields(props.usageSchema)
+  const videoUsageLabels =
+    props.isVideo && surcharge
+      ? new Map([
+          ['seconds', t('Generated video duration (s)')],
+          ['count', t('Generated video count')],
+          ['input_audios', t('Input audio count')],
+          ['input_images', t('Input image count')],
+          ['input_video_seconds', t('Input video duration (s)')],
+          ['input_videos', t('Input video count')],
+        ])
+      : undefined
   const freeAllowanceFields = numberFields.filter(
     ([field]) => field !== 'count'
   )
@@ -932,11 +943,13 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
                         aria-label={t('Usage field')}
                         options={numberFields.map(([field, definition]) => ({
                           value: field,
-                          label: taskPriceLabel(
-                            definition.description,
-                            field,
-                            i18n.language
-                          ),
+                          label:
+                            videoUsageLabels?.get(field) ??
+                            taskPriceLabel(
+                              definition.description,
+                              field,
+                              i18n.language
+                            ),
                         }))}
                         value={surcharge.field}
                         onValueChange={(value) =>

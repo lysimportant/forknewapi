@@ -403,7 +403,7 @@ it('restores a stored usage surcharge and removes it when disabled', async () =>
   expect(onChange).toHaveBeenLastCalledWith('tier("base", u("seconds") * 0.4)')
 })
 
-it('places seconds first in the video pricing matrix without altering saved expression values', () => {
+function renderVideoPricing() {
   const onBillingExprChange = vi.fn()
   render(
     <TaskUsagePricingEditor
@@ -415,12 +415,18 @@ it('places seconds first in the video pricing matrix without altering saved expr
           type: 'number',
           unit: 'count',
           unitLabel: { en: 'video', zh: '条' },
-          description: { en: 'Video generation unit price', zh: '视频生成单价' },
+          description: {
+            en: 'Video generation unit price',
+            zh: '视频生成单价',
+          },
         },
         seconds: {
           type: 'number',
           unit: 'second',
-          description: { en: 'Video generation unit price', zh: '视频生成单价' },
+          description: {
+            en: 'Video generation unit price',
+            zh: '视频生成单价',
+          },
         },
         resolution: {
           enum: ['480P', '720P', '768P', '1080P', '2K', '4K'],
@@ -454,7 +460,32 @@ it('places seconds first in the video pricing matrix without altering saved expr
       onRequestRuleExprChange={vi.fn()}
     />
   )
+  return onBillingExprChange
+}
 
+it('distinguishes video surcharge quantities and keeps the selected usage field', async () => {
+  const user = userEvent.setup()
+  const onChange = renderVideoPricing()
+  await user.click(screen.getByRole('switch', { name: 'Usage surcharge' }))
+  await user.click(screen.getByRole('combobox', { name: 'Usage field' }))
+  expect(screen.getAllByRole('option').map((item) => item.textContent)).toEqual(
+    [
+      'Generated video duration (s)',
+      'Generated video count',
+      'Input audio count',
+      'Input image count',
+      'Input video duration (s)',
+      'Input video count',
+    ]
+  )
+  await user.click(screen.getByRole('option', { name: 'Input video count' }))
+  expect(onChange).toHaveBeenLastCalledWith(
+    expect.stringContaining('u("input_videos") > 0 ? 2 : 1')
+  )
+})
+
+it('places seconds first in the video pricing matrix without altering saved expression values', () => {
+  const onBillingExprChange = renderVideoPricing()
   const table = screen.getByRole('table')
   const headers = within(table).getAllByRole('columnheader')
   expect(headers[0]).toHaveTextContent('Output video resolution')
