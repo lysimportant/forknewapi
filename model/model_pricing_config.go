@@ -325,6 +325,7 @@ func GetModelPricingSnapshot(names []string) (*ModelPricingSnapshot, error) {
 				expression := configuredExpr
 				if !overridden && entry.Effective["billing_setting.billing_mode"] == billing_setting.BillingModeTieredExpr {
 					expression, _ = entry.Effective["billing_setting.billing_expr"].(string)
+					expression = billing_setting.NormalizeInheritedTaskBillingExpr(key, expression)
 				}
 				validationSchema := taskPricingValidationSchema(generation, name, plugin)
 				compatibleExpr := billing_setting.NormalizeLegacyVideoTaskExpr(expression, validationSchema)

@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -120,13 +122,37 @@ func ResolveTaskBillingExpr(pluginKey, model, mappedModel string) (expression st
 	}
 	if GetBillingMode(model) == BillingModeTieredExpr {
 		expression, ok = GetBillingExpr(model)
-		return expression, false, ok
+		return NormalizeInheritedTaskBillingExpr(pluginKey, expression), false, ok
 	}
 	if mappedModel != "" && mappedModel != model && GetBillingMode(mappedModel) == BillingModeTieredExpr {
 		expression, ok = GetBillingExpr(mappedModel)
-		return expression, false, ok && strings.TrimSpace(expression) != ""
+		return NormalizeInheritedTaskBillingExpr(pluginKey, expression), false, ok && strings.TrimSpace(expression) != ""
 	}
 	return "", false, false
+}
+
+var fixedTaskRequestExpr = regexp.MustCompile(`^\s*tier\s*\(\s*"request"\s*,\s*fixed\s*\(\s*(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\s*\)\s*\)\s*$`)
+
+// NormalizeInheritedTaskBillingExpr preserves the model's per-request amount
+// for Midjourney Imagine, whose task usage always reports one image grid.
+// Plugin overrides must already use task billing semantics.
+func NormalizeInheritedTaskBillingExpr(pluginKey, expression string) string {
+	if pluginKey != "midjourney-image" {
+		return expression
+	}
+	_, body := billingexpr.ParseExprVersion(expression)
+	if !fixedTaskRequestExpr.MatchString(body) {
+		return expression
+	}
+	_, trace, err := billingexpr.RunExprWithRequest(expression, billingexpr.TokenParams{}, billingexpr.RequestInput{})
+	if err != nil || trace.FixedPrice == nil {
+		return expression
+	}
+	price := strconv.FormatFloat(*trace.FixedPrice, 'f', -1, 64)
+	if *trace.FixedPrice >= 1<<63 && !strings.Contains(price, ".") {
+		price += ".0" // Keep large whole prices within the expression parser's float grammar.
+	}
+	return `tier("request", u("image_count") * ` + price + `)`
 }
 
 // TaskExprCompatible checks the schema contract even for usage references in

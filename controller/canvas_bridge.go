@@ -350,11 +350,26 @@ func (candidate canvasCandidate) supports(name string, profile canvasProfile) bo
 func (candidate canvasCandidate) supportsTaskPluginImage(name string) bool {
 	if candidate.Plugin == nil || !slices.ContainsFunc(candidate.Plugin.Meta.Protocols, func(claim jsplugin.ProtocolClaim) bool {
 		return claim.Name == "openai_image"
-	}) ||
-		!slices.Contains(candidate.Plugin.Meta.Models, candidate.UpstreamModel) {
+	}) {
 		return false
 	}
-	if candidate.Channel.Type == constant.ChannelTypeTaskPlugin && candidate.Plugin.Meta.ModelRouting == "channel" {
+	meta := candidate.Plugin.Meta
+	channelRouted := candidate.Channel.Type == constant.ChannelTypeTaskPlugin && meta.ModelRouting == "channel"
+	if (!channelRouted || len(meta.Models) != 0) && !slices.Contains(meta.Models, candidate.UpstreamModel) {
+		return false
+	}
+	mediaType := model.TaskPluginModelType(candidate.Plugin, candidate.ChannelSetting, candidate.UpstreamModel)
+	if mediaType == "video" {
+		return false
+	}
+	if channelRouted {
+		// 动态混合插件需要明确的图片类型，避免把未标记的视频模型发布为图片。
+		discoversVideo := meta.ModelDiscovery != nil && slices.Contains(meta.ModelDiscovery.ModelTypes, "video")
+		if mediaType == "" && (discoversVideo || slices.ContainsFunc(meta.Protocols, func(claim jsplugin.ProtocolClaim) bool {
+			return claim.Name == "openai_video"
+		})) {
+			return false
+		}
 		if _, declared := candidate.Generation.CanonicalModel(name); declared {
 			return false
 		}

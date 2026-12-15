@@ -247,6 +247,88 @@ func TestCanvasCatalogProfilesFromAuthorizedCandidates(t *testing.T) {
 	}
 }
 
+func TestCanvasCatalogMidjourneyImage(t *testing.T) {
+	const modelName = "mj_imagine"
+	const imageEndpoint = `["image-generation"]`
+	const imageContract = "openai-images"
+	plugin, found := jsplugin.DefaultRegistry.Generation().Get("midjourney-image")
+	require.True(t, found)
+	require.Equal(t, "channel", plugin.Meta.ModelRouting)
+	require.Empty(t, plugin.Meta.Models)
+
+	for _, test := range []struct {
+		name, pluginKey, endpoints, mediaType string
+		otherOwner                            bool
+		contract, reason                      string
+	}{
+		{name: "explicit image endpoint", pluginKey: "midjourney-image", endpoints: imageEndpoint, contract: imageContract},
+		{name: "inferred image endpoint", pluginKey: "midjourney-image", contract: imageContract},
+		{name: "conflicting channel owner", pluginKey: "midjourney-image", endpoints: imageEndpoint, otherOwner: true, reason: "missing_profile"},
+		{name: "wrong channel plugin", pluginKey: "seedance-video", endpoints: imageEndpoint, reason: "missing_profile"},
+		{name: "unsupported video endpoint", pluginKey: "midjourney-image", endpoints: `["openai-video"]`, reason: "missing_profile"},
+		{name: "mixed plugin with unknown media", pluginKey: "globalstore", endpoints: imageEndpoint, reason: "missing_profile"},
+		{name: "mixed plugin with video model", pluginKey: "globalstore", endpoints: imageEndpoint, mediaType: "video", reason: "missing_profile"},
+		{name: "mixed plugin with image model", pluginKey: "globalstore", endpoints: imageEndpoint, mediaType: "image", contract: imageContract},
+		{name: "unpriced image model", pluginKey: "midjourney-image", contract: imageContract, reason: "missing_pricing"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			db := setupCanvasBridgeDB(t, "sqlite")
+			transport := blockCanvasEstimateNetwork(t)
+			channel := canvasFixtureChannel(t, db, "default", modelName)
+			settings := dto.ChannelSettings{TaskPluginKey: test.pluginKey}
+			if test.mediaType != "" {
+				settings.TaskPluginModelTypes = map[string]string{modelName: test.mediaType}
+			}
+			channel.SetSetting(settings)
+			require.NoError(t, db.Model(channel).Updates(map[string]any{
+				"type": constant.ChannelTypeTaskPlugin, "setting": *channel.Setting,
+			}).Error)
+			if test.otherOwner {
+				other := canvasFixtureChannel(t, db, "secret", modelName)
+				require.NoError(t, db.Model(other).Updates(map[string]any{
+					"type": constant.ChannelTypeTaskPlugin, "setting": `{"task_plugin_key":"seedance-video"}`,
+				}).Error)
+			}
+			if test.endpoints != "" {
+				require.NoError(t, db.Create(&model.Model{ModelName: modelName, Status: 1, Endpoints: test.endpoints}).Error)
+			}
+			if test.reason != "missing_pricing" {
+				price := `u("image_count") * 0.2`
+				if test.pluginKey != "midjourney-image" {
+					price = `u("count") * 0.2`
+				}
+				withTieredBillingConfig(t, map[string]string{modelName: "tiered_expr"},
+					map[string]string{modelName: price})
+			}
+			model.InitChannelCache()
+
+			router := gin.New()
+			router.Use(func(c *gin.Context) {
+				common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+				common.SetContextKey(c, constant.ContextKeyTokenGroup, "default")
+				c.Next()
+			})
+			router.GET("/v1/canvas/catalog", GetCanvasCatalog)
+			response := canvasBridgeRequest(t, router, http.MethodGet, "/v1/canvas/catalog", "", nil)
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			var catalog struct {
+				Models []canvasCatalogModel `json:"models"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &catalog))
+			require.Len(t, catalog.Models, 1)
+			item := catalog.Models[0]
+			assert.Equal(t, modelName, item.ID)
+			assert.Equal(t, test.contract, item.Contract)
+			assert.Equal(t, test.reason, item.UnavailableReason)
+			assert.Equal(t, test.reason == "", item.Available)
+			if test.contract == imageContract {
+				assert.Equal(t, "image", item.MediaType)
+			}
+			assert.Zero(t, transport.requests.Load())
+		})
+	}
+}
+
 // TestCanvasReferenceImagesRequirePublicURL 验证参考图传输声明只在全部候选都要求公网 URL 时发布。
 func TestCanvasReferenceImagesRequirePublicURL(t *testing.T) {
 	imageProfile := canvasProfile{MediaType: "image", Contract: "openai-images", Path: "/v1/images/generations"}

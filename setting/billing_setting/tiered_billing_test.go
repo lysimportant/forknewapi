@@ -13,6 +13,94 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestMidjourneyInheritedFixedTaskBilling(t *testing.T) {
+	const plugin = "midjourney-image"
+	schema := map[string]jsplugin.UsageFieldSchema{"image_count": {Type: "number", Unit: "count"}}
+	for _, tc := range []struct {
+		name       string
+		expression string
+		amount     float64
+	}{
+		{"decimal", `tier("request", fixed(0.012345))`, 0.012345},
+		{"zero", `tier("request", fixed(0))`, 0},
+		{"version and exponent", `v1:tier( "request", fixed(1.25e-3) )`, 0.00125},
+		{"large whole price", `tier("request", fixed(1e19))`, 1e19},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			expression := NormalizeInheritedTaskBillingExpr(plugin, tc.expression)
+			require.True(t, TaskExprCompatible(expression, schema))
+			require.NoError(t, SmokeTestTaskExpr(expression, schema))
+			cost, trace, err := billingexpr.RunExprWithRequest(expression, billingexpr.TokenParams{}, billingexpr.RequestInput{
+				Usage: map[string]any{"image_count": float64(1)},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tc.amount, cost)
+			assert.Equal(t, "request", trace.MatchedTier)
+			assert.Nil(t, trace.FixedPrice)
+			assert.Equal(t, tc.expression, NormalizeInheritedTaskBillingExpr("alibaba", tc.expression))
+		})
+	}
+
+	t.Run("other expression shapes remain untouched", func(t *testing.T) {
+		for _, expression := range []string{
+			`tier("request", fixed(-1))`,
+			`tier("request", fixed(1e303))`,
+			`tier("request", fixed("0.01"))`,
+			`tier("request", fixed(0.01 + 0.02))`,
+			`tier("request", fixed(0.01)`,
+			`tier("request", fixed(0.01)) * image_count`,
+			`len > 10 ? tier("request", fixed(0.01)) : tier("base", p * 2)`,
+			`tier("other", fixed(0.01))`,
+			`tier("base", u("image_count") * 0.01)`,
+		} {
+			assert.Equal(t, expression, NormalizeInheritedTaskBillingExpr(plugin, expression))
+		}
+	})
+}
+
+func TestResolveMidjourneyTaskBillingExprPrecedence(t *testing.T) {
+	const plugin, client, mapped = "midjourney-image", "mj-price-alias", "mj-price-target"
+	const clientPrice, mappedPrice = `tier("request", fixed(0.012))`, `tier("request", fixed(0.034))`
+	const clientTaskPrice, mappedTaskPrice = `tier("request", u("image_count") * 0.012)`, `tier("request", u("image_count") * 0.034)`
+	const clientOverride, mappedOverride = `tier("override", u("image_count") * 0.05)`, `tier("request", fixed(0.06))`
+	previous := billingSetting
+	t.Cleanup(func() { billingSetting = previous })
+	billingSetting = BillingSetting{
+		BillingMode:       map[string]string{mapped: BillingModeTieredExpr},
+		BillingExpr:       map[string]string{client: clientPrice, mapped: mappedPrice},
+		PluginBillingExpr: make(map[string]string),
+	}
+
+	expression, overridden, ok := ResolveTaskBillingExpr(plugin, client, mapped)
+	require.True(t, ok)
+	assert.False(t, overridden)
+	assert.Equal(t, mappedTaskPrice, expression)
+	expression, _, ok = ResolveTaskBillingExpr("alibaba", client, mapped)
+	require.True(t, ok)
+	assert.Equal(t, mappedPrice, expression)
+
+	billingSetting.BillingMode[client] = BillingModeTieredExpr
+	expression, overridden, ok = ResolveTaskBillingExpr(plugin, client, mapped)
+	require.True(t, ok)
+	assert.False(t, overridden)
+	assert.Equal(t, clientTaskPrice, expression)
+
+	billingSetting.PluginBillingExpr[PluginBillingExprKey(plugin, mapped)] = mappedOverride
+	expression, overridden, ok = ResolveTaskBillingExpr(plugin, client, mapped)
+	require.True(t, ok)
+	assert.True(t, overridden)
+	assert.Equal(t, mappedOverride, expression)
+	assert.False(t, TaskExprCompatible(expression, nil))
+
+	billingSetting.PluginBillingExpr[PluginBillingExprKey(plugin, client)] = clientOverride
+	expression, overridden, ok = ResolveTaskBillingExpr(plugin, client, mapped)
+	require.True(t, ok)
+	assert.True(t, overridden)
+	assert.Equal(t, clientOverride, expression)
+	assert.Equal(t, clientPrice, GetBillingExprCopy()[client])
+	assert.Equal(t, mappedPrice, GetBillingExprCopy()[mapped])
+}
+
 func TestSmokeTestTaskExprValidatesDeclaredUsageVectors(t *testing.T) {
 	videoSchema := map[string]jsplugin.UsageFieldSchema{
 		"seconds": {Type: "number", Unit: "second"},
