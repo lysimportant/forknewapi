@@ -171,6 +171,35 @@ func canvasReferenceImagesRequirePublicURL(name string, profile canvasProfile, c
 	return matched
 }
 
+// canvasMidjourneyAction 在全部支持候选均属于 midjourney-image 且动作一致时返回能力标识。
+func canvasMidjourneyAction(name string, profile canvasProfile, candidates []canvasCandidate) string {
+	if profile.MediaType != "image" {
+		return ""
+	}
+	action := ""
+	for _, candidate := range candidates {
+		if !candidate.supports(name, profile) {
+			continue
+		}
+		if candidate.Plugin == nil || candidate.Plugin.Meta.Key != "midjourney-image" {
+			return ""
+		}
+		candidateAction := "imagine"
+		switch strings.ToLower(strings.TrimSpace(candidate.UpstreamModel)) {
+		case "mj_upscale":
+			candidateAction = "upscale"
+		case "mj_variation":
+			candidateAction = "variation"
+		}
+		if action == "" {
+			action = candidateAction
+		} else if action != candidateAction {
+			return ""
+		}
+	}
+	return action
+}
+
 // canvasBridgeError 返回稳定错误码，避免将数据库、插件或价格表达式内容传给调用方。
 func canvasBridgeError(c *gin.Context, status int, code, message string) {
 	c.Header("Cache-Control", "no-store")
@@ -768,6 +797,9 @@ func GetCanvasCatalog(c *gin.Context) {
 			if profile.MediaType == "image" && canvasReferenceImagesRequirePublicURL(name, profile, candidates) {
 				// 声明参考图传输方式，画布据此签发公网 URL 并改用 JSON edits 提交。
 				item.Capabilities["referenceImages"] = "public-url"
+			}
+			if action := canvasMidjourneyAction(name, profile, candidates); action != "" {
+				item.Capabilities["midjourneyAction"] = action
 			}
 			item.Available = slices.ContainsFunc(candidates, func(candidate canvasCandidate) bool {
 				return candidate.supports(name, profile) && candidate.priced(name)

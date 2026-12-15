@@ -329,6 +329,79 @@ func TestCanvasCatalogMidjourneyImage(t *testing.T) {
 	}
 }
 
+func TestCanvasCatalogAndEstimateMidjourneyActions(t *testing.T) {
+	db := setupCanvasBridgeDB(t, "sqlite")
+	transport := blockCanvasEstimateNetwork(t)
+	mapping := `{"MJ放大":"mj_upscale","MJ变体":"mj_variation"}`
+	channel := canvasFixtureChannel(t, db, "default", "mj_imagine", "mj_upscale", "mj_variation", "MJ放大", "MJ变体")
+	settings := dto.ChannelSettings{TaskPluginKey: "midjourney-image"}
+	channel.SetSetting(settings)
+	require.NoError(t, db.Model(channel).Updates(map[string]any{
+		"type":          constant.ChannelTypeTaskPlugin,
+		"setting":       *channel.Setting,
+		"model_mapping": mapping,
+	}).Error)
+	withTieredBillingConfig(t, map[string]string{
+		"mj_imagine":   "tiered_expr",
+		"mj_upscale":   "tiered_expr",
+		"mj_variation": "tiered_expr",
+		"MJ放大":         "tiered_expr",
+		"MJ变体":         "tiered_expr",
+	}, map[string]string{
+		"mj_imagine":   `u("image_count") * 0.2`,
+		"mj_upscale":   `u("image_count") * 0.05`,
+		"mj_variation": `u("image_count") * 0.1`,
+		"MJ放大":         `u("image_count") * 0.05`,
+		"MJ变体":         `u("image_count") * 0.1`,
+	})
+	model.InitChannelCache()
+
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+		common.SetContextKey(c, constant.ContextKeyTokenGroup, "default")
+		c.Next()
+	})
+	router.GET("/v1/canvas/catalog", GetCanvasCatalog)
+	router.POST("/v1/canvas/estimate", EstimateCanvasPrice)
+
+	response := canvasBridgeRequest(t, router, http.MethodGet, "/v1/canvas/catalog", "", nil)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	var catalog struct {
+		Models []canvasCatalogModel `json:"models"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &catalog))
+	byID := make(map[string]canvasCatalogModel, len(catalog.Models))
+	for _, item := range catalog.Models {
+		byID[item.ID] = item
+	}
+	for id, wantAction := range map[string]string{
+		"mj_imagine":   "imagine",
+		"mj_upscale":   "upscale",
+		"mj_variation": "variation",
+		"MJ放大":         "upscale",
+		"MJ变体":         "variation",
+	} {
+		item, ok := byID[id]
+		require.True(t, ok, "missing model %s", id)
+		assert.True(t, item.Available, item.UnavailableReason)
+		assert.Equal(t, "image", item.MediaType)
+		assert.Equal(t, "openai-images", item.Contract)
+		assert.Equal(t, wantAction, item.Capabilities["midjourneyAction"])
+	}
+
+	for _, id := range []string{"mj_upscale", "mj_variation", "MJ放大", "MJ变体"} {
+		estResp := canvasBridgeRequest(t, router, http.MethodPost, "/v1/canvas/estimate", "", map[string]any{
+			"model":      id,
+			"contract":   "openai-images",
+			"parameters": map[string]any{},
+			"input_text": "",
+		})
+		require.Equal(t, http.StatusOK, estResp.Code, estResp.Body.String())
+	}
+	assert.Zero(t, transport.requests.Load())
+}
+
 // TestCanvasReferenceImagesRequirePublicURL 验证参考图传输声明只在全部候选都要求公网 URL 时发布。
 func TestCanvasReferenceImagesRequirePublicURL(t *testing.T) {
 	imageProfile := canvasProfile{MediaType: "image", Contract: "openai-images", Path: "/v1/images/generations"}
