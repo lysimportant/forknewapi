@@ -2,13 +2,21 @@ package plugins_test
 
 import (
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/plugins"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -31,19 +39,39 @@ func zhiyingCall(t *testing.T, plugin *jsplugin.LoadedPlugin, hook string, args 
 
 func zhiyingSubmitContext(t *testing.T, plugin *jsplugin.LoadedPlugin, model string, body map[string]any) map[string]any {
 	t.Helper()
+	return zhiyingMappedContext(t, plugin, model, model, body)
+}
+
+func zhiyingMappedContext(t *testing.T, plugin *jsplugin.LoadedPlugin, model, upstream string, body map[string]any) map[string]any {
+	t.Helper()
 	decoded, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
-		"model": model, "upstreamModel": model, "body": map[string]any{"kind": "json", "value": body},
+		"model": model, "upstreamModel": upstream, "body": map[string]any{"kind": "json", "value": body},
 	})
 	require.NoError(t, err)
 	var intent map[string]any
 	require.NoError(t, common.UnmarshalJsonStr(mustJSON(t, decoded), &intent))
 	require.Equal(t, "submit", intent["kind"])
 	assert.Equal(t, model, intent["model"])
+	assert.Equal(t, model, intent["requestBody"].(map[string]any)["model"])
 	return map[string]any{
-		"model": model, "upstreamModel": model, "baseUrl": plugin.Meta.BaseURL,
-		"apiKey": zhiyingFixtureKey, "publicTaskId": "public-" + strings.ReplaceAll(model, ".", "-"),
+		"model": model, "upstreamModel": upstream, "baseUrl": plugin.Meta.BaseURL,
+		"apiKey": zhiyingFixtureKey, "publicTaskId": "public-zhiying-task",
 		"requestBody": intent["requestBody"], "action": intent["action"], "usagePurpose": "facts",
 	}
+}
+
+type zhiyingCatalogTransport struct{ t *testing.T }
+
+func (tr zhiyingCatalogTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	assert.Equal(tr.t, http.MethodGet, req.Method)
+	assert.Equal(tr.t, "https://zhiying.invalid/v1/models", req.URL.String())
+	const catalog = `{"data":[
+		{"id":"Studio/Video.Next-V3","metadata":{"type":"video"}},
+		{"id":"studio/video.next-v3","metadata":{"type":"image"}},
+		{"id":"unadapted-model"},{"id":"ZY-4K"},{"id":"constructor"},{"id":"__proto__"},
+		{"id":"happywan-rush"},{"id":""},{"id":"ZY-4K"}
+	]}`
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(catalog))}, nil
 }
 
 func TestZhiyingVideo(t *testing.T) {
@@ -56,9 +84,51 @@ func TestZhiyingVideo(t *testing.T) {
 	assert.Equal(t, "智赢 AI 视频", plugin.Meta.Name)
 	assert.Equal(t, []jsplugin.ProtocolClaim{{Name: "openai_video"}}, plugin.Meta.Protocols)
 
+	t.Run("channel routing and unfiltered discovery", func(t *testing.T) {
+		assert.Empty(t, plugin.Meta.Models)
+		assert.Equal(t, "channel", plugin.Meta.ModelRouting)
+		require.NotNil(t, plugin.Meta.ModelDiscovery)
+		assert.Equal(t, "openai", plugin.Meta.ModelDiscovery.Protocol)
+		assert.Equal(t, "/v1/models", plugin.Meta.ModelDiscovery.Path)
+		assert.Nil(t, plugin.Meta.ModelDiscovery.ModelTypes)
+		binding, found := registry.Generation().LookupPluginEndpoint("POST", "/v1/videos", zhiyingKey)
+		require.True(t, found)
+		assert.Same(t, plugin, binding.Plugin)
+		_, claimed := registry.Generation().LookupEndpoint("POST", "/v1/videos", "happywan-rush")
+		assert.False(t, claimed)
+
+		// Exercise the real preview handler entirely in memory, including catalog filtering.
+		client, err := service.GetHttpClientWithProxy("")
+		require.NoError(t, err)
+		previous := client.Transport
+		t.Cleanup(func() { client.Transport = previous })
+		client.Transport = zhiyingCatalogTransport{t}
+		body := mustJSON(t, map[string]any{
+			"type": constant.ChannelTypeTaskPlugin, "task_plugin_key": zhiyingKey,
+			"base_url": "https://zhiying.invalid/v1", "key": zhiyingFixtureKey,
+		})
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/channel/fetch_models", strings.NewReader(body))
+		controller.FetchModels(ctx)
+		var result struct {
+			Success     bool     `json:"success"`
+			Source      string   `json:"source"`
+			Data        []string `json:"data"`
+			Unsupported []string `json:"unsupported_models"`
+		}
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &result))
+		require.True(t, result.Success)
+		assert.Equal(t, "upstream", result.Source)
+		assert.ElementsMatch(t, []string{"Studio/Video.Next-V3", "studio/video.next-v3", "unadapted-model", "ZY-4K", "constructor", "__proto__", "happywan-rush"}, result.Data)
+		assert.Equal(t, []string{}, result.Unsupported)
+	})
+
 	t.Run("usage schema", func(t *testing.T) {
 		schema := plugin.Meta.UsageSchema
 		require.Len(t, schema, 7)
+		assert.True(t, billing_setting.IsUnifiedVideoUsageSchema(schema))
+		assert.Empty(t, plugin.Meta.UsageProfiles)
 		for key, unit := range map[string]string{
 			"count": "count", "seconds": "second", "input_images": "count",
 			"input_videos": "count", "input_audios": "count", "input_video_seconds": "second",
@@ -68,6 +138,45 @@ func TestZhiyingVideo(t *testing.T) {
 			assert.Equal(t, unit, field.Unit, key)
 		}
 		assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, schema["resolution"].Enum)
+		var tiers []any
+		for _, example := range plugin.Meta.UsageExamples {
+			assert.Len(t, example.Facts, 7)
+			tiers = append(tiers, example.Facts["resolution"])
+		}
+		assert.ElementsMatch(t, schema["resolution"].Enum, tiers)
+	})
+
+	t.Run("channel IDs preserve case through submission and polling", func(t *testing.T) {
+		for _, id := range []string{"Studio/Video.Next-V3", "studio/video.next-v3", "unadapted-model", "ZY-4K", "constructor", "__proto__"} {
+			for _, tc := range []struct{ model, upstream string }{{id, ""}, {"My-Alias", id}} {
+				ctx := zhiyingMappedContext(t, plugin, tc.model, tc.upstream, map[string]any{
+					"model": tc.model, "prompt": zhiyingPrompt, "seconds": "12", "resolution": "1440p",
+					"metadata": map[string]any{"reference_videos": []any{"file_video_1234567890"}},
+				})
+				submit := zhiyingCall(t, plugin, "buildSubmitRequest", ctx)
+				assert.Equal(t, plugin.Meta.BaseURL+"/v1/generations", submit["url"])
+				assert.Equal(t, true, submit["noRetry"])
+				payload := submit["body"].(map[string]any)
+				assert.Equal(t, id, payload["model"])
+				assert.Equal(t, "2k", payload["resolution"])
+				assert.Equal(t, float64(12), payload["duration"])
+				assert.JSONEq(t, `{"count":1,"seconds":12,"resolution":"2K","input_images":0,"input_videos":1,"input_audios":0,"input_video_seconds":0}`,
+					mustJSON(t, zhiyingCall(t, plugin, "extractUsage", ctx)))
+				ctx["taskId"] = "task_123"
+				query := zhiyingCall(t, plugin, "buildQueryRequest", ctx)
+				assert.Equal(t, plugin.Meta.BaseURL+"/v1/generations/task_123", query["url"])
+			}
+		}
+	})
+
+	t.Run("late mapping uses the known model endpoint and default", func(t *testing.T) {
+		ctx := zhiyingMappedContext(t, plugin, "My-Alias", "", map[string]any{"model": "My-Alias", "prompt": zhiyingPrompt})
+		ctx["upstreamModel"] = "sd-2.5-fullblood-line1"
+		submit := zhiyingCall(t, plugin, "buildSubmitRequest", ctx)
+		assert.Equal(t, plugin.Meta.BaseURL+"/v1/sd25-line1/generations", submit["url"])
+		assert.Equal(t, ctx["upstreamModel"], submit["body"].(map[string]any)["model"])
+		assert.Equal(t, float64(30), submit["body"].(map[string]any)["duration"])
+		assert.Equal(t, float64(30), zhiyingCall(t, plugin, "extractUsage", ctx)["seconds"])
 	})
 
 	models := []struct {
@@ -88,14 +197,8 @@ func TestZhiyingVideo(t *testing.T) {
 		{"happywan-special", "/v1/happywan-special/generations", 45},
 		{"sd-2.5-fullblood-line2", "/v1/generations", 30},
 	}
-	require.Len(t, plugin.Meta.Models, len(models))
 	for _, tc := range models {
 		t.Run(tc.model, func(t *testing.T) {
-			assert.Contains(t, plugin.Meta.Models, tc.model)
-			binding, found := registry.Generation().LookupEndpoint("POST", "/v1/videos", tc.model)
-			require.True(t, found)
-			assert.Same(t, plugin, binding.Plugin)
-
 			body := map[string]any{"model": tc.model, "prompt": zhiyingPrompt}
 			if tc.model == "happywan-rush" {
 				body["generate_audio"] = false
@@ -203,6 +306,10 @@ func TestZhiyingVideo(t *testing.T) {
 			{"nonstandard muse duration", "muse", map[string]any{"seconds": 6}},
 			{"images only", "seedance-2.0-fast-discount", map[string]any{"reference_videos": fileIDs("video", 1)}},
 			{"combined limit", "seedance-2.0-official", map[string]any{"reference_images": fileIDs("image", 9), "reference_videos": fileIDs("video", 3), "reference_audios": fileIDs("audio", 1)}},
+			{"channel duration overflow", "NewModel", map[string]any{"metadata": map[string]any{"seconds": relaycommon.MaxTaskDurationSeconds + 1}}},
+			{"channel invalid output count", "NewModel", map[string]any{"n": 2}},
+			{"channel frame input", "NewModel", map[string]any{"first_frame": "file_image_1234567890"}},
+			{"blank model", "  ", map[string]any{}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				tc.body["model"] = tc.model
@@ -237,6 +344,8 @@ func TestZhiyingVideo(t *testing.T) {
 			{"numeric string", line2, map[string]any{"input_video_seconds": "8"}, nil},
 			{"valid alternate field", line2, map[string]any{"reference_video_seconds": 31, "input_video_seconds": 8}, float64(8)},
 			{"video references unsupported", "muse", map[string]any{"reference_video_seconds": 5}, nil},
+			{"channel input seconds", "Studio-V3", map[string]any{"input_seconds": 6.5}, 6.5},
+			{"channel invalid measurement", "Studio-V3", map[string]any{"input_seconds": relaycommon.MaxTaskDurationSeconds + 1}, nil},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				ctx := map[string]any{"model": tc.model}

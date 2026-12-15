@@ -18,22 +18,15 @@ func TestGrokVideoContracts(t *testing.T) {
 	registry := jsplugin.NewRegistry()
 	plugin, err := registry.RegisterFactory(source, jsplugin.Options{})
 	require.NoError(t, err)
-	for _, modelName := range []string{"grok-imagine-video-1.5", "grok-imagine-video-1.5.1", "grok-imagine-video"} {
-		for _, endpoint := range []string{"/v1/videos", "/v1/responses"} {
-			binding, found := registry.Generation().LookupEndpoint("POST", endpoint, modelName)
-			require.True(t, found, "%s 必须能从 %s 找到插件", modelName, endpoint)
-			assert.Same(t, plugin, binding.Plugin)
+	for _, endpoint := range []string{"/v1/videos", "/v1/responses"} {
+		binding, found := registry.Generation().LookupPluginEndpoint("POST", endpoint, "grok-video")
+		require.True(t, found)
+		assert.Same(t, plugin, binding.Plugin)
+		for _, id := range []string{"grok-imagine-video-1.5", "grok-imagine-video-1.5.1", "grok-imagine-video", "grok-imagine-video-1.5（按次）"} {
+			_, global := registry.Generation().LookupEndpoint("POST", endpoint, id)
+			assert.False(t, global, id)
 		}
 	}
-
-	t.Run("按次模型精确注册", func(t *testing.T) {
-		for _, endpoint := range []string{"/v1/videos", "/v1/responses"} {
-			binding, found := registry.Generation().LookupEndpoint("POST", endpoint, "grok-imagine-video-1.5（按次）")
-			if assert.True(t, found, "按次模型必须能从 %s 找到插件", endpoint) {
-				assert.Same(t, plugin, binding.Plugin)
-			}
-		}
-	})
 
 	// 测试表的期望值独立描述上游线协议及计费契约，不复制生产转换逻辑。
 	tests := []struct {

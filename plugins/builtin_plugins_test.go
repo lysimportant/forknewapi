@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var expectedKeys = []string{"alibaba", "doubao", "globalstore", "google", "grok-video", "hailuo", "image2pro-video", "jimeng", "kling", "klong-video-partner", "lingdong-video", "manju", "megaviews-video", "metaso-h3-video", "minimax-h3-video", "moon", "nskeven-video", "seedance-video", "shumai-h3-video", "sora", "sunoapi", "v6k-video", "vertex-ai", "vidu", "xai", "xdfd22-video", "yuanliu", "zhiyingai-video"}
+var expectedKeys = []string{"alibaba", "doubao", "globalstore", "google", "grok-video", "hailuo", "image2pro-video", "jimeng", "kling", "klong-video-partner", "lingdong-video", "manju", "megaviews-video", "metaso-h3-video", "midjourney-image", "minimax-h3-video", "moon", "nskeven-video", "seedance-video", "shumai-h3-video", "sora", "sunoapi", "v6k-video", "vertex-ai", "vidu", "xai", "xdfd22-video", "yuanliu", "zhiyingai-video"}
 
 // The built-in request processing plugins and the stage hooks each exports.
 var requestPluginHooks = map[string][]string{
@@ -149,6 +149,64 @@ func TestBuiltInVendorPluginsDeclareNativeRoutesAndLegacyChannelTypes(t *testing
 	}
 }
 
+// The channel form offers upstream fetch only when discovery is declared.
+// Native channel types have separate routing contracts. Metaso's native
+// MiniMax service has no verified model catalog at its generation base.
+func TestChannelTaskPluginDiscoveryContract(t *testing.T) {
+	for _, key := range expectedKeys {
+		t.Run(key, func(t *testing.T) {
+			plugin, ok := jsplugin.DefaultRegistry.Generation().Get(key)
+			require.True(t, ok)
+			meta := plugin.Meta
+			if len(meta.ChannelTypes) > 0 || key == "metaso-h3-video" {
+				return
+			}
+			require.NotNil(t, meta.ModelDiscovery, "missing upstream discovery")
+			assert.Equal(t, "channel", meta.ModelRouting)
+			assert.Empty(t, meta.Models)
+			if meta.ModelDiscovery.Protocol == "openai" {
+				assert.Empty(t, meta.ModelDiscovery.ModelTypes)
+			}
+		})
+	}
+}
+
+func TestChannelModelsPreserveExactUpstreamID(t *testing.T) {
+	for _, key := range []string{"midjourney-image", "grok-video", "minimax-h3-video", "shumai-h3-video"} {
+		t.Run(key, func(t *testing.T) {
+			plugin, ok := jsplugin.DefaultRegistry.Generation().Get(key)
+			require.True(t, ok)
+			for _, mapped := range []bool{false, true} {
+				const upstream = "Future-MiXeD-v3"
+				model := upstream
+				ctx := map[string]any{"baseUrl": "https://example.test", "apiKey": "fixture-only"}
+				if mapped {
+					model = "local-alias"
+					ctx["upstreamModel"] = upstream
+				}
+				ctx["model"] = model
+				protocol := "openai_video"
+				request := map[string]any{"model": model, "prompt": "a cloud", "seconds": 5}
+				if key == "midjourney-image" {
+					protocol = "openai_image"
+					ctx["operation"] = "generate"
+					delete(request, "seconds")
+				}
+				ctx["body"] = map[string]any{"kind": "json", "value": request}
+				decoded, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{protocol, "decodeRequest"}, ctx)
+				require.NoError(t, err)
+				intent := decoded.(map[string]any)
+				assert.Equal(t, model, intent["model"])
+				ctx["requestBody"] = intent["requestBody"]
+				ctx["action"] = intent["action"]
+				desc, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", ctx)
+				require.NoError(t, err)
+				assert.Equal(t, upstream, desc.(map[string]any)["body"].(map[string]any)["model"])
+			}
+		})
+	}
+}
+
 func TestBuiltInTaskPluginResponsesAndUsageContracts(t *testing.T) {
 	generation := jsplugin.DefaultRegistry.Generation()
 	require.NotNil(t, generation)
@@ -187,9 +245,14 @@ func TestBuiltInTaskPluginResponsesAndUsageContracts(t *testing.T) {
 					break
 				}
 			}
-			// globalstore 的图片模型已迁到 fork 的原生图片渠道（ChannelTypeGlobalStore），
-			// 任务插件只剩视频入口，因此与其它仅视频插件走同一条断言分支。
-			if key == "yuanliu" || key == "metaso-h3-video" || key == "seedance-video" || key == "globalstore" || key == "image2pro-video" || key == "lingdong-video" || key == "manju" || key == "megaviews-video" || key == "nskeven-video" || key == "v6k-video" || key == "xdfd22-video" || key == "klong-video-partner" || key == "zhiyingai-video" {
+			if key == "midjourney-image" {
+				assert.False(t, foundResponses)
+				for _, path := range []string{"/v1/images/generations", "/v1/images/edits"} {
+					binding, claimed := registry.Generation().LookupPluginEndpoint("POST", path, key)
+					require.True(t, claimed)
+					assert.Same(t, plugin, binding.Plugin)
+				}
+			} else if key == "yuanliu" || key == "metaso-h3-video" || key == "seedance-video" || key == "globalstore" || key == "image2pro-video" || key == "lingdong-video" || key == "manju" || key == "megaviews-video" || key == "nskeven-video" || key == "v6k-video" || key == "xdfd22-video" || key == "klong-video-partner" || key == "zhiyingai-video" {
 				assert.False(t, foundResponses, "仅视频插件未声明 Responses 协议，不应扩大入口")
 				if plugin.Meta.ModelRouting == "channel" {
 					binding, claimed := registry.Generation().LookupPluginEndpoint("POST", "/v1/videos", key)
@@ -263,7 +326,7 @@ func TestBuiltInResponsesDecodersEchoChannelMappedAlias(t *testing.T) {
 		"minimax-h3-video": {"model": "alias-under-test", "input": "a cat walking on the beach", "seconds": 6},
 	}
 	for _, key := range expectedKeys {
-		if key == "yuanliu" || key == "metaso-h3-video" || key == "seedance-video" || key == "globalstore" || key == "image2pro-video" || key == "lingdong-video" || key == "manju" || key == "megaviews-video" || key == "nskeven-video" || key == "v6k-video" || key == "xdfd22-video" || key == "klong-video-partner" || key == "zhiyingai-video" {
+		if key == "midjourney-image" || key == "yuanliu" || key == "metaso-h3-video" || key == "seedance-video" || key == "globalstore" || key == "image2pro-video" || key == "lingdong-video" || key == "manju" || key == "megaviews-video" || key == "nskeven-video" || key == "v6k-video" || key == "xdfd22-video" || key == "klong-video-partner" || key == "zhiyingai-video" {
 			continue
 		}
 		t.Run(key, func(t *testing.T) {
@@ -272,10 +335,16 @@ func TestBuiltInResponsesDecodersEchoChannelMappedAlias(t *testing.T) {
 			registry := jsplugin.NewRegistry()
 			plugin, registerErr := registry.RegisterFactory(source, jsplugin.Options{Key: key})
 			require.NoError(t, registerErr)
-			require.NotEmpty(t, plugin.Meta.Models)
-
 			alias := "alias-under-test"
-			upstreamModel := plugin.Meta.Models[0]
+			upstreamModel := map[string]string{
+				"grok-video": "grok-imagine-video-1.5", "minimax-h3-video": "minimax_h3-1080p",
+				"shumai-h3-video": "h3", "moon": "seedance-2-0-official",
+			}[key]
+			if plugin.Meta.ModelRouting != "channel" {
+				require.NotEmpty(t, plugin.Meta.Models)
+				upstreamModel = plugin.Meta.Models[0]
+			}
+			require.NotEmpty(t, upstreamModel)
 			body := map[string]any{"model": alias, "input": "a cat walking on the beach"}
 			if override, ok := bodyOverrides[key]; ok {
 				body = override

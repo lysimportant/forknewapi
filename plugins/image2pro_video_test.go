@@ -48,7 +48,7 @@ func image2ProSubmitContext(model string, body map[string]any) map[string]any {
 
 func TestImage2ProVideoPluginContract(t *testing.T) {
 	plugin := loadImage2ProVideoPlugin(t)
-	assert.Equal(t, []string{"Seedance2.0", "无限制-MAX-Video"}, plugin.Meta.Models)
+	assert.Empty(t, plugin.Meta.Models)
 	assert.Equal(t, "channel", plugin.Meta.ModelRouting)
 	assert.Equal(t, []jsplugin.ProtocolClaim{{Name: "openai_video"}}, plugin.Meta.Protocols)
 	require.NotNil(t, plugin.Meta.ModelDiscovery)
@@ -73,7 +73,7 @@ func TestImage2ProVideoPluginContract(t *testing.T) {
 	binding, found := registry.Generation().LookupPluginEndpoint("POST", "/v1/videos", "image2pro-video")
 	require.True(t, found)
 	assert.NotNil(t, binding)
-	for _, model := range plugin.Meta.Models {
+	for _, model := range []string{"Seedance2.0", "无限制-MAX-Video"} {
 		_, globallyBound := registry.Generation().LookupEndpoint("POST", "/v1/videos", model)
 		assert.False(t, globallyBound, model)
 	}

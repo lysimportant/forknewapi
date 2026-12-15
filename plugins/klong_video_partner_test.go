@@ -1,11 +1,19 @@
 package plugins_test
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/plugins"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -23,6 +31,11 @@ func klongCallObject(t *testing.T, plugin *jsplugin.LoadedPlugin, name string, a
 	t.Helper()
 	value, err := plugin.Engine.Call(t.Context(), name, args...)
 	require.NoError(t, err)
+	return klongObject(t, value)
+}
+
+func klongObject(t *testing.T, value any) map[string]any {
+	t.Helper()
 	encoded, err := common.Marshal(value)
 	require.NoError(t, err)
 	var out map[string]any
@@ -30,8 +43,122 @@ func klongCallObject(t *testing.T, plugin *jsplugin.LoadedPlugin, name string, a
 	return out
 }
 
+type klongCatalogTransport struct{ t *testing.T }
+
+func (transport klongCatalogTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	assert.Equal(transport.t, http.MethodGet, req.Method)
+	assert.Equal(transport.t, "https://klong.invalid/v1/models", req.URL.String())
+	const catalog = `{"data":[{"id":"Future-MiX","metadata":{"type":"video"}},{"id":"future-mix","metadata":{"type":"image"}},{"id":"Opaque-V2"},{"id":"happywan-fixed"},{"id":""},{"id":"Future-MiX"}]}`
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(catalog))}, nil
+}
+
+func TestKlongPartnerChannelDiscovery(t *testing.T) {
+	// Exercise the channel preview without opening a socket or persisting a channel.
+	registry := jsplugin.NewRegistry()
+	source, err := plugins.Source("klong-video-partner")
+	require.NoError(t, err)
+	plugin, err := registry.RegisterFactory(source, jsplugin.Options{Key: "klong-video-partner"})
+	require.NoError(t, err)
+	assert.Empty(t, plugin.Meta.Models)
+	assert.Equal(t, "channel", plugin.Meta.ModelRouting)
+	require.NotNil(t, plugin.Meta.ModelDiscovery)
+	assert.Equal(t, "openai", plugin.Meta.ModelDiscovery.Protocol)
+	assert.Equal(t, "/v1/models", plugin.Meta.ModelDiscovery.Path)
+	assert.Nil(t, plugin.Meta.ModelDiscovery.ModelTypes)
+	binding, ok := registry.Generation().LookupPluginEndpoint(http.MethodPost, "/v1/videos", plugin.Meta.Key)
+	require.True(t, ok)
+	assert.Same(t, plugin, binding.Plugin)
+
+	client, err := service.GetHttpClientWithProxy("")
+	require.NoError(t, err)
+	oldRegistry, oldTransport := jsplugin.DefaultRegistry, client.Transport
+	t.Cleanup(func() { jsplugin.DefaultRegistry, client.Transport = oldRegistry, oldTransport })
+	jsplugin.DefaultRegistry, client.Transport = registry, klongCatalogTransport{t}
+	body, err := common.Marshal(map[string]any{
+		"type": constant.ChannelTypeTaskPlugin, "task_plugin_key": plugin.Meta.Key,
+		"base_url": "https://klong.invalid/v1", "key": "fixture-only",
+	})
+	require.NoError(t, err)
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/channel/fetch_models", strings.NewReader(string(body)))
+	controller.FetchModels(ctx)
+	var response struct {
+		Success     bool     `json:"success"`
+		Source      string   `json:"source"`
+		Data        []string `json:"data"`
+		Unsupported []string `json:"unsupported_models"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	require.True(t, response.Success)
+	assert.Equal(t, "upstream", response.Source)
+	assert.Equal(t, []string{"Future-MiX", "future-mix", "Opaque-V2", "happywan-fixed"}, response.Data)
+	assert.Equal(t, []string{}, response.Unsupported)
+}
+
+func TestKlongPartnerExactUpstreamModel(t *testing.T) {
+	plugin := loadKlongPartnerPlugin(t)
+	for _, tc := range []struct{ model, mapped, want string }{
+		{"Future-MiX", "", "Future-MiX"},
+		{"Alias", "New-VidEO-X", "New-VidEO-X"},
+		{"Alias", "MiniMax-H3", "MiniMax-H3"},
+	} {
+		ctx := map[string]any{"operation": "create", "model": tc.model, "upstreamModel": tc.mapped,
+			"body": map[string]any{"kind": "json", "value": map[string]any{
+				"model": tc.model, "prompt": "sunrise", "duration": "6", "resolution": "1440p", "enable_audio": false,
+			}}}
+		value, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, ctx)
+		require.NoError(t, err)
+		intent := klongObject(t, value)
+		assert.Equal(t, tc.model, intent["model"])
+		ctx["requestBody"] = intent["requestBody"]
+		ctx["apiKey"] = "fixture-only"
+		ctx["baseUrl"] = "https://klong.invalid/v1"
+		request := klongCallObject(t, plugin, "buildSubmitRequest", ctx)
+		assert.Equal(t, "https://klong.invalid/v1/videos", request["url"])
+		assert.Equal(t, map[string]any{"model": tc.want, "prompt": "sunrise", "duration": "6", "seconds": float64(6), "resolution": "1440p", "enable_audio": false}, request["body"])
+		usage := klongCallObject(t, plugin, "extractUsage", ctx)
+		assert.Equal(t, "2K", usage["resolution"])
+		assert.Equal(t, float64(6), usage["seconds"])
+	}
+	for _, tc := range []struct {
+		model   string
+		seconds int
+	}{
+		{"MiniMax-H3", 2}, {"Future-MiX", 3601},
+	} {
+		_, err := plugin.Engine.Call(t.Context(), "extractUsage", map[string]any{"model": "alias", "upstreamModel": tc.model, "requestBody": map[string]any{"seconds": tc.seconds}})
+		require.ErrorContains(t, err, "seconds must be between")
+	}
+}
+
+func TestKlongChannelBillingFallback(t *testing.T) {
+	plugin := loadKlongPartnerPlugin(t)
+	ctx := map[string]any{"model": "Alias", "upstreamModel": "Future-MiX", "requestBody": map[string]any{
+		"seconds": 7, "resolution": "1088p", "first_frame": "start", "last_frame": "end",
+		"references": []any{
+			map[string]any{"type": "image", "role": "first_frame"},
+			map[string]any{"type": "audio", "role": "control_audio"},
+			map[string]any{"type": "video", "duration": 4},
+		},
+	}}
+	facts := klongCallObject(t, plugin, "extractUsage", ctx)
+	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(7), "resolution": "1080P", "input_images": float64(0), "input_audios": float64(0), "input_videos": float64(1), "input_video_seconds": float64(4)}, facts)
+	submit := klongCallObject(t, plugin, "parseSubmitResponse", ctx, map[string]any{"body": map[string]any{"id": "job"}})
+	task := map[string]any{"state": submit["state"]}
+	success := map[string]any{"status": "SUCCESS"}
+	invalid := map[string]any{"resolution": "invalid", "usage": map[string]any{"seconds": 3601, "input_video_seconds": 3601, "input_videos": 129}}
+	assert.Equal(t, facts, klongCallObject(t, plugin, "extractUsageOnComplete", task, success, invalid))
+	final := map[string]any{"usage": map[string]any{"resolution": "2160p", "seconds": 8, "input_seconds": 3}}
+	completed := klongCallObject(t, plugin, "extractUsageOnComplete", task, success, final)
+	assert.Equal(t, "4K", completed["resolution"])
+	assert.Equal(t, float64(8), completed["seconds"])
+	assert.Equal(t, float64(3), completed["input_video_seconds"])
+}
+
 func TestKlongPartnerPluginUnifiedSchemaAndBilling(t *testing.T) {
 	plugin := loadKlongPartnerPlugin(t)
+	require.Len(t, plugin.Meta.UsageSchema, 7)
 	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
 	assert.Equal(t, "条", plugin.Meta.UsageSchema["count"].UnitLabel["zh"])
 	assert.Equal(t, "张", plugin.Meta.UsageSchema["input_images"].UnitLabel["zh"])

@@ -18,8 +18,14 @@ const BUDGET_MODELS = BUDGET_PER_REQUEST_MODELS.concat(BUDGET_PER_SECOND_MODELS)
 const H3_MODEL = "minimax-h3";
 /** Moon 按秒与分辨率计费的 Grok 模型，不能套用其他渠道的模型 ID。 */
 const GROK_MODEL = "grok-v1.5-video";
-/** 当前接入的完整模型 ID；渠道别名由宿主映射到这些上游 ID。 */
-const MODELS = WAN_MODELS.concat(TOKEN_MODELS, PT_MODELS, BUDGET_MODELS, [H3_MODEL, GROK_MODEL]);
+/** 新发现的模型只使用通用视频字段，不推断所属系列或允许未校验的计费参数。 */
+const VIDEO_FIELDS = [
+  "model", "prompt", "duration", "seconds", "size", "resolution", "ratio", "aspect_ratio",
+  "input_reference", "reference_images", "reference_videos", "reference_audios",
+];
+// 与 pluginkit.MaxUsageSeconds / MaxUsageCount 保持一致。
+const MAX_SECONDS = 3600;
+const MAX_COUNT = 128;
 
 /** Grok 精确尺寸同时约束分辨率和比例，不能仅按短边推断。 */
 const GROK_SIZES = {
@@ -250,19 +256,23 @@ export const meta = {
   icon: "text:Moon",
   baseUrl: "https://moon.sixai.cc",
   description: {
-    en: "Moon video generation for Wan, Seedance, ArtsDance, PT, budget, MiniMax H3, and Grok models",
-    zh: "Moon Wan、Seedance、ArtsDance、官转、底价、MiniMax H3 与 Grok 视频生成",
+    en: "Moon video generation with channel-selected models",
+    zh: "使用渠道所选模型生成 Moon 视频",
   },
   version: "1.7.0",
   author: { name: "QuantumNous" },
-  models: MODELS,
+  models: [],
+  modelRouting: "channel",
   modelDiscovery: { protocol: "openai", path: "/v1/models" },
   fetchMode: "per_task",
   requiredCapabilities: ["task-submit-no-retry@1"],
   usageSchema: USAGE_SCHEMA,
   usageExamples: [
+    { label: "5s · 480P", facts: { count: 1, seconds: 5, resolution: "480P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
     { label: "5s · 720P", facts: { count: 1, seconds: 5, resolution: "720P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+    { label: "5s · 768P", facts: { count: 1, seconds: 5, resolution: "768P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
     { label: "5s · 1080P", facts: { count: 1, seconds: 5, resolution: "1080P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
+    { label: "5s · 2K", facts: { count: 1, seconds: 5, resolution: "2K", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
     { label: "5s · 4K", facts: { count: 1, seconds: 5, resolution: "4K", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
     {
       label: "2.0 · 5s · 720P · 1 image · 1 video",
@@ -377,8 +387,11 @@ function normalizeDuration(req, model) {
     if (duration < 5 || duration > max) throw new Error("Moon PT duration must be an integer between 5 and " + max);
   } else if (isBudget(model)) {
     if (duration < 4 || duration > 30) throw new Error("Moon budget duration must be an integer between 4 and 30");
-  } else if (duration !== -1 && (duration < 4 || duration > (model === "seedance-2-5-official" ? 30 : 15))) {
-    throw new Error("duration is outside the documented Moon Seedance range");
+  } else if (isTokenModel(model)) {
+    if (duration !== -1 && (duration < 4 || duration > (model === "seedance-2-5-official" ? 30 : 15)))
+      throw new Error("duration is outside the documented Moon Seedance range");
+  } else if (duration < 1 || duration > MAX_SECONDS) {
+    throw new Error("duration must be between 1 and " + MAX_SECONDS);
   }
   return duration;
 }
@@ -971,15 +984,45 @@ function validateGrokRequest(req, model) {
   };
 }
 
-/** 按模型系列选择独立请求合同。 */
+/** 渠道新模型使用 Moon 通用视频参数，显式给出默认值以确保预扣和发送一致。 */
+function validateChannelVideo(req, model) {
+  validateTopLevelFields(req, VIDEO_FIELDS, false);
+  if (!trimmed(req.prompt)) throw new Error("prompt must be a non-empty string");
+  if (/--(?:duration|resolution)\b/i.test(req.prompt)) throw new Error("inline duration and resolution overrides are not supported");
+  const duration = normalizeDuration(req, model);
+  const size = trimmed(req.size).toLowerCase();
+  const sizeResolution = Object.prototype.hasOwnProperty.call(GROK_SIZES, size) ? GROK_SIZES[size].resolution : size;
+  const resolution = req.resolution === undefined ? (sizeResolution || "720p") : trimmed(req.resolution).toLowerCase();
+  if (!USAGE_SCHEMA.resolution.enum.includes(resolution.toUpperCase())) throw new Error("unsupported Moon video resolution");
+  if (req.size !== undefined && sizeResolution !== resolution) throw new Error("invalid or conflicting size");
+  if (req.ratio !== undefined || req.aspect_ratio !== undefined) normalizeRatio(req, model);
+  if (req.input_reference !== undefined && (!isHTTPURL(req.input_reference) || req.reference_images !== undefined))
+    throw new Error("input_reference must be an HTTP(S) URL without reference_images");
+  const images = validateWanReferenceList(req.reference_images, "reference_images", MAX_COUNT);
+  const videos = validateWanReferenceList(req.reference_videos, "reference_videos", MAX_COUNT);
+  const audios = validateWanReferenceList(req.reference_audios, "reference_audios", MAX_COUNT);
+  return {
+    generic: true,
+    duration,
+    resolution,
+    imageCount: req.input_reference !== undefined ? 1 : (req.reference_images || []).filter((image) => image.role === undefined).length,
+    videoCount: videos.count,
+    referenceVideoSeconds: videos.videoSeconds,
+    audioCount: audios.count,
+    hasReference: req.input_reference !== undefined || images.count + videos.count + audios.count > 0,
+  };
+}
+
+/** 按映射后的精确 ID 选择协议，未识别的 ID 走通用视频合同。 */
 function validateKnownFields(req, model, allowAutoDuration = false) {
+  if (!model) throw new Error("Moon model is required");
   if (isWan(model)) return validateWanRequest(req, model);
   if (isTokenModel(model)) return validateTokenRequest(req, model, allowAutoDuration);
   if (isPT(model)) return validatePTRequest(req, model);
   if (isBudget(model)) return validateBudgetRequest(req, model);
   if (isH3(model)) return validateH3Request(req, model);
   if (isGrok(model)) return validateGrokRequest(req, model);
-  throw new Error("unsupported Moon model");
+  return validateChannelVideo(req, model);
 }
 
 /** 解析 Canvas 内容数组并保留文本与 URL 素材的明确角色。 */
@@ -1203,6 +1246,23 @@ function normalizeCanvasTextVideoRequest(source, model, clientModel) {
     return request;
   }
 
+  if (!isH3(model)) {
+    for (const key of Object.keys(metadata)) {
+      if (!["content", "resolution", "ratio"].includes(key)) throw new Error("unsupported Moon metadata field: " + key);
+      if (key === "content") continue;
+      if (request[key] !== undefined && request[key] !== metadata[key]) throw new Error(key + " conflicts with metadata");
+      request[key] = metadata[key];
+    }
+    if (metadata.content !== undefined) {
+      const parsed = canvasContent(metadata.content, "video");
+      if (request.prompt !== undefined && trimmed(request.prompt) !== trimmed(parsed.text)) throw new Error("prompt conflicts with metadata.content");
+      if (parsed.images.length || parsed.videos.length || parsed.audios.length || parsed.firstFrame || parsed.lastFrame)
+        throw new Error("use top-level references for Moon channel video models");
+      request.prompt = parsed.text;
+    }
+    delete request.metadata;
+    return request;
+  }
   for (const key of Object.keys(metadata))
     if (!["content", "resolution", "ratio"].includes(key)) throw new Error("unsupported Moon MiniMax H3 metadata field: " + key);
   if (
@@ -1289,6 +1349,12 @@ function normalizeDecodedRequest(request, facts) {
 function normalizeRequest(req, model, facts) {
   const values = Object.assign({}, req || {});
   values.model = model;
+  if (facts.generic) {
+    if (values.seconds !== undefined) values.seconds = facts.duration;
+    if (values.duration !== undefined || values.seconds === undefined) values.duration = facts.duration;
+    if (values.resolution !== undefined || values.size === undefined) values.resolution = facts.resolution;
+    return values;
+  }
   if (isPT(model) || isBudget(model)) {
     delete values.size;
     delete values.aspect_ratio;
@@ -1395,7 +1461,7 @@ function requestFromResponses(ctx) {
   if (!source || typeof source !== "object" || Array.isArray(source)) throw new Error("request body must be an object");
   const model = trimmed(ctx.model || source.model);
   const upstreamModel = trimmed(ctx.upstreamModel || model);
-  if (!MODELS.includes(upstreamModel)) throw new Error("unsupported Moon model");
+  if (!model || !upstreamModel) throw new Error("Moon model is required");
   const fields = isWan(upstreamModel)
     ? WAN_FIELDS
     : isTokenModel(upstreamModel)
@@ -1406,7 +1472,7 @@ function requestFromResponses(ctx) {
           ? BUDGET_FIELDS
           : isGrok(upstreamModel)
             ? GROK_FIELDS
-            : H3_FIELDS;
+            : isH3(upstreamModel) ? H3_FIELDS : VIDEO_FIELDS;
   for (const key of Object.keys(source)) {
     if (!fields.includes(key) && !["input", "stream", "background"].includes(key)) throw new Error("unsupported Moon Responses field: " + key);
   }
@@ -1419,9 +1485,9 @@ function requestFromResponses(ctx) {
   if (input.prompt) request.prompt = input.prompt;
   for (const key of fields) if (key !== "model" && key !== "input" && source[key] !== undefined) request[key] = source[key];
   if (input.images.length) {
-    const imageField = isWan(upstreamModel) || isPT(upstreamModel) || isGrok(upstreamModel) ? "reference_images" : "images";
+    const imageField = isWan(upstreamModel) || isPT(upstreamModel) || isGrok(upstreamModel) || fields === VIDEO_FIELDS ? "reference_images" : "images";
     if (request[imageField] !== undefined && !Array.isArray(request[imageField])) throw new Error(imageField + " must be an array");
-    const images = isWan(upstreamModel)
+    const images = isWan(upstreamModel) || fields === VIDEO_FIELDS
       ? input.images.map((url) => ({ url: url }))
       : isTokenModel(upstreamModel) || isGrok(upstreamModel)
         ? input.images.map((url) => ({ url: url, role: "reference_image" }))
@@ -1473,7 +1539,6 @@ function artifactURL(data) {
 export function buildSubmitRequest(ctx) {
   const request = ctx.requestBody || {};
   const model = modelName(ctx, request);
-  if (!MODELS.includes(model)) throw new Error("unsupported Moon model");
   const facts = validateKnownFields(request, model, true);
   const normalized = normalizeRequest(request, model, facts);
   let bodyBytes = 0;
@@ -1515,7 +1580,7 @@ export function parseSubmitResponse(_ctx, response) {
 export function extractUsage(ctx) {
   const request = ctx.requestBody || {};
   const model = modelName(ctx, request);
-  if (!MODELS.includes(model)) throw new Error("unsupported Moon model");
+  if (!model) throw new Error("Moon model is required");
   if (ctx.usagePurpose === "billing_ratios") return null;
   const facts = validateKnownFields(request, model, true);
   const maxTokenSeconds = model === "seedance-2-5-official" ? 30 : 15;
@@ -1552,7 +1617,18 @@ export function extractUsageOnComplete(task, result, body) {
   const source = taskPayload(body);
   const model = modelName(task, source);
   if (isH3(model)) return actualH3Usage(source);
-  if (!isTokenModel(model)) return null;
+  if (!model || isWan(model) || isPT(model) || isBudget(model) || isGrok(model)) return null;
+  if (!isTokenModel(model)) {
+    const usage = source.usage || {};
+    const facts = {};
+    const seconds = usage.seconds ?? source.seconds ?? source.duration;
+    if (Number.isInteger(seconds) && seconds > 0 && seconds <= MAX_SECONDS) facts.seconds = seconds;
+    const inputSeconds = usage.input_video_seconds ?? usage.reference_video_seconds ?? usage.input_seconds;
+    if (Number.isFinite(inputSeconds) && inputSeconds > 0 && inputSeconds <= MAX_SECONDS) facts.input_video_seconds = inputSeconds;
+    const resolution = trimmed(usage.resolution || source.resolution).toUpperCase();
+    if (USAGE_SCHEMA.resolution.enum.includes(resolution)) facts.resolution = resolution;
+    return Object.keys(facts).length ? facts : null;
+  }
   const maxSeconds = model === "seedance-2-5-official" ? 30 : 15;
   const rawDuration = source.seconds !== undefined ? source.seconds : source.duration;
   if (typeof rawDuration === "number" && Number.isInteger(rawDuration) && rawDuration >= 1 && rawDuration <= maxSeconds) {
@@ -1656,7 +1732,7 @@ export const protocols = {
       if (!source || typeof source !== "object" || Array.isArray(source)) throw new Error("request body must be an object");
       const model = trimmed(ctx.model || source.model);
       const upstreamModel = trimmed(ctx.upstreamModel || model);
-      if (!MODELS.includes(upstreamModel)) throw new Error("unsupported Moon model");
+      if (!model || !upstreamModel) throw new Error("Moon model is required");
       const request = normalizeCanvasTextVideoRequest(source, upstreamModel, model);
       const facts = validateKnownFields(request, upstreamModel);
       return {

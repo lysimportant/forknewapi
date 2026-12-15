@@ -21,7 +21,7 @@ func TestShumaiH3VideoContract(t *testing.T) {
 	require.NotNil(t, plugin.Meta.ModelDiscovery)
 	assert.Equal(t, "openai", plugin.Meta.ModelDiscovery.Protocol)
 	assert.Equal(t, "/v1/models", plugin.Meta.ModelDiscovery.Path)
-	assert.Equal(t, []string{"h3"}, plugin.Meta.Models)
+	assert.Empty(t, plugin.Meta.Models)
 
 	decoded, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
 		"model":         "h3",

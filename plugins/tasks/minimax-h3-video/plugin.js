@@ -8,9 +8,11 @@ export const meta = {
     en: "Third-party OpenAI-compatible MiniMax H3 video generation, billed by seconds and model resolution. Not the native MiniMax API.",
     zh: "第三方 OpenAI 视频兼容 MiniMax H3，按秒和模型清晰度计费；不是 MiniMax 官方原生接口。",
   },
-  version: "1.0.0",
+  version: "1.1.0",
   author: { name: "lysimportant/forknewapi" },
-  models: ["minimax_h3-1080p", "minimax_h3-2K", "minimax_h3-768p"],
+  models: [],
+  modelRouting: "channel",
+  modelDiscovery: { protocol: "openai", path: "/v1/models" },
   fetchMode: "per_task",
   protocols: ["openai_video", { name: "openai_responses", supports: ["stream", "sync", "background"] }],
   usageSchema: {
@@ -115,18 +117,21 @@ function validateRequest(req, model) {
 function resolutionFact(req, model) {
   const resolutions = { "minimax_h3-1080p": "1080P", "minimax_h3-2K": "2K", "minimax_h3-768p": "768P" };
   const modelName = model || req.model;
-  if (!Object.prototype.hasOwnProperty.call(resolutions, modelName)) throw new Error("unsupported MiniMax H3 compatible model");
-  const expected = resolutions[modelName];
+  if (typeof modelName !== "string" || !modelName.trim()) throw new Error("model is required");
+  // 新 ID 只从显式清晰度推导计费事实，未提供时不猜档位。
+  let expected = Object.prototype.hasOwnProperty.call(resolutions, modelName) ? resolutions[modelName] : undefined;
   for (const key of ["resolution", "size"]) {
     if (req[key] === undefined) continue;
     if (typeof req[key] !== "string") throw new Error(key + " must be a resolution label or pixel dimensions");
     const value = req[key].toUpperCase();
     let actual = value;
-    if (!["768P", "1080P", "2K"].includes(value)) {
+    if (!meta.usageSchema.resolution.enum.includes(value)) {
       const dimensions = /^(\d{1,4})X(\d{1,4})$/.exec(value);
       const shortSide = dimensions ? Math.min(Number(dimensions[1]), Number(dimensions[2])) : 0;
-      actual = { 768: "768P", 1080: "1080P", 1440: "2K" }[shortSide];
+      actual = { 480: "480P", 720: "720P", 768: "768P", 1080: "1080P", 1440: "2K", 2160: "4K" }[shortSide];
     }
+    if (!actual) throw new Error("invalid " + key);
+    if (!expected) expected = actual;
     if (actual !== expected) throw new Error(key + " conflicts with model resolution " + expected);
   }
   return expected;
@@ -136,7 +141,7 @@ export function buildSubmitRequest(ctx) {
   if (ctx.action && !["text_to_video", "image_to_video"].includes(ctx.action)) throw new Error("unsupported video action");
   const req = ctx.requestBody;
   validateRequest(req, ctx.upstreamModel || ctx.model);
-  const body = Object.assign({}, req, { model: ctx.upstreamModel });
+  const body = Object.assign({}, req, { model: ctx.upstreamModel || ctx.model });
   const headers = { Authorization: "Bearer " + ctx.apiKey };
   const descriptor = { url: apiBase(ctx) + "/videos", method: "POST", headers };
   if ((ctx.files || []).length) {
@@ -170,15 +175,17 @@ export function extractUsage(ctx) {
   if (ctx.usagePurpose === "billing_ratios") return {};
   const req = ctx.requestBody;
   const inputImages = (ctx.files && ctx.files.length) ? ctx.files.length : (req.input_reference || req.image ? 1 : 0);
-  return {
+  const usage = {
     count: 1,
     seconds: Number(req.seconds === undefined ? req.duration : req.seconds),
-    resolution: resolutionFact(req, ctx.upstreamModel || ctx.model),
     input_images: inputImages,
     input_videos: 0,
     input_video_seconds: 0,
     input_audios: 0,
   };
+  const resolution = resolutionFact(req, ctx.upstreamModel || ctx.model);
+  if (resolution) usage.resolution = resolution;
+  return usage;
 }
 
 /** 成功时按上游明确提供的有效秒数结算；缺失时保留预扣秒数，模型清晰度不变，错误秒数显式报错。 */

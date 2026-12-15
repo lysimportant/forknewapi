@@ -8,11 +8,12 @@ export const meta = {
     en: "SUB MiniMax H3 unified video generation with text, frame, reference, audio, and lip-sync modes",
     zh: "SUB MiniMax H3 统一视频生成，支持文生、首尾帧、多图参考、多图音频和口型同步",
   },
-  version: "1.1.0",
+  version: "1.2.0",
   author: { name: "QuantumNous" },
   website: "https://shumai.siphot.com",
   baseUrl: "https://shumai.siphot.com",
-  models: ["h3"],
+  models: [],
+  modelRouting: "channel",
   modelDiscovery: { protocol: "openai", path: "/v1/models" },
   fetchMode: "per_task",
   requiredCapabilities: ["task-submit-no-retry@1"],
@@ -238,7 +239,7 @@ function seedValue(request) {
 /** 生成并校验 SUB 统一入口请求及其计费事实。 */
 function normalizeRequest(request, model) {
   if (!request || typeof request !== "object" || Array.isArray(request)) throw new Error("request body must be an object");
-  if (model !== MODEL) throw new Error("unsupported H3 model");
+  if (typeof model !== "string" || !model.trim()) throw new Error("model is required");
   const mode = normalizeMode(request);
   const limit = MODE_LIMITS[mode];
   const duration = durationValue(request, mode);
@@ -261,7 +262,7 @@ function normalizeRequest(request, model) {
 /** 把请求体转换为 SUB 允许的白名单字段，避免 metadata 绕过计费校验。 */
 function upstreamBody(request, model) {
   const facts = normalizeRequest(request, model);
-  const body = { model: MODEL, mode: facts.mode, duration: facts.duration, resolution: facts.resolution };
+  const body = { model, mode: facts.mode, duration: facts.duration, resolution: facts.resolution };
   if (facts.prompt && facts.mode !== "lipsync") body.prompt = facts.prompt;
   if (facts.images.length) body.images = facts.images;
   if (facts.audios.length) body.audios = facts.audios;

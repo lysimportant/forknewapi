@@ -854,31 +854,31 @@ func TestFetchTaskPluginModelsCreatePreviewFiltersCatalogAndJoinsBasePath(t *tes
 	}
 }
 
-func TestFetchTaskPluginZhiyingVideoModels(t *testing.T) {
-	const key = "zhiyingai-video"
+func TestChannelPluginDiscoveryOnCreateAndEdit(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, http.MethodGet, r.Method)
-		assert.Equal(t, "/v1/models", r.URL.Path)
-		_, _ = w.Write([]byte(`{"data":[{"id":"happywan-rush"},{"id":"unadapted-model"}]}`))
-	}))
-	defer server.Close()
-	channel := &model.Channel{
-		Type: constant.ChannelTypeTaskPlugin, Name: "Zhiying discovery", Key: "synthetic-zhiying",
-		BaseURL: &server.URL, Models: "sd-2.5-fullblood-line1",
-	}
-	channel.SetSetting(dto.ChannelSettings{TaskPluginKey: key})
-	require.NoError(t, db.Create(channel).Error)
-
-	for _, request := range []map[string]any{
-		{"type": channel.Type, "task_plugin_key": key, "base_url": server.URL + "/v1", "key": channel.Key},
-		{"type": channel.Type, "task_plugin_key": key, "base_url": server.URL, "channel_id": channel.Id},
-	} {
-		response := previewTaskPluginModels(t, request)
-		require.True(t, response.Success, response.Message)
-		assert.Equal(t, "upstream", response.Source)
-		assert.Equal(t, []string{"happywan-rush"}, response.Data)
-		assert.Equal(t, []string{"unadapted-model"}, response.UnsupportedModels)
+	for _, key := range []string{"zhiyingai-video", "klong-video-partner", "midjourney-image", "moon", "grok-video", "minimax-h3-video", "shumai-h3-video", "image2pro-video", "manju", "lingdong-video", "megaviews-video", "nskeven-video", "seedance-video", "v6k-video", "xdfd22-video"} {
+		t.Run(key, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodGet, r.Method)
+				assert.Equal(t, "/v1/models", r.URL.Path)
+				assert.Equal(t, "Bearer synthetic-discovery", r.Header.Get("Authorization"))
+				_, _ = w.Write([]byte(`{"data":[{"id":"happywan-rush"},{"id":"Future-MiXeD"},{"id":"other-ID","type":"text"},{"id":"Other-ID","type":"image"},{"id":"future-Video","type":"video"},{"id":"mj_imagine"}]}`))
+			}))
+			defer server.Close()
+			channel := &model.Channel{Type: constant.ChannelTypeTaskPlugin, Name: key + " discovery", Key: "synthetic-discovery", BaseURL: &server.URL, Models: "before"}
+			channel.SetSetting(dto.ChannelSettings{TaskPluginKey: key})
+			require.NoError(t, db.Create(channel).Error)
+			for _, request := range []map[string]any{
+				{"type": channel.Type, "task_plugin_key": key, "base_url": server.URL + "/v1", "key": channel.Key},
+				{"type": channel.Type, "task_plugin_key": key, "base_url": server.URL, "channel_id": channel.Id},
+			} {
+				response := previewTaskPluginModels(t, request)
+				require.True(t, response.Success, response.Message)
+				assert.Equal(t, "upstream", response.Source)
+				assert.Equal(t, []string{"happywan-rush", "Future-MiXeD", "other-ID", "Other-ID", "future-Video", "mj_imagine"}, response.Data)
+				assert.Empty(t, response.UnsupportedModels)
+			}
+		})
 	}
 }
 

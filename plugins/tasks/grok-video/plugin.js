@@ -8,9 +8,11 @@ export const meta = {
     en: "Third-party OpenAI-compatible Grok video generation, billed by seconds and resolution. Resolution support depends on the provider; not the native xAI API.",
     zh: "第三方 OpenAI 视频兼容 Grok，按秒和清晰度计费。清晰度需上游支持；不是 xAI 官方原生接口。",
   },
-  version: "2.0.0",
+  version: "2.1.0",
   author: { name: "lysimportant/forknewapi" },
-  models: ["grok-imagine-video-1.5", "grok-imagine-video-1.5（按次）", "grok-imagine-video-1.5.1", "grok-imagine-video"],
+  models: [],
+  modelRouting: "channel",
+  modelDiscovery: { protocol: "openai", path: "/v1/models" },
   fetchMode: "per_task",
   protocols: ["openai_video", { name: "openai_responses", supports: ["stream", "sync", "background"] }],
   usageSchema: {
@@ -140,7 +142,7 @@ export function buildSubmitRequest(ctx) {
   if (ctx.action && !["text_to_video", "image_to_video"].includes(ctx.action)) throw new Error("unsupported video action");
   const req = ctx.requestBody;
   validateRequest(req);
-  const body = Object.assign({}, req, { model: ctx.upstreamModel });
+  const body = Object.assign({}, req, { model: ctx.upstreamModel || ctx.model });
   const headers = { Authorization: "Bearer " + ctx.apiKey };
   const descriptor = { url: apiBase(ctx) + "/videos", method: "POST", headers };
   if ((ctx.files || []).length) {

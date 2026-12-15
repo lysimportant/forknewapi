@@ -23,7 +23,7 @@ func TestMoonVideoContracts(t *testing.T) {
 	const tokenModel = "doubao-seedance-2-0-mini-260615"
 	const fastModel = "doubao-seedance-2-0-fast-260128"
 	const wanModel = "wan3.0-video"
-	t.Run("Moon与官方H3精确ID独立路由", func(t *testing.T) {
+	t.Run("Moon渠道不抢占官方H3全局路由", func(t *testing.T) {
 		h3Source, sourceErr := plugins.Source("hailuo")
 		require.NoError(t, sourceErr)
 		h3Registry := jsplugin.NewRegistry()
@@ -34,19 +34,17 @@ func TestMoonVideoContracts(t *testing.T) {
 		assert.Equal(t, "MiniMax-H3", canonical)
 		_, registerErr = h3Registry.RegisterFactory(source, jsplugin.Options{})
 		require.NoError(t, registerErr)
-		for _, spec := range []struct{ model, plugin string }{{"minimax-h3", "moon"}, {"MiniMax-H3", "hailuo"}} {
-			canonical, found = h3Registry.Generation().CanonicalModel(spec.model)
-			require.True(t, found)
-			assert.Equal(t, spec.model, canonical)
-			for _, path := range []string{"/v1/videos", "/v1/responses"} {
-				candidates := h3Registry.Generation().LookupEndpointCandidates("POST", path, canonical)
-				require.Len(t, candidates, 1)
-				assert.Equal(t, spec.plugin, candidates[0].Plugin.Meta.Key)
-			}
+		canonical, found = h3Registry.Generation().CanonicalModel("minimax-h3")
+		require.True(t, found)
+		assert.Equal(t, "MiniMax-H3", canonical)
+		for _, path := range []string{"/v1/videos", "/v1/responses"} {
+			candidates := h3Registry.Generation().LookupEndpointCandidates("POST", path, canonical)
+			require.Len(t, candidates, 1)
+			assert.Equal(t, "hailuo", candidates[0].Plugin.Meta.Key)
+			binding, ok := h3Registry.Generation().LookupPluginEndpoint("POST", path, "moon")
+			require.True(t, ok)
+			assert.Equal(t, "moon", binding.Plugin.Meta.Key)
 		}
-		canonical, found = h3Registry.Generation().CanonicalModel("MINIMAX-H3")
-		assert.False(t, found)
-		assert.Empty(t, canonical)
 	})
 	for _, spec := range []struct{ model, other string }{{wanModel, "alibaba"}, {tokenModel, "doubao"}} {
 		otherSource, sourceErr := plugins.Source(spec.other)
@@ -55,11 +53,11 @@ func TestMoonVideoContracts(t *testing.T) {
 		require.NoError(t, registerErr)
 		for _, path := range []string{"/v1/videos", "/v1/responses"} {
 			candidates := registry.Generation().LookupEndpointCandidates("POST", path, spec.model)
-			keys := make([]string, 0, len(candidates))
-			for _, candidate := range candidates {
-				keys = append(keys, candidate.Plugin.Meta.Key)
-			}
-			assert.ElementsMatch(t, []string{spec.other, "moon"}, keys)
+			require.Len(t, candidates, 1)
+			assert.Equal(t, spec.other, candidates[0].Plugin.Meta.Key)
+			binding, ok := registry.Generation().LookupPluginEndpoint("POST", path, "moon")
+			require.True(t, ok)
+			assert.Same(t, plugin, binding.Plugin)
 		}
 	}
 	for _, tc := range []struct {
@@ -449,14 +447,14 @@ func TestMoonLatestVideoContracts(t *testing.T) {
 	require.NoError(t, err)
 	const grokModel = "grok-v1.5-video"
 	t.Run("Grok精确模型提供按秒和分辨率定价", func(t *testing.T) {
-		assert.Contains(t, plugin.Meta.Models, grokModel)
+		assert.Empty(t, plugin.Meta.Models)
+		assert.Equal(t, "channel", plugin.Meta.ModelRouting)
 		require.NotNil(t, plugin.Meta.ModelDiscovery)
+		assert.Nil(t, plugin.Meta.ModelDiscovery.ModelTypes)
 		assert.Equal(t, "openai", plugin.Meta.ModelDiscovery.Protocol)
 		assert.Equal(t, "/v1/models", plugin.Meta.ModelDiscovery.Path)
 		for _, path := range []string{"/v1/videos", "/v1/responses"} {
-			candidates := registry.Generation().LookupEndpointCandidates("POST", path, grokModel)
-			require.Len(t, candidates, 1)
-			assert.Equal(t, "moon", candidates[0].Plugin.Meta.Key)
+			assert.Empty(t, registry.Generation().LookupEndpointCandidates("POST", path, grokModel))
 			assert.Empty(t, registry.Generation().LookupEndpointCandidates("POST", path, "grok-imagine-video-1.5"))
 		}
 		schema, _ := plugin.Meta.UsageForModel(grokModel)

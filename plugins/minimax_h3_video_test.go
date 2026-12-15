@@ -43,7 +43,9 @@ func TestMiniMaxH3VideoContracts(t *testing.T) {
 	for _, model := range models {
 		t.Run(model.name, func(t *testing.T) {
 			for _, endpoint := range []string{"/v1/videos", "/v1/responses"} {
-				binding, found := registry.Generation().LookupEndpoint("POST", endpoint, model.name)
+				_, global := registry.Generation().LookupEndpoint("POST", endpoint, model.name)
+				assert.False(t, global, model.name)
+				binding, found := registry.Generation().LookupPluginEndpoint("POST", endpoint, "minimax-h3-video")
 				require.True(t, found)
 				assert.Same(t, plugin, binding.Plugin)
 			}

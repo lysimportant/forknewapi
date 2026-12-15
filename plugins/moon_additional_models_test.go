@@ -56,20 +56,16 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 		{"sd2-930-no-face", "count", "720p", 15},
 		{"sd2.5-30-10-10-per-request", "count", "720p", 30},
 	}
-	t.Run("十二个精确ID注册并路由到Moon", func(t *testing.T) {
+	t.Run("十二个已知ID沿用Moon计费且不注册全局路由", func(t *testing.T) {
 		require.Len(t, models, 12)
 		require.NotNil(t, plugin.Meta.ModelDiscovery)
 		assert.Equal(t, "/v1/models", plugin.Meta.ModelDiscovery.Path)
 		for _, tc := range models {
 			t.Run(tc.id, func(t *testing.T) {
-				assert.Contains(t, plugin.Meta.Models, tc.id)
-				canonical, found := registry.Generation().CanonicalModel(tc.id)
-				require.True(t, found)
-				assert.Equal(t, tc.id, canonical)
+				_, found := registry.Generation().CanonicalModel(tc.id)
+				assert.False(t, found)
 				for _, path := range []string{"/v1/videos", "/v1/responses"} {
-					candidates := registry.Generation().LookupEndpointCandidates("POST", path, tc.id)
-					require.Len(t, candidates, 1, path)
-					assert.Equal(t, "moon", candidates[0].Plugin.Meta.Key)
+					assert.Empty(t, registry.Generation().LookupEndpointCandidates("POST", path, tc.id))
 				}
 				schema, _ := plugin.Meta.UsageForModel(tc.id)
 				require.Contains(t, schema, "resolution")
@@ -84,7 +80,90 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 				assert.Equal(t, "second", schema["input_video_seconds"].Unit)
 			})
 		}
-		assert.NotContains(t, plugin.Meta.Models, "seedance2.0-fast-pt")
+	})
+
+	t.Run("新模型按渠道映射或原样发送且保留计费身份", func(t *testing.T) {
+		for _, protocol := range []string{"openai_video", "openai_responses"} {
+			for _, tc := range []struct{ client, mapped, want string }{
+				{"Future-MiXeD", "", "Future-MiXeD"},
+				{"Video-Alias", "UpStream-MiX-v2", "UpStream-MiX-v2"},
+				{"seedance2.0-fast-pt", "", "seedance2.0-fast-pt"},
+			} {
+				t.Run(protocol+"/"+tc.client, func(t *testing.T) {
+					body := map[string]any{"model": tc.client, "seconds": 18, "resolution": "768P"}
+					if protocol == "openai_video" {
+						body["prompt"] = "ocean"
+					} else {
+						body["input"] = "ocean"
+					}
+					ctx := map[string]any{"model": tc.client, "body": map[string]any{"kind": "json", "value": body}}
+					if tc.mapped != "" {
+						ctx["upstreamModel"] = tc.mapped
+					}
+					value, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{protocol, "decodeRequest"}, ctx)
+					require.NoError(t, err)
+					encoded, err := common.Marshal(value)
+					require.NoError(t, err)
+					var intent struct {
+						Model       string
+						RequestBody map[string]any
+					}
+					require.NoError(t, common.Unmarshal(encoded, &intent))
+					assert.Equal(t, tc.client, intent.Model)
+					assert.Equal(t, tc.client, intent.RequestBody["model"])
+					ctx["requestBody"] = intent.RequestBody
+					ctx["baseUrl"] = "https://moon.example/v1"
+					ctx["publicTaskId"] = "channel-task"
+					ctx["usagePurpose"] = "facts"
+					request := callObject(t, "buildSubmitRequest", ctx)
+					assert.Equal(t, "https://moon.example/v1/videos", request["url"])
+					assert.Equal(t, map[string]any{"model": tc.want, "prompt": "ocean", "seconds": float64(18), "resolution": "768p"}, request["body"])
+					assert.Equal(t, map[string]any{
+						"count": float64(1), "seconds": float64(18), "resolution": "768P",
+						"input_images": float64(0), "input_videos": float64(0), "input_audios": float64(0), "input_video_seconds": float64(0),
+					}, callObject(t, "extractUsage", ctx))
+				})
+			}
+		}
+	})
+
+	t.Run("新模型排除帧并仅采纳有界实测用量", func(t *testing.T) {
+		task := map[string]any{"model": "Future-MiXeD"}
+		facts := callObject(t, "extractUsage", map[string]any{
+			"model": task["model"], "usagePurpose": "facts", "requestBody": map[string]any{
+				"prompt": "ocean", "reference_images": []any{
+					map[string]any{"role": "first_frame", "url": "https://cdn.example/start.jpg"},
+					map[string]any{"role": "last_frame", "url": "https://cdn.example/end.jpg"},
+				},
+			},
+		})
+		assert.Equal(t, float64(0), facts["input_images"])
+		success := map[string]any{"status": "SUCCESS"}
+		actual := callObject(t, "extractUsageOnComplete", task, success, map[string]any{
+			"usage": map[string]any{"seconds": 7, "reference_video_seconds": 3.5, "resolution": "2k"},
+		})
+		assert.Equal(t, map[string]any{"seconds": float64(7), "input_video_seconds": 3.5, "resolution": "2K"}, actual)
+		invalid, err := plugin.Engine.Call(t.Context(), "extractUsageOnComplete", task, success, map[string]any{
+			"usage": map[string]any{"seconds": 3601, "input_seconds": -2, "resolution": "8k"},
+		})
+		require.NoError(t, err)
+		assert.Nil(t, invalid)
+	})
+
+	t.Run("新模型拒绝无法安全计费的输入", func(t *testing.T) {
+		for _, body := range []map[string]any{
+			{"seconds": 3601}, {"duration": -1}, {"duration": 0}, {"duration": 5, "seconds": 6},
+			{"resolution": "8K"}, {"size": "720p", "resolution": "4K"}, {"n": 2}, {"metadata": map[string]any{"seconds": 9999}},
+		} {
+			body["prompt"] = "ocean"
+			for _, hook := range []string{"buildSubmitRequest", "extractUsage"} {
+				_, err := plugin.Engine.Call(t.Context(), hook, map[string]any{
+					"model": "Future-MiXeD", "requestBody": body, "usagePurpose": "facts",
+					"baseUrl": "https://moon.example/v1", "publicTaskId": "channel-task",
+				})
+				require.Error(t, err, "%s %v", hook, body)
+			}
+		}
 	})
 
 	t.Run("十二个模型解码并提交原样模型ID", func(t *testing.T) {

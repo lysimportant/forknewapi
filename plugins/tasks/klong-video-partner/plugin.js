@@ -1,12 +1,12 @@
 // Klong AI Official Downstream Video Plugin for New API (API v1)
-// 小恐龙 API（https://api.klong.lat）官方全系视频下游对接插件 v1.2.0
+// 小恐龙 API（https://api.klong.lat）官方视频下游对接插件
 //
 // 快速安装（下游 New API 站长仅需 3 步）：
 // 1. 在 New API 管理后台「任务插件」上传本文件并点击「启用」。
 // 2. 在「渠道」新建渠道 -> 类型选「任务插件」，绑定「小恐龙视频官方插件」：
 //    - 接口地址（Base URL）：https://api.klong.lat
 //    - 密钥（API Key）：填入你在 https://api.klong.lat 创建的「视频分组」令牌
-//    - 模型：一键填入全部 16 款模型并保存
+//    - 模型：使用渠道的「获取上游模型」选择模型并保存
 // 3. 在「模型定价」中为各模型设置你的对外售价即可开卖（自动支持本地文件直传、Base64、按秒/一口价/参考视频实测补差计费、失败自动退费与后台制品预览）。
 
 const DEFAULT_BASE_URL = "https://api.klong.lat";
@@ -16,6 +16,7 @@ const MAX_VIDEO_BYTES = 80 * 1024 * 1024;
 const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
 const MAX_TOTAL_UPLOAD_BYTES = 100 * 1024 * 1024;
 const MAX_INPUT_MEDIA = 128;
+const MAX_SECONDS = 3600; // pluginkit.MaxUsageSeconds
 const BILLING_RESOLUTIONS = ["480P", "720P", "768P", "1080P", "2K", "4K"];
 
 const MODEL_SPECS = {
@@ -149,8 +150,15 @@ const MODEL_SPECS = {
   },
 };
 
-const ALL_MODELS = Object.keys(MODEL_SPECS);
-const MODEL_CASES = new Map(ALL_MODELS.map((m) => [m.toLowerCase(), m]));
+// Only use case folding for known defaults and bounds, never for the wire ID.
+const CHANNEL_MODEL_SPEC = {
+  billing: "channel",
+  defaultSeconds: 0,
+  minSeconds: 1,
+  maxSeconds: MAX_SECONDS,
+  resolutions: ["480p", "720p", "768p", "1080p", "1088p", "1440p", "2k", "2160p", "4k"],
+  defaultResolution: "480p",
+};
 
 const ALLOWED_FIELDS = new Set([
   "model", "prompt", "seconds", "duration", "size", "resolution", "ratio", "aspect_ratio", "orientation", "n",
@@ -213,7 +221,7 @@ function billingResolution(raw) {
     case "2160p":
       return "4K";
     default:
-      return "480P";
+      return undefined;
   }
 }
 
@@ -222,14 +230,17 @@ export const meta = {
   key: "klong-video-partner",
   name: "小恐龙视频官方插件",
   description: {
-    en: "Official Klong API downstream video plugin supporting all 16 models, direct file uploads, Base64, and measured reference-video billing.",
-    zh: "小恐龙 API（api.klong.lat）官方全系视频下游对接插件，一键支持全部 16 款模型、本地文件直传、Base64、阶梯/参考视频结算与制品预览。",
+    en: "Official Klong video plugin with channel model discovery and media uploads",
+    zh: "小恐龙官方视频插件，支持渠道模型发现和素材上传",
   },
-  version: "1.3.0",
+  version: "1.4.0",
   author: {name: "Klong AI"},
   baseUrl: DEFAULT_BASE_URL,
   upstreams: ["vendor", "new_api"],
-  models: ALL_MODELS,
+  models: [],
+  modelRouting: "channel",
+  // TODO: 待核验小恐龙上游模型目录的实际路径和响应格式。
+  modelDiscovery: {protocol: "openai", path: "/v1/models"},
   fetchMode: "per_task",
   protocols: ["openai_video"],
   auth: "api_key",
@@ -300,11 +311,9 @@ function requiredString(v, name) {
   return v.trim();
 }
 
-function canonicalModel(v) {
-  const raw = requiredString(v, "model");
-  const hit = MODEL_CASES.get(raw.toLowerCase());
-  if (!hit) throw new Error("Unsupported video model: " + raw);
-  return hit;
+function modelSpec(model) {
+  const key = model.toLowerCase();
+  return Object.prototype.hasOwnProperty.call(MODEL_SPECS, key) ? MODEL_SPECS[key] : CHANNEL_MODEL_SPEC;
 }
 
 function parsePositiveInt(v, name) {
@@ -459,8 +468,8 @@ function sanitizeAndNormalizeRequest(rawBody, modelValue) {
   for (const key of Object.keys(rawBody)) {
     if (!ALLOWED_FIELDS.has(key)) throw new Error("Unsupported field: " + key);
   }
-  const model = canonicalModel(modelValue || rawBody.model);
-  const spec = MODEL_SPECS[model];
+  const model = requiredString(modelValue || rawBody.model, "model");
+  const spec = modelSpec(model);
 
   const payload = {};
   for (const [k, v] of Object.entries(rawBody)) {
@@ -485,42 +494,57 @@ function sanitizeAndNormalizeRequest(rawBody, modelValue) {
   return payload;
 }
 
-function countRefMedia(rawBody) {
-  if (!isObject(rawBody)) {
-    return {input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0};
+function isReference(item) {
+  if (item === undefined || item === null || item === "") return false;
+  if (!isObject(item)) return true;
+  return !["first_frame", "last_frame", "control", "control_audio", "audio_control"].includes(item.role);
+}
+
+function referenceDuration(item) {
+  if (!isObject(item)) return 0;
+  const raw = item.duration_seconds ?? item.durationSeconds ?? item.duration;
+  if (raw === undefined || raw === null) return 0;
+  const seconds = Number(raw);
+  if (!Number.isFinite(seconds) || seconds < 0 || seconds > MAX_SECONDS) {
+    throw new Error("Invalid reference video duration");
   }
+  return seconds;
+}
+
+function countRefMedia(rawBody) {
   let inputImages = 0;
   let inputVideos = 0;
   let inputAudios = 0;
   let inputVideoSeconds = 0;
 
   for (const k of ["input_reference", "image", "image_url", "reference_image"]) {
-    if (rawBody[k] !== undefined && rawBody[k] !== null && rawBody[k] !== "") inputImages += 1;
+    if (isReference(rawBody[k])) inputImages += 1;
   }
   for (const k of ["images", "reference_images", "referenceImages", "reference_image_urls"]) {
-    if (Array.isArray(rawBody[k])) inputImages += rawBody[k].length;
+    if (Array.isArray(rawBody[k])) inputImages += rawBody[k].filter(isReference).length;
   }
-  if (rawBody.video !== undefined && rawBody.video !== null && rawBody.video !== "") inputVideos += 1;
+  if (isReference(rawBody.video)) {
+    inputVideos += 1;
+    inputVideoSeconds += referenceDuration(rawBody.video);
+  }
   for (const k of ["reference_videos", "referenceVideos", "videos"]) {
     if (!Array.isArray(rawBody[k])) continue;
-    inputVideos += rawBody[k].length;
     for (const item of rawBody[k]) {
-      if (!isObject(item)) continue;
-      const dur = Number(item.duration_seconds !== undefined ? item.duration_seconds : item.durationSeconds !== undefined ? item.durationSeconds : item.duration);
-      if (Number.isFinite(dur) && dur > 0) inputVideoSeconds += dur;
+      if (!isReference(item)) continue;
+      inputVideos += 1;
+      inputVideoSeconds += referenceDuration(item);
     }
   }
-  if (rawBody.audio !== undefined && rawBody.audio !== null && rawBody.audio !== "") inputAudios += 1;
+  if (isReference(rawBody.audio)) inputAudios += 1;
   for (const k of ["reference_audios", "referenceAudios", "audios"]) {
-    if (Array.isArray(rawBody[k])) inputAudios += rawBody[k].length;
+    if (Array.isArray(rawBody[k])) inputAudios += rawBody[k].filter(isReference).length;
   }
   if (Array.isArray(rawBody.references)) {
     for (const item of rawBody.references) {
-      if (!isObject(item)) continue;
+      if (!isObject(item) || !isReference(item)) continue;
       if (item.type === "video") {
         inputVideos += 1;
-        const dur = Number(item.duration_seconds !== undefined ? item.duration_seconds : item.durationSeconds !== undefined ? item.durationSeconds : item.duration);
-        if (Number.isFinite(dur) && dur > 0) inputVideoSeconds += dur;
+        inputVideoSeconds += referenceDuration(item);
       } else if (item.type === "audio") {
         inputAudios += 1;
       } else if (!item.type || item.type === "image") {
@@ -528,6 +552,7 @@ function countRefMedia(rawBody) {
       }
     }
   }
+  if (inputVideoSeconds > MAX_SECONDS) throw new Error("Total reference video duration exceeds host limit");
   return {
     input_images: Math.min(inputImages, MAX_INPUT_MEDIA),
     input_videos: Math.min(inputVideos, MAX_INPUT_MEDIA),
@@ -537,11 +562,10 @@ function countRefMedia(rawBody) {
 }
 
 function computeUsageFacts(rawBody, modelValue) {
-  const model = canonicalModel(modelValue || (rawBody && rawBody.model));
-  const spec = MODEL_SPECS[model];
+  rawBody = sanitizeAndNormalizeRequest(rawBody, modelValue);
+  const spec = modelSpec(rawBody.model);
   const media = countRefMedia(rawBody);
-  const rawSec = rawBody && (rawBody.seconds !== undefined ? rawBody.seconds : rawBody.duration);
-  const seconds = rawSec !== undefined ? parsePositiveInt(rawSec, "seconds") : spec.defaultSeconds;
+  const seconds = rawBody.seconds !== undefined ? rawBody.seconds : spec.defaultSeconds;
 
   let rawRes = rawBody && typeof rawBody.resolution === "string" && rawBody.resolution.trim()
     ? rawBody.resolution.trim().toLowerCase()
@@ -550,7 +574,7 @@ function computeUsageFacts(rawBody, modelValue) {
     rawRes = deriveResolutionFromSize(String(rawBody.size), spec);
   }
   const upstreamRes = rawRes && spec.resolutions.includes(rawRes) ? rawRes : spec.defaultResolution;
-  const normalizedBillingRes = billingResolution(rawRes || upstreamRes);
+  const normalizedBillingRes = billingResolution(rawRes) || billingResolution(upstreamRes);
 
   return {
     billing: spec.billing,
@@ -668,24 +692,8 @@ function inferAction(payload) {
   return "text_to_video";
 }
 
-function extractMeasuredRefVideoSeconds(savedUsage, body) {
-  if (isObject(body) && isObject(body.usage)) {
-    const st = typeof body.usage.state === "string" ? body.usage.state.toLowerCase() : "";
-    if (st === "provisional") return null;
-    if (st === "final" && typeof body.usage.reference_video_seconds === "number" && Number.isFinite(body.usage.reference_video_seconds) && body.usage.reference_video_seconds >= 0) {
-      const rawRef = body.usage.reference_video_seconds;
-      return rawRef > 0 ? Math.max(1, Math.round(rawRef)) : 0;
-    }
-  }
-  if (savedUsage && savedUsage.refVideoCount > 0) {
-    return null;
-  }
-  return 0;
-}
-
 export function buildSubmitRequest(ctx) {
-  const model = canonicalModel(ctx.upstreamModel || ctx.model);
-  const body = sanitizeAndNormalizeRequest(ctx.requestBody || {}, model);
+  const body = sanitizeAndNormalizeRequest(ctx.requestBody || {}, ctx.upstreamModel || ctx.model);
   const headers = {
     ...authHeaders(ctx),
     "Content-Type": "application/json",
@@ -733,8 +741,7 @@ export function parseTaskResult(ctx, value, response) {
   const saved = isObject(ctx.state) && isObject(ctx.state.klong_partner) ? ctx.state.klong_partner.usage : null;
 
   if (status === "SUCCESS" && saved && (saved.billing === "flat_plus_ref" || saved.billing === "per_second_plus_ref")) {
-    const refSec = extractMeasuredRefVideoSeconds(saved, body);
-    if (refSec === null) {
+    if (isObject(body.usage) && String(body.usage.state).toLowerCase() === "provisional") {
       return {
         status: "IN_PROGRESS",
         progress: "99%",
@@ -776,38 +783,31 @@ export function extractUsageOnComplete(task, result, data) {
     : null;
 
   const body = unwrapBody(data || (task && task.data));
-  const baseRes = saved && (saved.billingResolution || saved.resolution) ? (saved.billingResolution || billingResolution(saved.resolution)) : "480P";
-  let finalSeconds = saved && Number.isFinite(Number(saved.seconds)) ? Number(saved.seconds) : 5;
-  let finalRes = baseRes;
-  if (isObject(body)) {
-    const repSec = isObject(body.usage) && Number.isFinite(Number(body.usage.seconds))
-      ? Number(body.usage.seconds)
-      : Number(body.seconds);
-    if (Number.isFinite(repSec) && repSec > 0 && repSec <= 60) {
-      finalSeconds = repSec;
-    }
-    if (typeof body.resolution === "string" && body.resolution.trim()) {
-      finalRes = billingResolution(body.resolution);
-    }
-  }
-
-  let inputVideoSeconds = saved && Number.isFinite(Number(saved.input_video_seconds)) ? Number(saved.input_video_seconds) : 0;
-  if (saved && (saved.billing === "flat_plus_ref" || saved.billing === "per_second_plus_ref")) {
-    const refSec = extractMeasuredRefVideoSeconds(saved, body);
-    if (refSec !== null) {
-      inputVideoSeconds = refSec;
-    }
+  const usage = isObject(body) && isObject(body.usage) && String(body.usage.state).toLowerCase() !== "provisional"
+    ? body.usage : {};
+  const rawSeconds = usage.seconds ?? body?.seconds;
+  const seconds = typeof rawSeconds === "string" ? Number(rawSeconds) : rawSeconds;
+  const limit = saved?.billing === "channel" ? MAX_SECONDS : 60;
+  const measured = usage.reference_video_seconds ?? usage.input_video_seconds ?? usage.input_seconds;
+  let inputVideoSeconds = saved?.input_video_seconds ?? 0;
+  if (Number.isFinite(measured) && measured >= 0 && measured <= MAX_SECONDS) {
+    inputVideoSeconds = measured > 0 ? Math.max(1, Math.round(measured)) : 0;
   }
 
   return {
-    count: saved && Number.isFinite(Number(saved.count)) ? Number(saved.count) : 1,
-    seconds: finalSeconds,
-    resolution: finalRes,
-    input_images: saved && Number.isFinite(Number(saved.input_images)) ? Number(saved.input_images) : 0,
-    input_videos: saved && Number.isFinite(Number(saved.input_videos)) ? Number(saved.input_videos) : 0,
+    count: 1,
+    seconds: Number.isFinite(seconds) && seconds > 0 && seconds <= limit ? seconds : saved?.seconds ?? 5,
+    resolution: billingResolution(usage.resolution) || billingResolution(body?.resolution) ||
+      saved?.billingResolution || billingResolution(saved?.resolution) || "480P",
+    input_images: measuredCount(usage.input_images, saved?.input_images),
+    input_videos: measuredCount(usage.input_videos, saved?.input_videos),
     input_video_seconds: inputVideoSeconds,
-    input_audios: saved && Number.isFinite(Number(saved.input_audios)) ? Number(saved.input_audios) : 0,
+    input_audios: measuredCount(usage.input_audios, saved?.input_audios),
   };
+}
+
+function measuredCount(value, submitted) {
+  return Number.isInteger(value) && value >= 0 && value <= MAX_INPUT_MEDIA ? value : submitted ?? 0;
 }
 
 export function listArtifacts(task) {
@@ -848,8 +848,7 @@ export const protocols = {
         throw new Error("Only asynchronous video creation is supported");
       }
       const decoded = decodeBody(ctx.body);
-      const model = canonicalModel(ctx.upstreamModel || ctx.model || decoded.model);
-      const normalized = sanitizeAndNormalizeRequest(decoded, model);
+      const normalized = sanitizeAndNormalizeRequest(decoded, ctx.upstreamModel || ctx.model);
       return {
         kind: "submit",
         model: ctx.model,
