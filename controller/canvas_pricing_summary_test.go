@@ -1,12 +1,83 @@
 package controller
 
 import (
+	"net/http"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestCanvasMidjourneyPricingSummary(t *testing.T) {
+	db := setupCanvasBridgeDB(t, "sqlite")
+	transport := blockCanvasEstimateNetwork(t)
+	const inherited, explicit, conditional, perImage = "mj-price-inherited", "mj-price-explicit", "mj-price-conditional", "wan2.6-t2i"
+	mj := canvasFixtureChannel(t, db, "vip", inherited, explicit, conditional)
+	require.NoError(t, db.Model(mj).Updates(map[string]any{
+		"type": constant.ChannelTypeTaskPlugin, "setting": `{"task_plugin_key":"midjourney-image"}`,
+	}).Error)
+	other := canvasFixtureChannel(t, db, "vip", perImage)
+	require.NoError(t, db.Model(other).Update("type", constant.ChannelTypeAli).Error)
+	model.InitChannelCache()
+	require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"default":{"vip":0.2}}`))
+	operation_setting.USDExchangeRate = 1
+	withTieredBillingConfig(t,
+		map[string]string{inherited: "tiered_expr", explicit: "tiered_expr", conditional: "tiered_expr", perImage: "tiered_expr"},
+		map[string]string{
+			inherited:   `tier("request", fixed(2.2))`,
+			explicit:    `v1:u("image_count") * 1.5e-1`,
+			conditional: `tier("request", u("image_count") * 2.2) * (header("X-Quality") == "high" ? 2 : 1)`,
+			perImage:    `tier("request", u("image_count") * 2.2)`,
+		},
+	)
+	require.NoError(t, db.Create(&model.Model{ModelName: perImage, Status: 1, Endpoints: `["image-generation"]`}).Error)
+
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+		common.SetContextKey(c, constant.ContextKeyTokenGroup, "vip")
+		c.Next()
+	})
+	router.GET("/v1/canvas/catalog", GetCanvasCatalog)
+	response := canvasBridgeRequest(t, router, http.MethodGet, "/v1/canvas/catalog", "", nil)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	var catalog struct {
+		Models []canvasCatalogModel `json:"models"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &catalog))
+	require.Len(t, catalog.Models, 4)
+	items := make(map[string]canvasCatalogModel, len(catalog.Models))
+	for _, item := range catalog.Models {
+		items[item.ID] = item
+	}
+	for _, test := range []struct {
+		model, mode, headline, compact string
+	}{
+		{inherited, "按次计费", "44 积分 / 次", "44积分/次"},
+		{explicit, "按次计费", "3 积分 / 次", "3积分/次"},
+		{conditional, "动态计费", "动态计费", "动态计费"},
+		{perImage, "动态计费", "动态计费", "动态计费"},
+	} {
+		t.Run(test.model, func(t *testing.T) {
+			item, found := items[test.model]
+			require.True(t, found)
+			require.True(t, item.Available, item.UnavailableReason)
+			require.Equal(t, "openai-images", item.Contract)
+			require.NotNil(t, item.PricingSummary)
+			assert.Equal(t, test.mode, item.PricingSummary.BillingMode)
+			assert.Equal(t, test.headline, item.PricingSummary.Headline)
+			assert.Equal(t, test.compact, item.PricingSummary.Compact)
+		})
+	}
+	assert.Zero(t, transport.requests.Load())
+}
 
 func TestSummarizeTaskExprClipAndSurcharge(t *testing.T) {
 	schema := map[string]jsplugin.UsageFieldSchema{

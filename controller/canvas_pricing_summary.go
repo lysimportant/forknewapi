@@ -3,6 +3,7 @@ package controller
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,6 +31,10 @@ type canvasPricingSummary struct {
 }
 
 const canvasCreditsPerCNY = 100.0
+
+const canvasImageCountUnitPrice = `u\s*\(\s*"image_count"\s*\)\s*\*\s*(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?`
+
+var canvasMidjourneyUnitPrice = regexp.MustCompile(`^\s*(?:` + canvasImageCountUnitPrice + `|tier\s*\(\s*"[^"\\]*"\s*,\s*` + canvasImageCountUnitPrice + `\s*\))\s*$`)
 
 func formatCanvasCreditNumber(cnyAmount float64) string {
 	credits := cnyAmount * canvasCreditsPerCNY
@@ -87,6 +92,24 @@ func candidatePricingScale(userGroup, candidateGroup string) float64 {
 		usdToCNY = 1
 	}
 	return groupRatio * usdToCNY
+}
+
+// Midjourney Imagine reports one image grid per request. Only an unconditional
+// image_count unit price can be displayed without the actual request context.
+func summarizeMidjourneyTaskExpr(expression string, scale float64, note string) *canvasPricingSummary {
+	_, body := billingexpr.ParseExprVersion(expression)
+	if !canvasMidjourneyUnitPrice.MatchString(body) {
+		return nil
+	}
+	cost, _, err := billingexpr.RunExprWithRequest(expression, billingexpr.TokenParams{}, billingexpr.RequestInput{
+		Usage: map[string]any{"image_count": 1.0},
+	})
+	cny := cost * scale
+	if err != nil || cny < 0 || math.IsNaN(cny) || math.IsInf(cny*canvasCreditsPerCNY, 0) {
+		return nil
+	}
+	headline, compact := formatCanvasRange(cny, cny, "次")
+	return &canvasPricingSummary{BillingMode: "按次计费", Headline: headline, Compact: compact, Note: note}
 }
 
 func summarizeTaskExpr(expression string, schema map[string]jsplugin.UsageFieldSchema, scale float64, note string) *canvasPricingSummary {
@@ -359,6 +382,11 @@ func buildCanvasPricingSummary(name string, profile canvasProfile, userGroup str
 		scale := candidatePricingScale(userGroup, candidate.Group)
 		if candidate.Plugin != nil {
 			if expression, _, exists := billing_setting.ResolveTaskBillingExpr(candidate.Plugin.Meta.Key, name, candidate.UpstreamModel); exists {
+				if candidate.Plugin.Meta.Key == "midjourney-image" && profile.Contract == "openai-images" {
+					if summary := summarizeMidjourneyTaskExpr(expression, scale, note); summary != nil {
+						return summary
+					}
+				}
 				return summarizeTaskExpr(expression, candidate.usageValidationSchema(), scale, note)
 			}
 		}
