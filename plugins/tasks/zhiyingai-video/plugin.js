@@ -68,6 +68,16 @@ const MODELS = {
   },
   "happywan-line1": { ...happywan, segment: "happywan-line1", duration: [4, 45, 5], rejectAudioOnly: true },
   "happywan-special": { ...happywan, segment: "happywan-special", duration: [4, 45, 45], rejectAudioOnly: true },
+  "kling-4.5": {
+    segment: "kling-45",
+    duration: [3, 45, 5],
+    resolutions: ["480P", "1080P"],
+    defaultResolution: "480P",
+    ratios: ["auto", ...STANDARD_RATIOS],
+    refs: [6, 0, 0, 6],
+    promptMax: 20000,
+    httpsRefs: true,
+  },
 };
 
 export const meta = {
@@ -75,7 +85,7 @@ export const meta = {
   key: "zhiyingai-video",
   name: "智赢 AI 视频",
   description: { en: "Zhiying AI video generation from text or reference media", zh: "智赢 AI 文本和参考素材视频生成" },
-  version: "1.2.0",
+  version: "1.3.0",
   author: { name: "new-api contributors" },
   baseUrl: "https://zhiyingai.org",
   models: [],
@@ -183,10 +193,14 @@ function normalizeRequest(req, name) {
     if (!tiers.includes(sizeTier)) throw new Error("size has an unsupported resolution");
   }
   const explicitTier = value("resolution");
-  const tier = explicitTier === undefined ? sizeTier || "720P" : billingResolution(explicitTier);
+  const tier = explicitTier === undefined ? sizeTier || spec.defaultResolution || "720P" : billingResolution(explicitTier);
   if (!tiers.includes(tier)) throw new Error("resolution is not supported by the selected model");
   const explicitRatio = value("aspect_ratio");
-  const ratio = explicitRatio === undefined ? sizeRatio || "16:9" : explicitRatio;
+  const explicitRatioAlias = value("ratio");
+  if (explicitRatio !== undefined && explicitRatioAlias !== undefined && explicitRatio !== explicitRatioAlias)
+    throw new Error("ratio conflicts with aspect_ratio");
+  const resolvedRatio = explicitRatio === undefined ? explicitRatioAlias : explicitRatio;
+  const ratio = resolvedRatio === undefined ? sizeRatio || "16:9" : resolvedRatio;
   if (!ratios.includes(ratio)) throw new Error("aspect_ratio is not supported by the selected model");
   if ((sizeTier && sizeTier !== tier) || (sizeRatio && sizeRatio !== ratio)) throw new Error("size conflicts with resolution or aspect_ratio");
 
@@ -217,19 +231,36 @@ function normalizeRequest(req, name) {
   }
 
   const body = { model: name, prompt, resolution: tier.toLowerCase(), duration, aspect_ratio: ratio };
+  const contentRefs = { reference_images: [], reference_videos: [], reference_audios: [] };
+  if (Array.isArray(metadata.content)) {
+    for (const item of metadata.content) {
+      if (!isObject(item)) continue;
+      if (item.role === "first_frame" || item.role === "last_frame")
+        throw new Error("frame inputs are not supported; use reference_images for reference media");
+      if (item.type === "image_url" && isObject(item.image_url)) contentRefs.reference_images.push(item.image_url.url);
+      else if (item.type === "video_url" && isObject(item.video_url)) contentRefs.reference_videos.push(item.video_url.url);
+      else if (item.type === "audio_url" && isObject(item.audio_url)) contentRefs.reference_audios.push(item.audio_url.url);
+    }
+  }
   let total = 0;
   for (let i = 0; i < MEDIA_FIELDS.length; i++) {
     const field = MEDIA_FIELDS[i];
-    const refs = value(field);
+    const directRefs = value(field);
+    if (directRefs !== undefined && contentRefs[field].length)
+      throw new Error(field + " cannot be combined with metadata.content media");
+    const refs = directRefs !== undefined ? directRefs : contentRefs[field].length ? contentRefs[field] : undefined;
     if (refs === undefined) continue;
     if (!Array.isArray(refs) || refs.length > spec.refs[i]) throw new Error(field + " exceeds the selected model's limit or is not an array");
-    for (const ref of refs) {
+    const normalizedRefs = [];
+    for (const rawRef of refs) {
+      const ref = typeof rawRef === "string" ? rawRef : isObject(rawRef) && typeof rawRef.url === "string" ? rawRef.url : null;
       if (typeof ref !== "string" || (!FILE_ID.test(ref) && !(spec.httpsRefs && ref.length <= 8192 && HTTPS_URL.test(ref))))
         throw new Error(field + " must contain valid references for the selected model");
+      normalizedRefs.push(ref);
     }
-    if (new Set(refs).size !== refs.length) throw new Error(field + " must not contain duplicate references");
-    total += refs.length;
-    if (refs.length) body[field] = refs;
+    if (new Set(normalizedRefs).size !== normalizedRefs.length) throw new Error(field + " must not contain duplicate references");
+    total += normalizedRefs.length;
+    if (normalizedRefs.length) body[field] = normalizedRefs;
   }
   if (spec.refs[3] !== undefined && total > spec.refs[3]) throw new Error("total reference media exceeds the selected model's limit");
   if (spec.rejectAudioOnly && body.reference_audios && !body.reference_images && !body.reference_videos)
@@ -399,9 +430,11 @@ export const protocols = {
         throw new Error("JSON or multipart body required");
       }
       const body = normalizeRequest(input, selectedModel(ctx));
-      // A channel alias may resolve only after decoding. Apply the final model's default at submission.
-      if (!ctx.upstreamModel && (input.duration ?? input.seconds ?? input.metadata?.duration ?? input.metadata?.seconds) === undefined)
-        delete body.duration;
+      // A channel alias may resolve only after decoding. Apply the final model's defaults at submission.
+      if (!ctx.upstreamModel) {
+        if ((input.duration ?? input.seconds ?? input.metadata?.duration ?? input.metadata?.seconds) === undefined) delete body.duration;
+        if (input.size === undefined && input.resolution === undefined && input.metadata?.resolution === undefined) delete body.resolution;
+      }
       const action = MEDIA_FIELDS.some((field) => body[field]) ? "reference_to_video" : "text_to_video";
       return { kind: "submit", model: ctx.model, action, requestBody: { ...body, model: ctx.model } };
     },
