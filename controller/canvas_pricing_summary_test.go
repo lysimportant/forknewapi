@@ -18,8 +18,8 @@ import (
 func TestCanvasMidjourneyPricingSummary(t *testing.T) {
 	db := setupCanvasBridgeDB(t, "sqlite")
 	transport := blockCanvasEstimateNetwork(t)
-	const inherited, explicit, conditional, perImage = "mj-price-inherited", "mj-price-explicit", "mj-price-conditional", "wan2.6-t2i"
-	mj := canvasFixtureChannel(t, db, "vip", inherited, explicit, conditional)
+	const inherited, upscale, variation, explicit, conditional, perImage = "mj-price-inherited", "mj_upscale", "mj_variation", "mj-price-explicit", "mj-price-conditional", "wan2.6-t2i"
+	mj := canvasFixtureChannel(t, db, "vip", inherited, upscale, variation, explicit, conditional)
 	require.NoError(t, db.Model(mj).Updates(map[string]any{
 		"type": constant.ChannelTypeTaskPlugin, "setting": `{"task_plugin_key":"midjourney-image"}`,
 	}).Error)
@@ -29,9 +29,14 @@ func TestCanvasMidjourneyPricingSummary(t *testing.T) {
 	require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"default":{"vip":0.2}}`))
 	operation_setting.USDExchangeRate = 1
 	withTieredBillingConfig(t,
-		map[string]string{inherited: "tiered_expr", explicit: "tiered_expr", conditional: "tiered_expr", perImage: "tiered_expr"},
+		map[string]string{
+			inherited: "tiered_expr", upscale: "tiered_expr", variation: "tiered_expr",
+			explicit: "tiered_expr", conditional: "tiered_expr", perImage: "tiered_expr",
+		},
 		map[string]string{
 			inherited:   `tier("request", fixed(2.2))`,
+			upscale:     `tier("base", fixed(0.5))`,
+			variation:   `tier("default", fixed(1.6))`,
 			explicit:    `v1:u("image_count") * 1.5e-1`,
 			conditional: `tier("request", u("image_count") * 2.2) * (header("X-Quality") == "high" ? 2 : 1)`,
 			perImage:    `tier("request", u("image_count") * 2.2)`,
@@ -52,7 +57,7 @@ func TestCanvasMidjourneyPricingSummary(t *testing.T) {
 		Models []canvasCatalogModel `json:"models"`
 	}
 	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &catalog))
-	require.Len(t, catalog.Models, 4)
+	require.Len(t, catalog.Models, 6)
 	items := make(map[string]canvasCatalogModel, len(catalog.Models))
 	for _, item := range catalog.Models {
 		items[item.ID] = item
@@ -61,6 +66,8 @@ func TestCanvasMidjourneyPricingSummary(t *testing.T) {
 		model, mode, headline, compact string
 	}{
 		{inherited, "按次计费", "44 积分 / 次", "44积分/次"},
+		{upscale, "按次计费", "10 积分 / 次", "10积分/次"},
+		{variation, "按次计费", "32 积分 / 次", "32积分/次"},
 		{explicit, "按次计费", "3 积分 / 次", "3积分/次"},
 		{conditional, "动态计费", "动态计费", "动态计费"},
 		{perImage, "动态计费", "动态计费", "动态计费"},

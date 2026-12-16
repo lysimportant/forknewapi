@@ -19,12 +19,16 @@ func TestMidjourneyInheritedFixedTaskBilling(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		expression string
+		tier       string
 		amount     float64
 	}{
-		{"decimal", `tier("request", fixed(0.012345))`, 0.012345},
-		{"zero", `tier("request", fixed(0))`, 0},
-		{"version and exponent", `v1:tier( "request", fixed(1.25e-3) )`, 0.00125},
-		{"large whole price", `tier("request", fixed(1e19))`, 1e19},
+		{"decimal", `tier("request", fixed(0.012345))`, "request", 0.012345},
+		{"zero", `tier("request", fixed(0))`, "request", 0},
+		{"version and exponent", `v1:tier( "request", fixed(1.25e-3) )`, "request", 0.00125},
+		{"large whole price", `tier("request", fixed(1e19))`, "request", 1e19},
+		{"base tier", `tier("base", fixed(0.5))`, "base", 0.5},
+		{"single quoted default tier", `tier('default', fixed(1.6))`, "default", 1.6},
+		{"cjk tier", `tier("基础", fixed(0.05))`, "基础", 0.05},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			expression := NormalizeInheritedTaskBillingExpr(plugin, tc.expression)
@@ -35,7 +39,7 @@ func TestMidjourneyInheritedFixedTaskBilling(t *testing.T) {
 			})
 			require.NoError(t, err)
 			assert.Equal(t, tc.amount, cost)
-			assert.Equal(t, "request", trace.MatchedTier)
+			assert.Equal(t, tc.tier, trace.MatchedTier)
 			assert.Nil(t, trace.FixedPrice)
 			assert.Equal(t, tc.expression, NormalizeInheritedTaskBillingExpr("alibaba", tc.expression))
 		})
@@ -50,7 +54,7 @@ func TestMidjourneyInheritedFixedTaskBilling(t *testing.T) {
 			`tier("request", fixed(0.01)`,
 			`tier("request", fixed(0.01)) * image_count`,
 			`len > 10 ? tier("request", fixed(0.01)) : tier("base", p * 2)`,
-			`tier("other", fixed(0.01))`,
+			`tier("", fixed(0.01))`,
 			`tier("base", u("image_count") * 0.01)`,
 		} {
 			assert.Equal(t, expression, NormalizeInheritedTaskBillingExpr(plugin, expression))

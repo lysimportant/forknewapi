@@ -131,10 +131,10 @@ func ResolveTaskBillingExpr(pluginKey, model, mappedModel string) (expression st
 	return "", false, false
 }
 
-var fixedTaskRequestExpr = regexp.MustCompile(`^\s*tier\s*\(\s*"request"\s*,\s*fixed\s*\(\s*(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\s*\)\s*\)\s*$`)
+var fixedTaskRequestExpr = regexp.MustCompile(`^\s*tier\s*\(\s*(?:"[^"\\]+"|'[^'\\]+')\s*,\s*fixed\s*\(\s*(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\s*\)\s*\)\s*$`)
 
 // NormalizeInheritedTaskBillingExpr preserves the model's per-request amount
-// for Midjourney Imagine, whose task usage always reports one image grid.
+// for Midjourney tasks, whose task usage always reports one image result.
 // Plugin overrides must already use task billing semantics.
 func NormalizeInheritedTaskBillingExpr(pluginKey, expression string) string {
 	if pluginKey != "midjourney-image" {
@@ -148,11 +148,15 @@ func NormalizeInheritedTaskBillingExpr(pluginKey, expression string) string {
 	if err != nil || trace.FixedPrice == nil {
 		return expression
 	}
+	tierName := trace.MatchedTier
+	if tierName == "" {
+		tierName = "request"
+	}
 	price := strconv.FormatFloat(*trace.FixedPrice, 'f', -1, 64)
 	if *trace.FixedPrice >= 1<<63 && !strings.Contains(price, ".") {
 		price += ".0" // Keep large whole prices within the expression parser's float grammar.
 	}
-	return `tier("request", u("image_count") * ` + price + `)`
+	return `tier(` + strconv.Quote(tierName) + `, u("image_count") * ` + price + `)`
 }
 
 // TaskExprCompatible checks the schema contract even for usage references in
