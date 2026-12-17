@@ -265,8 +265,8 @@ describe('expression price summaries', () => {
     expect(summary?.secondaryEntries).toEqual([])
   })
 
-  test('includes a free task tier in its range', () => {
-    const summary = getDynamicPricingSummary(
+  test('excludes unconfigured zero-priced task tiers from range when positive tiers exist', () => {
+    const singlePositive = getDynamicPricingSummary(
       pricingModel({
         billing_mode: 'tiered_expr',
         billing_expr:
@@ -278,8 +278,47 @@ describe('expression price summaries', () => {
       }),
       { tokenUnit: 'M' }
     )
-    expect(summary?.primaryEntries[0]?.value).toBe(0)
-    expect(summary?.primaryEntries[0]?.formattedRange).toBe('$0 – $0.8')
+    expect(singlePositive?.primaryEntries[0]?.value).toBe(0.8)
+    expect(singlePositive?.primaryEntries[0]?.formatted).toBe('$0.8')
+    expect(singlePositive?.primaryEntries[0]?.formattedRange).toBeUndefined()
+
+    const sparseResolutionMatrix = getDynamicPricingSummary(
+      pricingModel({
+        model_name: 'kling-4.5',
+        billing_mode: 'tiered_expr',
+        billing_expr:
+          'u("resolution") == "480P" ? tier("480P", u("count") * 3.5) : u("resolution") == "720P" ? tier("720P", u("count") * 0) : u("resolution") == "768P" ? tier("768P", u("count") * 0) : u("resolution") == "1080P" ? tier("1080P", u("count") * 5.5) : u("resolution") == "2K" ? tier("2K", u("count") * 0) : tier("4K", u("count") * 0)',
+        billing_usage_schema: {
+          count: { type: 'number', unit: 'count' },
+          resolution: {
+            enum: ['480P', '720P', '768P', '1080P', '2K', '4K'],
+          },
+        },
+      }),
+      { tokenUnit: 'M' }
+    )
+    expect(sparseResolutionMatrix?.tier?.label).toBe('480P')
+    expect(sparseResolutionMatrix?.primaryEntries[0]?.value).toBe(3.5)
+    expect(sparseResolutionMatrix?.primaryEntries[0]?.minValue).toBe(3.5)
+    expect(sparseResolutionMatrix?.primaryEntries[0]?.maxValue).toBe(5.5)
+    expect(sparseResolutionMatrix?.primaryEntries[0]?.formatted).toBe('$3.5')
+    expect(sparseResolutionMatrix?.primaryEntries[0]?.formattedRange).toBe(
+      '$3.5 – $5.5'
+    )
+
+    const allFree = getDynamicPricingSummary(
+      pricingModel({
+        billing_mode: 'tiered_expr',
+        billing_expr: 'tier("free", u("seconds") * 0)',
+        billing_usage_schema: {
+          seconds: { type: 'number', unit: 'second' },
+        },
+      }),
+      { tokenUnit: 'M' }
+    )
+    expect(allFree?.primaryEntries[0]?.value).toBe(0)
+    expect(allFree?.primaryEntries[0]?.formatted).toBe('$0')
+    expect(allFree?.primaryEntries[0]?.formattedRange).toBeUndefined()
   })
 })
 

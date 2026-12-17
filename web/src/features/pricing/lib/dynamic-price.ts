@@ -154,6 +154,26 @@ function isTaskPricingTier(tier: DynamicPricingTier): tier is ParsedTaskTier {
   )
 }
 
+function selectLowestPricedTaskTier(
+  tiers: DynamicPricingTier[]
+): DynamicPricingTier | null {
+  let lowestTier: DynamicPricingTier | null = null
+  let lowestPositivePrice = Number.POSITIVE_INFINITY
+  for (const candidate of tiers) {
+    if (!isTaskPricingTier(candidate)) continue
+    const positivePrices = Object.values(candidate.unitPrices).filter(
+      (price) => Number.isFinite(price) && price > 0
+    )
+    if (positivePrices.length === 0) continue
+    const tierMin = Math.min(...positivePrices)
+    if (tierMin < lowestPositivePrice) {
+      lowestPositivePrice = tierMin
+      lowestTier = candidate
+    }
+  }
+  return lowestTier ?? tiers.at(-1) ?? null
+}
+
 export function isDynamicPricingModel(model: PricingModel): boolean {
   if (model.billing_plugin_variants?.length) {
     return model.billing_plugin_variants.some(
@@ -424,7 +444,7 @@ export function getDynamicPricingSummary(
     }
     const ranges = new Map<
       string,
-      { entry: DynamicPriceEntry; min: number; max: number }
+      { entry: DynamicPriceEntry; min: number; positiveMin: number; max: number }
     >()
     for (const providerEntries of [
       ...summaries.map((summary) => summary.entries),
@@ -442,24 +462,39 @@ export function getDynamicPricingSummary(
         ) {
           merged.unitLabel = entry.unitLabel
         }
+        const entryMin = entry.minValue ?? entry.value
+        const entryMax = entry.maxValue ?? entry.value
+        let positiveMin = range?.positiveMin ?? Infinity
+        if (entryMin > 0) {
+          positiveMin = Math.min(positiveMin, entryMin)
+        } else if (entryMax > 0) {
+          positiveMin = Math.min(positiveMin, entryMax)
+        }
         ranges.set(key, {
           entry: merged,
-          min: Math.min(range?.min ?? Infinity, entry.minValue ?? entry.value),
-          max: Math.max(range?.max ?? -Infinity, entry.maxValue ?? entry.value),
+          min: Math.min(range?.min ?? Infinity, entryMin),
+          positiveMin,
+          max: Math.max(range?.max ?? -Infinity, entryMax),
         })
       }
     }
-    const entries = [...ranges.values()].map(({ entry, min, max }) => ({
-      ...entry,
-      value: min,
-      minValue: min,
-      maxValue: max,
-      formatted: formatTaskUsageUnitPrice(min, options),
-      formattedRange:
-        min === max
-          ? undefined
-          : `${formatTaskUsageUnitPrice(min, options)} – ${formatTaskUsageUnitPrice(max, options)}`,
-    }))
+    const entries = [...ranges.values()].map(
+      ({ entry, min, positiveMin, max }) => {
+        const effectiveMin =
+          max > 0 && Number.isFinite(positiveMin) ? positiveMin : min
+        return {
+          ...entry,
+          value: effectiveMin,
+          minValue: effectiveMin,
+          maxValue: max,
+          formatted: formatTaskUsageUnitPrice(effectiveMin, options),
+          formattedRange:
+            effectiveMin === max
+              ? undefined
+              : `${formatTaskUsageUnitPrice(effectiveMin, options)} – ${formatTaskUsageUnitPrice(max, options)}`,
+        }
+      }
+    )
     const primaryKeys = new Set(
       summaries.flatMap((summary) =>
         summary.primaryEntries
@@ -517,7 +552,7 @@ export function getDynamicPricingSummary(
     : getCurrentTimePricingTiers(baseExpression, options.now ?? new Date())
   const summaryTiers = timeTiers ?? tiers
   const tier = isTaskUsage
-    ? (summaryTiers.at(-1) ?? null)
+    ? selectLowestPricedTaskTier(summaryTiers)
     : (summaryTiers[0] ?? null)
   const priceOptions = {
     ...options,
@@ -551,16 +586,25 @@ export function getDynamicPricingSummary(
     const priceRanges = new Map<string, { min: number; max: number }>()
     for (const [field] of getTaskNumberFields(model.billing_usage_schema)) {
       let min = Number.POSITIVE_INFINITY
+      let positiveMin = Number.POSITIVE_INFINITY
       let max = Number.NEGATIVE_INFINITY
       for (const taskTier of tiers) {
         if (!isTaskPricingTier(taskTier)) continue
         const value = Number(taskTier.unitPrices[field])
         if (!Number.isFinite(value) || value < 0) continue
         min = Math.min(min, value)
+        if (value > 0) {
+          positiveMin = Math.min(positiveMin, value)
+        }
         max = Math.max(max, value)
       }
       if (Number.isFinite(min) && Number.isFinite(max)) {
-        priceRanges.set(field, { min, max })
+        // Unconfigured matrix rows (such as unused resolution tiers) store 0 and
+        // render as "-" in the detail table; exclude them from the lower bound
+        // whenever at least one positive tier price is configured.
+        const effectiveMin =
+          max > 0 && Number.isFinite(positiveMin) ? positiveMin : min
+        priceRanges.set(field, { min: effectiveMin, max })
       }
     }
     entries = entries.map((entry) => {
@@ -568,6 +612,8 @@ export function getDynamicPricingSummary(
       if (!range) return entry
       return {
         ...entry,
+        value: range.min,
+        formatted: formatTaskUsageUnitPrice(range.min, options),
         minValue: range.min,
         maxValue: range.max,
         formattedRange:
