@@ -113,6 +113,10 @@ func summarizeMidjourneyTaskExpr(expression string, scale float64, note string) 
 }
 
 func summarizeTaskExpr(expression string, schema map[string]jsplugin.UsageFieldSchema, scale float64, note string) *canvasPricingSummary {
+	return summarizeTaskExprWithOptions(expression, schema, scale, note, false)
+}
+
+func summarizeTaskExprWithOptions(expression string, schema map[string]jsplugin.UsageFieldSchema, scale float64, note string, probeImageCount bool) *canvasPricingSummary {
 	expression = billing_setting.NormalizeLegacyVideoTaskExpr(expression, schema)
 	var enumKey string
 	var enumValues []string
@@ -164,11 +168,21 @@ func summarizeTaskExpr(expression string, schema map[string]jsplugin.UsageFieldS
 		return cost * scale, true
 	}
 
+	candidateKeys := []string{"count", "requests", "videos", "images"}
+	if probeImageCount {
+		candidateKeys = []string{"count", "requests", "image_count", "videos", "images"}
+	}
 	countKey := ""
-	for _, candidateKey := range []string{"count", "requests", "videos", "images"} {
+	for _, candidateKey := range candidateKeys {
 		if _, ok := schema[candidateKey]; ok {
 			countKey = candidateKey
 			break
+		}
+	}
+	countUnit := "条"
+	if countKey != "" {
+		if label := strings.TrimSpace(schema[countKey].UnitLabel["zh"]); label != "" {
+			countUnit = label
 		}
 	}
 	hasSeconds := false
@@ -238,7 +252,7 @@ func summarizeTaskExpr(expression string, schema map[string]jsplugin.UsageFieldS
 			if len(enumValues) > 0 {
 				tiers = append(tiers, canvasPricingTier{
 					Label: item.label + " 一口价",
-					Price: formatCanvasCredits(item.price) + " / 条",
+					Price: formatCanvasCredits(item.price) + " / " + countUnit,
 				})
 			}
 		}
@@ -246,9 +260,15 @@ func summarizeTaskExpr(expression string, schema map[string]jsplugin.UsageFieldS
 			refHead, _ := formatCanvasRange(refMin, refMax, "秒")
 			tiers = append(tiers, canvasPricingTier{Label: "参考视频附加", Price: "+" + refHead})
 		}
-		headline, compact := formatCanvasRange(minP, maxP, "条")
+		headline, compact := formatCanvasRange(minP, maxP, countUnit)
+		billingMode := "任务按条计费"
+		if countUnit == "次" {
+			billingMode = "按次计费"
+		} else if countUnit == "张" {
+			billingMode = "按张计费"
+		}
 		return &canvasPricingSummary{
-			BillingMode: "任务按条计费",
+			BillingMode: billingMode,
 			Headline:    headline,
 			Compact:     compact,
 			Tiers:       tiers,
@@ -289,8 +309,8 @@ func summarizeTaskExpr(expression string, schema map[string]jsplugin.UsageFieldS
 	if len(clipPrices) > 0 || len(secPrices) > 0 {
 		for _, item := range clipPrices {
 			tiers = append(tiers, canvasPricingTier{
-				Label: item.label + " 按条",
-				Price: formatCanvasCredits(item.price) + " / 条",
+				Label: item.label + " 按" + countUnit,
+				Price: formatCanvasCredits(item.price) + " / " + countUnit,
 			})
 		}
 		for _, item := range secPrices {
@@ -387,7 +407,12 @@ func buildCanvasPricingSummary(name string, profile canvasProfile, userGroup str
 						return summary
 					}
 				}
-				return summarizeTaskExpr(expression, candidate.usageValidationSchema(), scale, note)
+				mediaType := model.TaskPluginModelType(candidate.Plugin, candidate.ChannelSetting, candidate.UpstreamModel)
+				schema, _ := candidate.Plugin.Meta.UsageForModelType(candidate.UpstreamModel, mediaType)
+				if !billing_setting.TaskExprCompatible(expression, schema) {
+					schema = candidate.usageValidationSchema()
+				}
+				return summarizeTaskExprWithOptions(expression, schema, scale, note, candidate.Plugin.Meta.Key == "klong-image-partner")
 			}
 		}
 		billingName := name

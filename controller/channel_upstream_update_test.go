@@ -856,7 +856,7 @@ func TestFetchTaskPluginModelsCreatePreviewFiltersCatalogAndJoinsBasePath(t *tes
 
 func TestChannelPluginDiscoveryOnCreateAndEdit(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
-	for _, key := range []string{"zhiyingai-video", "klong-video-partner", "midjourney-image", "moon", "grok-video", "minimax-h3-video", "shumai-h3-video", "image2pro-video", "manju", "lingdong-video", "megaviews-video", "nskeven-video", "seedance-video", "v6k-video", "xdfd22-video"} {
+	for _, key := range []string{"zhiyingai-video", "klong-image-partner", "klong-video-partner", "midjourney-image", "moon", "grok-video", "minimax-h3-video", "shumai-h3-video", "image2pro-video", "manju", "lingdong-video", "megaviews-video", "nskeven-video", "seedance-video", "v6k-video", "xdfd22-video"} {
 		t.Run(key, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, http.MethodGet, r.Method)

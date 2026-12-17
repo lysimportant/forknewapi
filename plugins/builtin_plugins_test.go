@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var expectedKeys = []string{"alibaba", "doubao", "globalstore", "google", "grok-video", "hailuo", "image2pro-video", "jimeng", "kling", "klong-video-partner", "lingdong-video", "manju", "megaviews-video", "metaso-h3-video", "midjourney-image", "minimax-h3-video", "moon", "nskeven-video", "seedance-video", "shumai-h3-video", "sora", "sunoapi", "v6k-video", "vertex-ai", "vidu", "xai", "xdfd22-video", "yuanliu", "zhiyingai-video"}
+var expectedKeys = []string{"alibaba", "doubao", "globalstore", "google", "grok-video", "hailuo", "image2pro-video", "jimeng", "kling", "klong-image-partner", "klong-video-partner", "lingdong-video", "manju", "megaviews-video", "metaso-h3-video", "midjourney-image", "minimax-h3-video", "moon", "nskeven-video", "seedance-video", "shumai-h3-video", "sora", "sunoapi", "v6k-video", "vertex-ai", "vidu", "xai", "xdfd22-video", "yuanliu", "zhiyingai-video"}
 
 // The built-in request processing plugins and the stage hooks each exports.
 var requestPluginHooks = map[string][]string{
@@ -172,7 +172,7 @@ func TestChannelTaskPluginDiscoveryContract(t *testing.T) {
 }
 
 func TestChannelModelsPreserveExactUpstreamID(t *testing.T) {
-	for _, key := range []string{"midjourney-image", "grok-video", "minimax-h3-video", "shumai-h3-video"} {
+	for _, key := range []string{"midjourney-image", "klong-image-partner", "grok-video", "minimax-h3-video", "shumai-h3-video"} {
 		t.Run(key, func(t *testing.T) {
 			plugin, ok := jsplugin.DefaultRegistry.Generation().Get(key)
 			require.True(t, ok)
@@ -187,7 +187,7 @@ func TestChannelModelsPreserveExactUpstreamID(t *testing.T) {
 				ctx["model"] = model
 				protocol := "openai_video"
 				request := map[string]any{"model": model, "prompt": "a cloud", "seconds": 5}
-				if key == "midjourney-image" {
+				if key == "midjourney-image" || key == "klong-image-partner" {
 					protocol = "openai_image"
 					ctx["operation"] = "generate"
 					delete(request, "seconds")
@@ -245,7 +245,7 @@ func TestBuiltInTaskPluginResponsesAndUsageContracts(t *testing.T) {
 					break
 				}
 			}
-			if key == "midjourney-image" {
+			if key == "midjourney-image" || key == "klong-image-partner" {
 				assert.False(t, foundResponses)
 				for _, path := range []string{"/v1/images/generations", "/v1/images/edits"} {
 					binding, claimed := registry.Generation().LookupPluginEndpoint("POST", path, key)
@@ -326,7 +326,7 @@ func TestBuiltInResponsesDecodersEchoChannelMappedAlias(t *testing.T) {
 		"minimax-h3-video": {"model": "alias-under-test", "input": "a cat walking on the beach", "seconds": 6},
 	}
 	for _, key := range expectedKeys {
-		if key == "midjourney-image" || key == "yuanliu" || key == "metaso-h3-video" || key == "seedance-video" || key == "globalstore" || key == "image2pro-video" || key == "lingdong-video" || key == "manju" || key == "megaviews-video" || key == "nskeven-video" || key == "v6k-video" || key == "xdfd22-video" || key == "klong-video-partner" || key == "zhiyingai-video" {
+		if key == "midjourney-image" || key == "klong-image-partner" || key == "yuanliu" || key == "metaso-h3-video" || key == "seedance-video" || key == "globalstore" || key == "image2pro-video" || key == "lingdong-video" || key == "manju" || key == "megaviews-video" || key == "nskeven-video" || key == "v6k-video" || key == "xdfd22-video" || key == "klong-video-partner" || key == "zhiyingai-video" {
 			continue
 		}
 		t.Run(key, func(t *testing.T) {

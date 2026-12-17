@@ -145,3 +145,59 @@ func TestSummarizeTokenOrFixedExpr(t *testing.T) {
 	require.Len(t, tokenSummary.Tiers, 3)
 	assert.Equal(t, canvasPricingTier{Label: "缓存读取 / 1M", Price: "7 积分"}, tokenSummary.Tiers[2])
 }
+
+func TestCanvasKlongImagePartnerPricingSummary(t *testing.T) {
+	db := setupCanvasBridgeDB(t, "sqlite")
+	transport := blockCanvasEstimateNetwork(t)
+	const mjModel, b3Model = "midjourney-v8.2", "nano-banana-3"
+	ch := canvasFixtureChannel(t, db, "vip", mjModel, b3Model)
+	require.NoError(t, db.Model(ch).Updates(map[string]any{
+		"type": constant.ChannelTypeTaskPlugin, "setting": `{"task_plugin_key":"klong-image-partner"}`,
+	}).Error)
+	model.InitChannelCache()
+	require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"default":{"vip":1}}`))
+	operation_setting.USDExchangeRate = 1
+	withTieredBillingConfig(t,
+		map[string]string{mjModel: "tiered_expr", b3Model: "tiered_expr"},
+		map[string]string{
+			mjModel: `tier("request", u("requests") * 0.40)`,
+			b3Model: `u("resolution_tier") == "1k" ? tier("1k", u("image_count") * 0.1) : tier("4k", u("image_count") * 0.5)`,
+		},
+	)
+
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+		common.SetContextKey(c, constant.ContextKeyTokenGroup, "vip")
+		c.Next()
+	})
+	router.GET("/v1/canvas/catalog", GetCanvasCatalog)
+	response := canvasBridgeRequest(t, router, http.MethodGet, "/v1/canvas/catalog", "", nil)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	var catalog struct {
+		Models []canvasCatalogModel `json:"models"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &catalog))
+	require.Len(t, catalog.Models, 2)
+	items := make(map[string]canvasCatalogModel, 2)
+	for _, item := range catalog.Models {
+		items[item.ID] = item
+	}
+
+	mjItem := items[mjModel]
+	require.True(t, mjItem.Available, mjItem.UnavailableReason)
+	require.Equal(t, "openai-images", mjItem.Contract)
+	require.NotNil(t, mjItem.PricingSummary)
+	assert.Equal(t, "按次计费", mjItem.PricingSummary.BillingMode)
+	assert.Equal(t, "40 积分 / 次", mjItem.PricingSummary.Headline)
+	assert.Equal(t, "40积分/次", mjItem.PricingSummary.Compact)
+	assert.Empty(t, mjItem.PricingSummary.Tiers)
+
+	b3Item := items[b3Model]
+	require.True(t, b3Item.Available, b3Item.UnavailableReason)
+	require.NotNil(t, b3Item.PricingSummary)
+	assert.Equal(t, "按张计费", b3Item.PricingSummary.BillingMode)
+	assert.Equal(t, "10 – 50 积分 / 张", b3Item.PricingSummary.Headline)
+	assert.Equal(t, "10–50积分/张", b3Item.PricingSummary.Compact)
+	assert.Zero(t, transport.requests.Load())
+}
