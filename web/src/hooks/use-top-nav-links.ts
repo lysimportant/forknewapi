@@ -20,7 +20,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useStatus } from '@/hooks/use-status'
-import { DEFAULT_DOCS_LINK, MANJU_CANVAS_URL } from '@/lib/constants'
+import { MANJU_CANVAS_URL } from '@/lib/constants'
 import { parseHeaderNavModulesFromStatus } from '@/lib/nav-modules'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -56,9 +56,6 @@ export function useTopNavLinks(): TopNavLink[] {
     )
   }, [status])
 
-  // Documentation link (may be external)
-  const docsLink: string | undefined = status?.docs_link as string | undefined
-
   const isAuthed = !!auth?.user
 
   const links: TopNavLink[] = []
@@ -87,12 +84,12 @@ export function useTopNavLinks(): TopNavLink[] {
     links.push({ title: t('Rankings'), href: '/rankings', requiresAuth })
   }
 
-  // Docs (supports external links)；空值回退到与后端一致的默认文档地址，避免死链
+  // 站内对接文档，不再跳转外部文档链接
   if (modules?.docs !== false) {
     links.push({
-      title: t('Docs'),
-      href: docsLink || DEFAULT_DOCS_LINK,
-      external: true,
+      title: t('Integration Docs'),
+      href: '/docs',
+      external: false,
     })
   }
 

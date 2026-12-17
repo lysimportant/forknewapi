@@ -80,6 +80,7 @@ function renderAbout(statusOverrides: Record<string, unknown> = {}) {
     '/dashboard',
     '/pricing',
     '/rankings',
+    '/docs',
     '/about',
     '/sign-in',
     '/sign-up',
