@@ -72,6 +72,20 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.POST("/canvas/groups/:group/rotate", middleware.DisableCache(), anonymousRequestBodyLimit, controller.PostCanvasRotateGroup)
 		apiRouter.POST("/canvas/groups/:group/repair", middleware.DisableCache(), anonymousRequestBodyLimit, controller.PostCanvasRepairGroup)
 		apiRouter.POST("/canvas/revoke", middleware.DisableCache(), anonymousRequestBodyLimit, controller.PostCanvasRevoke)
+		canvasTopUpRoute := apiRouter.Group("/canvas/topup", middleware.DisableCache(), controller.CanvasGrantUserAuth())
+		{
+			canvasTopUpRoute.GET("/info", controller.GetTopUpInfo)
+			canvasTopUpRoute.POST("/redeem", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.TopUp)
+			canvasTopUpRoute.POST("/amount", anonymousRequestBodyLimit, controller.RequestAmount)
+			canvasTopUpRoute.POST("/pay", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.RequestEpay)
+			canvasTopUpRoute.POST("/stripe/amount", anonymousRequestBodyLimit, controller.RequestStripeAmount)
+			canvasTopUpRoute.POST("/stripe/pay", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.RequestStripePay)
+			canvasTopUpRoute.POST("/creem/pay", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.RequestCreemPay)
+			canvasTopUpRoute.POST("/waffo/amount", anonymousRequestBodyLimit, controller.RequestWaffoAmount)
+			canvasTopUpRoute.POST("/waffo/pay", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.RequestWaffoPay)
+			canvasTopUpRoute.POST("/waffo-pancake/amount", anonymousRequestBodyLimit, controller.RequestWaffoPancakeAmount)
+			canvasTopUpRoute.POST("/waffo-pancake/pay", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.RequestWaffoPancakePay)
+		}
 
 		apiRouter.POST("/stripe/webhook", anonymousRequestBodyLimit, controller.StripeWebhook)
 		apiRouter.POST("/creem/webhook", anonymousRequestBodyLimit, controller.CreemWebhook)
