@@ -19,7 +19,7 @@ const IMAGE_COUNT_FIELD = {
   type: "number",
   unit: "count",
   unitLabel: { en: "image", zh: "张" },
-  description: { en: "Generated image count", zh: "生成图片张数" },
+  description: { en: "Image generation unit price", zh: "图片生成单价" },
 };
 
 const REQUEST_COUNT_FIELD = {
@@ -27,8 +27,8 @@ const REQUEST_COUNT_FIELD = {
   unit: "count",
   unitLabel: { en: "request", zh: "次" },
   description: {
-    en: "Billable generation requests (Midjourney outputs 4 images per request)",
-    zh: "按次计费请求数（如 Midjourney 每次含 4 张成图）",
+    en: "Image generation request unit price",
+    zh: "按次生图单价",
   },
 };
 
@@ -71,9 +71,11 @@ export const meta = {
     en: "Official Klong API async image plugin (/v1/images/tasks) for Midjourney v8.2, Nano Banana, Seedream, Grok, and GPT-Image",
     zh: "小恐龙 API 异步画图插件（/v1/images/tasks），通过标准图片协议支持 Midjourney v8.2、Nano Banana、Seedream、Grok 与 GPT-Image",
   },
-  version: "1.0.0",
-  author: { name: "Klong AI" },
+  version: "1.2.1",
+  website: "https://docs.klong.lat/docs/image/new-api-plugin",
+  author: { name: "Klong AI", url: "https://docs.klong.lat" },
   baseUrl: DEFAULT_BASE_URL,
+  allowedHosts: ["api.klong.lat", "api.klong-ai.com"],
   upstreams: ["vendor", "new_api"],
   models: [],
   modelRouting: "channel",
@@ -209,6 +211,9 @@ function hasAnyReferenceMedia(payload) {
     "image_urls",
     "reference_images",
     "base64Array",
+    "cref",
+    "sref",
+    "dref",
     "file",
     "files",
     "file_url",
@@ -225,7 +230,7 @@ function hasAnyReferenceMedia(payload) {
 }
 
 function hasAnyImageReference(payload) {
-  for (const key of ["image", "images", "image_url", "image_urls", "reference_images", "base64Array"]) {
+  for (const key of ["image", "images", "image_url", "image_urls", "reference_images", "base64Array", "cref", "sref", "dref"]) {
     const val = payload[key];
     if (Array.isArray(val) && val.length > 0) return true;
     if (isObject(val)) return true;
@@ -256,6 +261,8 @@ function decodeMultipartOrJson(bodyObj) {
     "image_urls[]",
     "reference_images",
     "reference_images[]",
+    "sref",
+    "sref[]",
     "file",
     "file[]",
     "files",
@@ -312,6 +319,10 @@ function decodeMultipartOrJson(bodyObj) {
     };
     if (cleanField === "mask") {
       out.mask = refMarker;
+    } else if (cleanField === "cref" || cleanField === "dref") {
+      out[cleanField] = refMarker;
+    } else if (cleanField === "sref") {
+      out.sref = out.sref === undefined ? refMarker : (Array.isArray(out.sref) ? out.sref : [out.sref]).concat(refMarker);
     } else if (cleanField === "file" || cleanField === "files") {
       docRefs.push(refMarker);
     } else if (cleanField === "video") {
@@ -568,6 +579,12 @@ function extractImageEntries(dataObj) {
     }
     if (typeof item.format === "string" && item.format.trim()) {
       entry.format = item.format.trim();
+    }
+    if (typeof item.layer_index === "number" && Number.isFinite(item.layer_index)) {
+      entry.layer_index = item.layer_index;
+    }
+    if (typeof item.layer_name === "string" && item.layer_name.trim()) {
+      entry.layer_name = item.layer_name.trim();
     }
     out.push(entry);
   }

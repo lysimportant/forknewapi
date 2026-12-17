@@ -257,6 +257,37 @@ func TestKlongImagePartnerEditAndValidationBoundaries(t *testing.T) {
 	parts := submit["parts"].([]any)
 	assert.Contains(t, parts, map[string]any{"name": "image", "fileRef": "request_file:image[]", "filename": "ref.png"})
 
+	// Multipart cref/sref/dref uploads preserve their dedicated Midjourney reference field names
+	refDecoded, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_image", "decodeRequest"}, map[string]any{
+		"model":         "midjourney-v8.2",
+		"upstreamModel": "midjourney-v8.2",
+		"operation":     "edit",
+		"body": map[string]any{
+			"kind":   "multipart",
+			"fields": map[string]any{"prompt": []any{"editorial portrait"}, "cw": []any{"80"}, "sw": []any{"200"}},
+			"files": []any{
+				map[string]any{"field": "cref", "ref": "request_file:cref", "filename": "face.jpg", "mimeType": "image/jpeg", "size": 2048},
+				map[string]any{"field": "sref", "ref": "request_file:sref", "filename": "style.jpg", "mimeType": "image/jpeg", "size": 2048},
+				map[string]any{"field": "dref", "ref": "request_file:dref", "filename": "depth.png", "mimeType": "image/png", "size": 2048},
+			},
+		},
+	})
+	require.NoError(t, err)
+	refIntent := klongImgObject(t, refDecoded)
+	refSubmit := klongImgCallObject(t, plugin, "buildSubmitRequest", map[string]any{
+		"baseUrl":       "https://api.klong.lat",
+		"apiKey":        "sk-klong-test",
+		"model":         "midjourney-v8.2",
+		"upstreamModel": "midjourney-v8.2",
+		"operation":     "edit",
+		"requestBody":   refIntent["requestBody"],
+	})
+	assert.Equal(t, "multipart", refSubmit["bodyType"])
+	refParts := refSubmit["parts"].([]any)
+	assert.Contains(t, refParts, map[string]any{"name": "cref", "fileRef": "request_file:cref", "filename": "face.jpg"})
+	assert.Contains(t, refParts, map[string]any{"name": "sref", "fileRef": "request_file:sref", "filename": "style.jpg"})
+	assert.Contains(t, refParts, map[string]any{"name": "dref", "fileRef": "request_file:dref", "filename": "depth.png"})
+
 	// Rejected Midjourney cases
 	for _, tc := range []struct {
 		name, op string
@@ -318,4 +349,18 @@ func TestKlongImagePartnerNonMjUsageAndProfiles(t *testing.T) {
 	// Nano Banana 2 -> 3-tier (1k/2k/4k)
 	b2Schema, _ := plugin.Meta.UsageForModel("nano-banana-2")
 	assert.Equal(t, []string{"1k", "2k", "4k"}, b2Schema["resolution_tier"].Enum)
+
+	// Layer decomposition metadata is preserved on render
+	layerRendered, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_image", "render"}, map[string]any{}, map[string]any{
+		"data": map[string]any{
+			"status": "completed",
+			"data": []any{
+				map[string]any{"url": "https://getapib.org/layer/0.png", "layer_index": 0, "layer_name": "background"},
+			},
+		},
+	})
+	require.NoError(t, err)
+	layerEntry := klongImgObject(t, layerRendered)["data"].([]any)[0].(map[string]any)
+	assert.Equal(t, float64(0), layerEntry["layer_index"])
+	assert.Equal(t, "background", layerEntry["layer_name"])
 }
