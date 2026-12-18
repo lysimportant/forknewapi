@@ -218,3 +218,65 @@ func TestKlongPartnerPluginUnifiedSchemaAndBilling(t *testing.T) {
 	assert.Equal(t, float64(6), completed["input_video_seconds"])
 	assert.Equal(t, float64(0), completed["input_audios"])
 }
+
+func TestKlongPartnerCanvasOmniReferenceMetadata(t *testing.T) {
+	plugin := loadKlongPartnerPlugin(t)
+	rawBody := map[string]any{
+		"model":  "seedance2.5-fast",
+		"prompt": "omni reference showcase",
+		"metadata": map[string]any{
+			"omni_reference_task_type": "omni_reference",
+			"ratio":                    "16:9",
+			"resolution":               "720p",
+			"seconds":                  6,
+			"content": []any{
+				map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://cdn.example/first.png"}, "role": "first_frame"},
+				map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://cdn.example/ref1.png"}, "role": "reference_image"},
+				map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://cdn.example/ref2.png"}, "role": "reference_image"},
+				map[string]any{"type": "video_url", "video_url": map[string]any{"url": "https://cdn.example/ref.mp4", "duration_seconds": 6}, "role": "reference_video"},
+				map[string]any{"type": "audio_url", "audio_url": map[string]any{"url": "https://cdn.example/ref.mp3"}, "role": "reference_audio"},
+			},
+		},
+	}
+
+	decodedVal, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
+		"operation":     "create",
+		"model":         "seedance2.5-fast",
+		"upstreamModel": "seedance2.5-fast",
+		"body":          map[string]any{"kind": "json", "value": rawBody},
+	})
+	require.NoError(t, err)
+	decoded := klongObject(t, decodedVal)
+	assert.Equal(t, "reference_to_video", decoded["action"])
+
+	submit := klongCallObject(t, plugin, "buildSubmitRequest", map[string]any{
+		"baseUrl":       "https://klong.invalid/v1",
+		"apiKey":        "fixture-only",
+		"model":         "seedance2.5-fast",
+		"upstreamModel": "seedance2.5-fast",
+		"requestBody":   decoded["requestBody"],
+	})
+	body, ok := submit["body"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "https://cdn.example/first.png", body["first_frame"])
+	assert.Equal(t, []any{"https://cdn.example/ref1.png", "https://cdn.example/ref2.png"}, body["reference_images"])
+	assert.Equal(t, []any{map[string]any{"url": "https://cdn.example/ref.mp4", "duration_seconds": float64(6)}}, body["reference_videos"])
+	assert.Equal(t, []any{"https://cdn.example/ref.mp3"}, body["reference_audios"])
+	assert.Equal(t, "16:9", body["ratio"])
+	assert.Equal(t, "720p", body["resolution"])
+	assert.Equal(t, float64(6), body["seconds"])
+	assert.NotContains(t, body, "metadata")
+
+	usage := klongCallObject(t, plugin, "extractUsage", map[string]any{
+		"model":         "seedance2.5-fast",
+		"upstreamModel": "seedance2.5-fast",
+		"requestBody":   decoded["requestBody"],
+	})
+	assert.Equal(t, float64(1), usage["count"])
+	assert.Equal(t, float64(6), usage["seconds"])
+	assert.Equal(t, "720P", usage["resolution"])
+	assert.Equal(t, float64(2), usage["input_images"])
+	assert.Equal(t, float64(1), usage["input_videos"])
+	assert.Equal(t, float64(6), usage["input_video_seconds"])
+	assert.Equal(t, float64(1), usage["input_audios"])
+}

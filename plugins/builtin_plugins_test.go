@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var expectedKeys = []string{"alibaba", "doubao", "globalstore", "google", "grok-video", "hailuo", "image2pro-video", "jimeng", "kling", "klong-image-partner", "klong-video-partner", "lingdong-video", "manju", "megaviews-video", "metaso-h3-video", "midjourney-image", "minimax-h3-video", "moon", "nskeven-video", "seedance-video", "shumai-h3-video", "sora", "sunoapi", "v6k-video", "vertex-ai", "vidu", "xai", "xdfd22-video", "yuanliu", "zhiyingai-video"}
+var expectedKeys = []string{"alibaba", "doubao", "globalstore", "google", "grok-video", "hailuo", "image2pro-video", "jimeng", "kling", "klong-image-partner", "klong-video-partner", "lingdong-video", "manju", "megaviews-video", "metaso-h3-video", "midjourney-image", "minimax-h3-video", "moon", "nskeven-video", "seedance-video", "sora", "sunoapi", "v6k-video", "vertex-ai", "vidu", "xai", "xdfd22-video", "yuanliu", "zhiyingai-video"}
 
 // The built-in request processing plugins and the stage hooks each exports.
 var requestPluginHooks = map[string][]string{
@@ -172,7 +172,7 @@ func TestChannelTaskPluginDiscoveryContract(t *testing.T) {
 }
 
 func TestChannelModelsPreserveExactUpstreamID(t *testing.T) {
-	for _, key := range []string{"midjourney-image", "klong-image-partner", "grok-video", "minimax-h3-video", "shumai-h3-video"} {
+	for _, key := range []string{"midjourney-image", "klong-image-partner", "grok-video", "minimax-h3-video"} {
 		t.Run(key, func(t *testing.T) {
 			plugin, ok := jsplugin.DefaultRegistry.Generation().Get(key)
 			require.True(t, ok)
@@ -338,7 +338,7 @@ func TestBuiltInResponsesDecodersEchoChannelMappedAlias(t *testing.T) {
 			alias := "alias-under-test"
 			upstreamModel := map[string]string{
 				"grok-video": "grok-imagine-video-1.5", "minimax-h3-video": "minimax_h3-1080p",
-				"shumai-h3-video": "h3", "moon": "seedance-2-0-official",
+				"moon": "seedance-2-0-official",
 			}[key]
 			if plugin.Meta.ModelRouting != "channel" {
 				require.NotEmpty(t, plugin.Meta.Models)

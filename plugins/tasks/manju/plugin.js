@@ -2,18 +2,32 @@
 const RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
 const RESOLUTIONS = ["480P", "720P", "768P", "1080P", "2K", "4K"];
 const IMAGE_BYTES = 15 * 1024 * 1024;
+const FIRST_FRAME_FIELDS = ["first_frame", "first_frame_url", "firstFrame", "start_frame", "image"];
+const LAST_FRAME_FIELDS = ["last_frame", "last_frame_url", "lastFrame", "end_frame"];
 const REFERENCES = [
-  { field: "reference_images", aliases: ["input_reference", "image_refs"], max: 30 },
-  { field: "reference_videos", aliases: ["video_refs"], max: 10 },
-  { field: "reference_audios", aliases: ["audio_refs"], max: 10 },
+  { field: "reference_images", aliases: ["input_reference", "image_refs", "images", "image_urls", "referenceImages"], max: 30 },
+  { field: "reference_videos", aliases: ["video_refs", "videos", "video_urls", "referenceVideos"], max: 10 },
+  { field: "reference_audios", aliases: ["audio_refs", "audios", "audio_urls", "referenceAudios"], max: 10 },
 ];
+const METADATA_TRANSPORT_KEYS = new Set([
+  "content",
+  "ratio",
+  "aspect_ratio",
+  "resolution",
+  "seconds",
+  "duration",
+  "omni_reference_task_type",
+  ...FIRST_FRAME_FIELDS,
+  ...LAST_FRAME_FIELDS,
+  ...REFERENCES.flatMap(({ field, aliases }) => [field, ...aliases]),
+]);
 
 export const meta = {
   apiVersion: 1,
   key: "manju",
   name: "Manju Video",
   description: { en: "Manju video generation from text, images, video and audio", zh: "Manju 文生视频与图像、视频、音频参考生成" },
-  version: "1.1.0",
+  version: "1.2.0",
   author: { name: "new-api contributors" },
   baseUrl: "https://manju.my",
   models: [],
@@ -88,8 +102,134 @@ function validReference(value, image) {
   return value.length <= 8192 && /^https?:\/\/[a-z0-9][a-z0-9.-]*(?::(?:80|443))?(?:[/?][^\s\\#]*)?$/i.test(value);
 }
 
-// Build the wire body and the billing facts from the same validated input. Metadata is
-// opaque customer data on Manju, never an override for duration or reference usage.
+function extractRefURL(value, nestedKey) {
+  if (typeof value === "string") return value;
+  if (!isObject(value)) return value;
+  if (typeof value.url === "string") return value.url;
+  if (nestedKey && value[nestedKey] !== undefined) return extractRefURL(value[nestedKey]);
+  if (value.image_url !== undefined) return extractRefURL(value.image_url);
+  return value;
+}
+
+function appendUnique(target, items) {
+  for (const item of items) {
+    if (!target.includes(item)) target.push(item);
+  }
+}
+
+function collectSourceRefs(source) {
+  const result = { reference_images: [], reference_videos: [], reference_audios: [] };
+  for (const { field, aliases, max } of REFERENCES) {
+    const names = [field, ...aliases].filter((name) => source[name] !== undefined && source[name] !== null);
+    if (!names.length) continue;
+    if (names.length > 1) throw new Error("Provide only one spelling of " + field);
+    let refs = source[names[0]];
+    if (names[0] === "input_reference" && typeof refs === "string") refs = [refs];
+    if (!Array.isArray(refs)) throw new Error("Invalid or too many references in " + field);
+    const normalized = refs.map((ref) => extractRefURL(ref));
+    if (normalized.length > max || normalized.some((ref) => !validReference(ref, field === "reference_images"))) {
+      throw new Error("Invalid or too many references in " + field);
+    }
+    result[field] = normalized;
+  }
+  return result;
+}
+
+function collectFrameURLs(source) {
+  let firstFrame = "";
+  for (const name of FIRST_FRAME_FIELDS) {
+    if (source[name] === undefined || source[name] === null) continue;
+    const raw = Array.isArray(source[name]) && source[name].length === 1 ? source[name][0] : source[name];
+    const url = extractRefURL(raw);
+    if (!validReference(url, true)) throw new Error("Invalid or too many references in reference_images");
+    if (firstFrame && firstFrame !== url) throw new Error("Conflicting first frame reference");
+    firstFrame = url;
+  }
+  let lastFrame = "";
+  for (const name of LAST_FRAME_FIELDS) {
+    if (source[name] === undefined || source[name] === null) continue;
+    const raw = Array.isArray(source[name]) && source[name].length === 1 ? source[name][0] : source[name];
+    const url = extractRefURL(raw);
+    if (!validReference(url, true)) throw new Error("Invalid or too many references in reference_images");
+    if (lastFrame && lastFrame !== url) throw new Error("Conflicting last frame reference");
+    lastFrame = url;
+  }
+  return { firstFrame, lastFrame };
+}
+
+function extractMetadataTransport(metadata) {
+  const out = {
+    reference_images: [],
+    reference_videos: [],
+    reference_audios: [],
+    firstFrame: "",
+    lastFrame: "",
+    remaining: {},
+  };
+  for (const [key, value] of Object.entries(metadata)) {
+    if (!METADATA_TRANSPORT_KEYS.has(key)) {
+      out.remaining[key] = value;
+    }
+  }
+  if (metadata.seconds !== undefined) out.seconds = metadata.seconds;
+  if (metadata.duration !== undefined) out.duration = metadata.duration;
+  if (metadata.ratio !== undefined) out.ratio = metadata.ratio;
+  if (metadata.aspect_ratio !== undefined) out.aspect_ratio = metadata.aspect_ratio;
+  if (metadata.resolution !== undefined) out.resolution = metadata.resolution;
+
+  if (metadata.content !== undefined) {
+    if (!Array.isArray(metadata.content)) throw new Error("Metadata content must be an array");
+    for (const item of metadata.content) {
+      if (!isObject(item)) throw new Error("Metadata content entries must be JSON objects");
+      if (item.type === "text") continue;
+      if (item.type === "image_url") {
+        const url = extractRefURL(item, "image_url");
+        if (!validReference(url, true)) throw new Error("Invalid reference image URL in metadata.content");
+        const role = typeof item.role === "string" ? item.role.trim() : "";
+        if (role === "first_frame") {
+          if (out.firstFrame && out.firstFrame !== url) throw new Error("Conflicting first frame reference");
+          out.firstFrame = url;
+        } else if (role === "last_frame") {
+          if (out.lastFrame && out.lastFrame !== url) throw new Error("Conflicting last frame reference");
+          out.lastFrame = url;
+        } else {
+          out.reference_images.push(url);
+        }
+        continue;
+      }
+      if (item.type === "video_url") {
+        const url = extractRefURL(item, "video_url");
+        if (!validReference(url, false)) throw new Error("Invalid reference video URL in metadata.content");
+        out.reference_videos.push(url);
+        continue;
+      }
+      if (item.type === "audio_url") {
+        const url = extractRefURL(item, "audio_url");
+        if (!validReference(url, false)) throw new Error("Invalid reference audio URL in metadata.content");
+        out.reference_audios.push(url);
+      }
+    }
+  }
+
+  const metaRefs = collectSourceRefs(metadata);
+  const metaFrames = collectFrameURLs(metadata);
+  if (metaFrames.firstFrame) {
+    if (out.firstFrame && out.firstFrame !== metaFrames.firstFrame) throw new Error("Conflicting first frame reference");
+    out.firstFrame = metaFrames.firstFrame;
+  }
+  if (metaFrames.lastFrame) {
+    if (out.lastFrame && out.lastFrame !== metaFrames.lastFrame) throw new Error("Conflicting last frame reference");
+    out.lastFrame = metaFrames.lastFrame;
+  }
+  appendUnique(out.reference_images, metaRefs.reference_images);
+  appendUnique(out.reference_videos, metaRefs.reference_videos);
+  appendUnique(out.reference_audios, metaRefs.reference_audios);
+  return out;
+}
+
+// Build the wire body and the billing facts from the same validated input.
+// Protocol transport fields inside metadata (content/ratio/resolution/etc.) are translated
+// to Manju native fields, while remaining custom customer keys pass through in body.metadata.
 function videoRequest(ctx, input, files) {
   const model = ctx.upstreamModel || ctx.model;
   if (typeof model !== "string" || !model.trim() || /[\x00-\x1f\x7f]/.test(model)) throw new Error("Invalid Manju model ID");
@@ -99,16 +239,33 @@ function videoRequest(ctx, input, files) {
   if (prompt.length > 8000) throw new Error("Prompt must contain 5 to 4000 characters");
   const length = Array.from(prompt).length;
   if (length < 5 || length > 4000) throw new Error("Prompt must contain 5 to 4000 characters");
+
+  let metaTransport = null;
+  if (input.metadata !== undefined && input.metadata !== null) {
+    if (!isObject(input.metadata)) throw new Error("Metadata must be a JSON object");
+    metaTransport = extractMetadataTransport(input.metadata);
+  }
+
   if (input.seconds !== undefined && input.duration !== undefined && String(input.seconds) !== String(input.duration))
     throw new Error("Conflicting seconds and duration");
   let seconds = input.seconds === undefined ? input.duration : input.seconds;
+  if (seconds === undefined && metaTransport) {
+    seconds = metaTransport.seconds === undefined ? metaTransport.duration : metaTransport.seconds;
+  }
   if (seconds === undefined) seconds = 5;
   if (typeof seconds === "string" && /^\d{1,2}$/.test(seconds)) seconds = Number(seconds);
   if (!validSeconds(seconds)) throw new Error("Video duration must be an integer from 4 to 30 seconds");
 
   if (input.resolution !== undefined && !["720p", "720P"].includes(input.resolution))
     throw new Error("This Manju video request requires 720p");
+
   let ratio = input.ratio === undefined ? input.aspect_ratio : input.ratio;
+  if (input.aspect_ratio !== undefined && input.ratio !== undefined && input.aspect_ratio !== input.ratio) {
+    throw new Error("Invalid or conflicting video ratio");
+  }
+  if (typeof ratio === "string" && ratio.trim().toLowerCase() === "adaptive") {
+    ratio = "16:9";
+  }
   if (input.size !== undefined && !["720p", "720P"].includes(input.size)) {
     const match = typeof input.size === "string" && /^(\d{3,4})x(\d{3,4})$/i.exec(input.size);
     if (!match || Math.min(Number(match[1]), Number(match[2])) !== 720) throw new Error("Unsupported 720p video size");
@@ -119,27 +276,48 @@ function videoRequest(ctx, input, files) {
     if (!sizeRatio || (ratio !== undefined && sizeRatio !== ratio)) throw new Error("Invalid size or conflicting ratio");
     ratio = sizeRatio;
   }
+  if (ratio === undefined && metaTransport) {
+    const metaRatio = metaTransport.ratio === undefined ? metaTransport.aspect_ratio : metaTransport.ratio;
+    if (typeof metaRatio === "string" && metaRatio.trim()) {
+      ratio = metaRatio.trim().toLowerCase() === "adaptive" ? "16:9" : metaRatio.trim();
+    }
+  }
   if (ratio === undefined) ratio = "16:9";
-  if (!RATIOS.includes(ratio) || (input.aspect_ratio !== undefined && input.aspect_ratio !== ratio)) throw new Error("Invalid or conflicting video ratio");
+  if (!RATIOS.includes(ratio)) throw new Error("Invalid or conflicting video ratio");
   const body = { model, prompt, seconds, ratio, resolution: "720p" };
-  if (input.metadata !== undefined) {
-    if (!isObject(input.metadata)) throw new Error("Metadata must be a JSON object");
-    const json = JSON.stringify(input.metadata);
+  if (metaTransport && Object.keys(metaTransport.remaining).length > 0) {
+    const json = JSON.stringify(metaTransport.remaining);
     if (json.length > 2048 || encodeURIComponent(json).replace(/%../g, "x").length > 2048) throw new Error("Metadata exceeds 2048 bytes");
     if (json.includes('"__fileRef":')) throw new Error("Reserved file reference in metadata");
-    body.metadata = input.metadata;
+    body.metadata = metaTransport.remaining;
   }
 
-  for (const { field, aliases, max } of REFERENCES) {
-    const names = [field, ...aliases].filter((name) => input[name] !== undefined);
-    if (!names.length) continue;
-    if (names.length > 1) throw new Error("Provide only one spelling of " + field);
-    let refs = input[names[0]];
-    if (names[0] === "input_reference" && typeof refs === "string") refs = [refs];
-    if (!Array.isArray(refs) || refs.length > max || refs.some((ref) => !validReference(ref, field === "reference_images")))
-      throw new Error("Invalid or too many references in " + field);
-    if (refs.length) body[field] = refs.slice();
-  }
+  const topRefs = collectSourceRefs(input);
+  const topFrames = collectFrameURLs(input);
+  const firstFrame = topFrames.firstFrame || metaTransport?.firstFrame || "";
+  const lastFrame = topFrames.lastFrame || metaTransport?.lastFrame || "";
+
+  const allImages = [];
+  if (firstFrame) allImages.push(firstFrame);
+  appendUnique(allImages, topRefs.reference_images);
+  if (metaTransport) appendUnique(allImages, metaTransport.reference_images);
+  if (lastFrame && !allImages.includes(lastFrame)) allImages.push(lastFrame);
+
+  const allVideos = [];
+  appendUnique(allVideos, topRefs.reference_videos);
+  if (metaTransport) appendUnique(allVideos, metaTransport.reference_videos);
+
+  const allAudios = [];
+  appendUnique(allAudios, topRefs.reference_audios);
+  if (metaTransport) appendUnique(allAudios, metaTransport.reference_audios);
+
+  if (allImages.length > 30) throw new Error("Invalid or too many references in reference_images");
+  if (allVideos.length > 10) throw new Error("Invalid or too many references in reference_videos");
+  if (allAudios.length > 10) throw new Error("Invalid or too many references in reference_audios");
+
+  if (allImages.length) body.reference_images = allImages;
+  if (allVideos.length) body.reference_videos = allVideos;
+  if (allAudios.length) body.reference_audios = allAudios;
   // Manju accepts inline images only. The host expands these opaque multipart refs
   // when serializing JSON; audio and video need public or pre-uploaded URLs.
   for (const file of files || []) {

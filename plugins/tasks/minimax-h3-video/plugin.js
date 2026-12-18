@@ -8,7 +8,7 @@ export const meta = {
     en: "Third-party OpenAI-compatible MiniMax H3 video generation, billed by seconds and model resolution. Not the native MiniMax API.",
     zh: "第三方 OpenAI 视频兼容 MiniMax H3，按秒和模型清晰度计费；不是 MiniMax 官方原生接口。",
   },
-  version: "1.1.0",
+  version: "1.2.0",
   author: { name: "lysimportant/forknewapi" },
   models: [],
   modelRouting: "channel",
@@ -69,6 +69,178 @@ export const meta = {
     { label: "2K · 6s", facts: { count: 1, seconds: 6, resolution: "2K", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
   ],
 };
+
+const MAX_INPUT_MEDIA = 128;
+const MAX_SECONDS = 3600;
+
+function isPlainObject(v) {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+}
+
+function isReferenceMedia(item) {
+  if (item === undefined || item === null || item === "") return false;
+  if (!isPlainObject(item)) return true;
+  return !["first_frame", "last_frame", "control", "control_audio", "audio_control"].includes(String(item.role || "").trim().toLowerCase());
+}
+
+function extractMediaUrl(item, nestedKey) {
+  if (typeof item === "string") return item.trim();
+  if (!isPlainObject(item)) return "";
+  if (nestedKey && isPlainObject(item[nestedKey]) && typeof item[nestedKey].url === "string") {
+    return item[nestedKey].url.trim();
+  }
+  if (nestedKey && typeof item[nestedKey] === "string") return item[nestedKey].trim();
+  if (typeof item.url === "string") return item.url.trim();
+  return "";
+}
+
+function referenceDuration(item) {
+  if (!isPlainObject(item)) return 0;
+  const raw = item.duration_seconds !== undefined ? item.duration_seconds : (item.durationSeconds !== undefined ? item.durationSeconds : item.duration);
+  if (raw === undefined || raw === null) return 0;
+  const seconds = Number(raw);
+  if (!Number.isFinite(seconds) || seconds < 0 || seconds > MAX_SECONDS) {
+    throw new Error("Invalid reference video duration");
+  }
+  return seconds;
+}
+
+function normalizeMediaRequest(req) {
+  const out = Object.assign({}, req);
+  if (out.metadata === undefined || out.metadata === null) return out;
+  let metaObj = out.metadata;
+  if (typeof metaObj === "string") {
+    const trimmed = metaObj.trim();
+    if (!trimmed) {
+      delete out.metadata;
+      return out;
+    }
+    metaObj = JSON.parse(trimmed);
+  }
+  if (!isPlainObject(metaObj)) return out;
+  const metaCopy = Object.assign({}, metaObj);
+  if (Array.isArray(metaCopy.content)) {
+    const extraImages = [];
+    const extraVideos = [];
+    const extraAudios = [];
+    for (const item of metaCopy.content) {
+      if (!isPlainObject(item)) continue;
+      const role = typeof item.role === "string" ? item.role.trim().toLowerCase() : "";
+      if (item.type === "image_url") {
+        const url = extractMediaUrl(item, "image_url");
+        if (!url) continue;
+        if (role === "first_frame" && !out.first_frame) {
+          out.first_frame = url;
+        } else if (role === "last_frame" && !out.last_frame) {
+          out.last_frame = url;
+        } else if (role === "first_frame" || role === "last_frame" || role === "control") {
+          extraImages.push({ url, role });
+        } else {
+          extraImages.push(url);
+        }
+      } else if (item.type === "video_url") {
+        const url = extractMediaUrl(item, "video_url");
+        if (!url) continue;
+        const vidObj = isPlainObject(item.video_url) ? item.video_url : {};
+        const dur = vidObj.duration_seconds !== undefined ? vidObj.duration_seconds :
+          (vidObj.durationSeconds !== undefined ? vidObj.durationSeconds :
+            (vidObj.duration !== undefined ? vidObj.duration :
+              (item.duration_seconds !== undefined ? item.duration_seconds :
+                (item.durationSeconds !== undefined ? item.durationSeconds : item.duration))));
+        if (dur !== undefined && dur !== null) {
+          const entry = { url, duration_seconds: dur };
+          if (role && role !== "reference_video") entry.role = role;
+          extraVideos.push(entry);
+        } else if (role && role !== "reference_video") {
+          extraVideos.push({ url, role });
+        } else {
+          extraVideos.push(url);
+        }
+      } else if (item.type === "audio_url") {
+        const url = extractMediaUrl(item, "audio_url");
+        if (!url) continue;
+        extraAudios.push(["control", "control_audio", "audio_control"].includes(role) ? { url, role } : url);
+      }
+    }
+    if (extraImages.length > 0) {
+      out.reference_images = (Array.isArray(out.reference_images) ? out.reference_images : []).concat(extraImages);
+    }
+    if (extraVideos.length > 0) {
+      out.reference_videos = (Array.isArray(out.reference_videos) ? out.reference_videos : []).concat(extraVideos);
+    }
+    if (extraAudios.length > 0) {
+      out.reference_audios = (Array.isArray(out.reference_audios) ? out.reference_audios : []).concat(extraAudios);
+    }
+    delete metaCopy.content;
+  }
+  if (metaCopy.omni_reference_task_type !== undefined) delete metaCopy.omni_reference_task_type;
+  const metaRatio = typeof metaCopy.ratio === "string" && metaCopy.ratio.trim()
+    ? metaCopy.ratio.trim()
+    : (typeof metaCopy.aspect_ratio === "string" && metaCopy.aspect_ratio.trim() ? metaCopy.aspect_ratio.trim() : "");
+  if (metaRatio && !out.aspect_ratio && !out.ratio && metaRatio.toLowerCase() !== "adaptive") {
+    out.aspect_ratio = metaRatio;
+  }
+  delete metaCopy.ratio;
+  delete metaCopy.aspect_ratio;
+  if (Object.keys(metaCopy).length === 0) {
+    delete out.metadata;
+  } else {
+    out.metadata = metaCopy;
+  }
+  return out;
+}
+
+function countRefMedia(req, files) {
+  let inputImages = (files || []).length;
+  let inputVideos = 0;
+  let inputAudios = 0;
+  let inputVideoSeconds = 0;
+
+  for (const key of ["input_reference", "image", "image_url", "reference_image"]) {
+    if (isReferenceMedia(req[key])) inputImages += 1;
+  }
+  for (const key of ["reference_images", "images", "image_urls", "referenceImages"]) {
+    if (Array.isArray(req[key])) inputImages += req[key].filter(isReferenceMedia).length;
+  }
+  if (isReferenceMedia(req.video)) {
+    inputVideos += 1;
+    inputVideoSeconds += referenceDuration(req.video);
+  }
+  for (const key of ["reference_videos", "videos", "referenceVideos"]) {
+    if (!Array.isArray(req[key])) continue;
+    for (const item of req[key]) {
+      if (!isReferenceMedia(item)) continue;
+      inputVideos += 1;
+      inputVideoSeconds += referenceDuration(item);
+    }
+  }
+  if (isReferenceMedia(req.audio)) inputAudios += 1;
+  for (const key of ["reference_audios", "audios", "referenceAudios"]) {
+    if (Array.isArray(req[key])) inputAudios += req[key].filter(isReferenceMedia).length;
+  }
+  if (inputVideoSeconds > MAX_SECONDS) throw new Error("Total reference video duration exceeds host limit");
+  return {
+    input_images: Math.min(inputImages, MAX_INPUT_MEDIA),
+    input_videos: Math.min(inputVideos, MAX_INPUT_MEDIA),
+    input_video_seconds: inputVideoSeconds,
+    input_audios: Math.min(inputAudios, MAX_INPUT_MEDIA),
+  };
+}
+
+function inferAction(req, files) {
+  for (const key of [
+    "reference_images", "images", "image_urls", "referenceImages",
+    "reference_videos", "videos", "referenceVideos",
+    "reference_audios", "audios", "referenceAudios",
+  ]) {
+    if (Array.isArray(req[key]) && req[key].length > 0) return "reference_to_video";
+  }
+  if (req.video || req.audio) return "reference_to_video";
+  if (req.input_reference || req.image || req.image_url || req.reference_image || req.first_frame || req.last_frame || (files || []).length) {
+    return "image_to_video";
+  }
+  return "text_to_video";
+}
 
 /** 规范化根地址或 /v1 地址；不改变供应商自定义路径前缀。 */
 function apiBase(ctx) {
@@ -138,10 +310,11 @@ function resolutionFact(req, model) {
 }
 /** 构造第三方 /videos 请求；有文件时复用宿主 multipart 文件引用，不读取本机文件。 */
 export function buildSubmitRequest(ctx) {
-  if (ctx.action && !["text_to_video", "image_to_video"].includes(ctx.action)) throw new Error("unsupported video action");
+  if (ctx.action && !["text_to_video", "image_to_video", "reference_to_video"].includes(ctx.action)) throw new Error("unsupported video action");
   const req = ctx.requestBody;
   validateRequest(req, ctx.upstreamModel || ctx.model);
-  const body = Object.assign({}, req, { model: ctx.upstreamModel || ctx.model });
+  const normalized = normalizeMediaRequest(req);
+  const body = Object.assign({}, normalized, { model: ctx.upstreamModel || ctx.model });
   const headers = { Authorization: "Bearer " + ctx.apiKey };
   const descriptor = { url: apiBase(ctx) + "/videos", method: "POST", headers };
   if ((ctx.files || []).length) {
@@ -173,15 +346,15 @@ export function parseSubmitResponse(_ctx, resp) {
 export function extractUsage(ctx) {
   validateRequest(ctx.requestBody, ctx.upstreamModel || ctx.model);
   if (ctx.usagePurpose === "billing_ratios") return {};
-  const req = ctx.requestBody;
-  const inputImages = (ctx.files && ctx.files.length) ? ctx.files.length : (req.input_reference || req.image ? 1 : 0);
+  const req = normalizeMediaRequest(ctx.requestBody);
+  const media = countRefMedia(req, ctx.files);
   const usage = {
     count: 1,
     seconds: Number(req.seconds === undefined ? req.duration : req.seconds),
-    input_images: inputImages,
-    input_videos: 0,
-    input_video_seconds: 0,
-    input_audios: 0,
+    input_images: media.input_images,
+    input_videos: media.input_videos,
+    input_video_seconds: media.input_video_seconds,
+    input_audios: media.input_audios,
   };
   const resolution = resolutionFact(req, ctx.upstreamModel || ctx.model);
   if (resolution) usage.resolution = resolution;
@@ -294,11 +467,12 @@ export const protocols = {
           throw new Error("only one input_reference file is supported");
       } else throw new Error("JSON or multipart body required");
       validateRequest(req, ctx.upstreamModel || ctx.model);
+      const normalized = normalizeMediaRequest(req);
       return {
         kind: "submit",
         model: ctx.model,
-        action: req.input_reference || req.image || (ctx.body.files || []).length ? "image_to_video" : "text_to_video",
-        requestBody: Object.assign({}, req, { model: ctx.model }),
+        action: inferAction(normalized, ctx.body.files),
+        requestBody: Object.assign({}, normalized, { model: ctx.model }),
       };
     },
     /** 返回标准视频任务表示；宿主负责写入最终公共状态与生命周期字段。 */
@@ -313,7 +487,7 @@ export const protocols = {
       const req = ctx.body && ctx.body.kind === "json" && ctx.body.value;
       if (!req || typeof req !== "object" || Array.isArray(req) || typeof req.input !== "string")
         throw new Error("video Responses requires a text input string");
-      for (const key of ["tools", "tool_choice", "previous_response_id", "conversation", "instructions", "images", "image", "input_reference"]) {
+      for (const key of ["tools", "tool_choice", "previous_response_id", "conversation", "instructions", "images", "image", "input_reference", "reference_images"]) {
         if (req[key] !== undefined && req[key] !== null) throw new Error("video Responses does not support " + key);
       }
       const body = { model: ctx.model, prompt: req.input };

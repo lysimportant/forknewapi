@@ -282,3 +282,94 @@ func TestGrokVideoSecondsBilling(t *testing.T) {
 		}
 	}
 }
+
+// TestGrokVideoCanvasOmniReferenceCompatibility 验证画布 metadata.content 与顶层多图参考请求可正常解码、转发并计费，且保留计费防绕过校验。
+func TestGrokVideoCanvasOmniReferenceCompatibility(t *testing.T) {
+	source, err := plugins.Source("grok-video")
+	require.NoError(t, err)
+	registry := jsplugin.NewRegistry()
+	plugin, err := registry.RegisterFactory(source, jsplugin.Options{})
+	require.NoError(t, err)
+
+	canvasBody := map[string]any{
+		"model":      "grok-imagine-video-1.5",
+		"prompt":     "cinematic walk",
+		"seconds":    6,
+		"resolution": "720p",
+		"metadata": map[string]any{
+			"omni_reference_task_type": "omni_reference",
+			"ratio":                    "16:9",
+			"content": []any{
+				map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://cdn.example/first.png"}, "role": "first_frame"},
+				map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://cdn.example/ref1.png"}, "role": "reference_image"},
+				map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://cdn.example/ref2.png"}, "role": "reference_image"},
+			},
+		},
+	}
+
+	decodedVal, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
+		"model": "grok-imagine-video-1.5",
+		"body":  map[string]any{"kind": "json", "value": canvasBody},
+	})
+	require.NoError(t, err)
+	encoded, err := common.Marshal(decodedVal)
+	require.NoError(t, err)
+	var decoded map[string]any
+	require.NoError(t, common.Unmarshal(encoded, &decoded))
+	assert.Equal(t, "reference_to_video", decoded["action"])
+
+	submitVal, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
+		"baseUrl":       "https://upstream.example",
+		"apiKey":        "fixture-only",
+		"model":         "grok-imagine-video-1.5",
+		"upstreamModel": "grok-imagine-video-1.5",
+		"action":        decoded["action"],
+		"requestBody":   decoded["requestBody"],
+	})
+	require.NoError(t, err)
+	encoded, err = common.Marshal(submitVal)
+	require.NoError(t, err)
+	var submit map[string]any
+	require.NoError(t, common.Unmarshal(encoded, &submit))
+	body := submit["body"].(map[string]any)
+	assert.Equal(t, "https://cdn.example/first.png", body["first_frame"])
+	assert.Equal(t, []any{"https://cdn.example/ref1.png", "https://cdn.example/ref2.png"}, body["reference_images"])
+	assert.Equal(t, "16:9", body["aspect_ratio"])
+	assert.NotContains(t, body, "metadata")
+
+	usageVal, err := plugin.Engine.Call(t.Context(), "extractUsage", map[string]any{
+		"usagePurpose": "facts",
+		"requestBody":  decoded["requestBody"],
+	})
+	require.NoError(t, err)
+	encoded, err = common.Marshal(usageVal)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"count":1,"seconds":6,"resolution":"720P","input_images":2,"input_videos":0,"input_video_seconds":0,"input_audios":0}`, string(encoded))
+
+	// Direct top-level reference_images must also classify and bill properly.
+	topVal, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
+		"model": "grok-imagine-video-1.5",
+		"body": map[string]any{
+			"kind": "json",
+			"value": map[string]any{
+				"prompt":           "direct refs",
+				"seconds":          6,
+				"reference_images": []string{"https://cdn.example/a.png", "https://cdn.example/b.png"},
+			},
+		},
+	})
+	require.NoError(t, err)
+	encoded, err = common.Marshal(topVal)
+	require.NoError(t, err)
+	var topDecoded map[string]any
+	require.NoError(t, common.Unmarshal(encoded, &topDecoded))
+	assert.Equal(t, "reference_to_video", topDecoded["action"])
+	topUsage, err := plugin.Engine.Call(t.Context(), "extractUsage", map[string]any{
+		"usagePurpose": "facts",
+		"requestBody":  topDecoded["requestBody"],
+	})
+	require.NoError(t, err)
+	encoded, err = common.Marshal(topUsage)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"count":1,"seconds":6,"resolution":"720P","input_images":2,"input_videos":0,"input_video_seconds":0,"input_audios":0}`, string(encoded))
+}

@@ -167,7 +167,7 @@ const ALLOWED_FIELDS = new Set([
   "input_reference", "image", "image_url", "reference_image",
   "first_frame", "firstFrame", "start_image_url",
   "last_frame", "lastFrame", "end_image_url",
-  "images", "reference_images", "referenceImages", "reference_image_urls",
+  "images", "image_urls", "reference_images", "referenceImages", "reference_image_urls",
   "video", "videos", "reference_videos", "referenceVideos",
   "audio", "audios", "reference_audios", "referenceAudios",
   "references", "filePaths", "file_paths",
@@ -175,7 +175,7 @@ const ALLOWED_FIELDS = new Set([
 ]);
 
 const ARRAY_FORM_FIELDS = new Set([
-  "images", "reference_images", "referenceImages", "reference_image_urls",
+  "images", "image_urls", "reference_images", "referenceImages", "reference_image_urls",
   "videos", "reference_videos", "referenceVideos",
   "audios", "reference_audios", "referenceAudios",
   "filePaths", "file_paths",
@@ -183,7 +183,7 @@ const ARRAY_FORM_FIELDS = new Set([
 
 const JSON_FORM_FIELDS = new Set([
   "references", "extra", "extra_parameters", "metadata",
-  "images", "reference_images", "referenceImages", "reference_image_urls",
+  "images", "image_urls", "reference_images", "referenceImages", "reference_image_urls",
   "videos", "reference_videos", "referenceVideos",
   "audios", "reference_audios", "referenceAudios",
   "filePaths", "file_paths",
@@ -197,7 +197,7 @@ const SINGLE_FILE_FIELDS = new Set([
 ]);
 
 const MULTI_FILE_FIELDS = new Set([
-  "images", "reference_images", "referenceImages",
+  "images", "image_urls", "reference_images", "referenceImages",
   "videos", "reference_videos", "referenceVideos",
   "audios", "reference_audios", "referenceAudios",
 ]);
@@ -233,7 +233,7 @@ export const meta = {
     en: "Official Klong video plugin with channel model discovery and media uploads",
     zh: "小恐龙官方视频插件，支持渠道模型发现和素材上传",
   },
-  version: "1.4.0",
+  version: "1.4.1",
   author: {name: "Klong AI"},
   baseUrl: DEFAULT_BASE_URL,
   upstreams: ["vendor", "new_api"],
@@ -463,6 +463,173 @@ function decodeBody(body) {
   return out;
 }
 
+function extractMediaUrl(item, nestedKey) {
+  if (typeof item === "string") return item.trim();
+  if (!isObject(item)) return "";
+  if (nestedKey && isObject(item[nestedKey]) && typeof item[nestedKey].url === "string") {
+    return item[nestedKey].url.trim();
+  }
+  if (nestedKey && typeof item[nestedKey] === "string") {
+    return item[nestedKey].trim();
+  }
+  if (typeof item.url === "string") return item.url.trim();
+  return "";
+}
+
+function appendMediaItems(payload, key, items) {
+  if (!Array.isArray(items) || items.length === 0) return;
+  const existing = Array.isArray(payload[key]) ? payload[key].slice() : [];
+  for (const item of items) {
+    if (item !== undefined && item !== null && item !== "") {
+      existing.push(item);
+    }
+  }
+  if (existing.length > 0) payload[key] = existing;
+}
+
+function unpackMetadata(payload) {
+  if (payload.metadata === undefined || payload.metadata === null) return;
+  let metaObj = payload.metadata;
+  if (typeof metaObj === "string") {
+    const trimmed = metaObj.trim();
+    if (!trimmed) {
+      delete payload.metadata;
+      return;
+    }
+    try {
+      metaObj = JSON.parse(trimmed);
+    } catch (_err) {
+      throw new Error("metadata must be a JSON object");
+    }
+  }
+  if (!isObject(metaObj)) {
+    throw new Error("metadata must be a JSON object");
+  }
+  const metaCopy = { ...metaObj };
+
+  if (Array.isArray(metaCopy.content)) {
+    const textParts = [];
+    for (const item of metaCopy.content) {
+      if (!isObject(item)) continue;
+      if (item.type === "text" && typeof item.text === "string" && item.text.trim()) {
+        textParts.push(item.text.trim());
+        continue;
+      }
+      const role = typeof item.role === "string" ? item.role.trim().toLowerCase() : "";
+      if (item.type === "image_url") {
+        const url = extractMediaUrl(item, "image_url");
+        if (!url) continue;
+        if (role === "first_frame" && !payload.first_frame && !payload.firstFrame && !payload.start_image_url) {
+          payload.first_frame = url;
+        } else if (role === "last_frame" && !payload.last_frame && !payload.lastFrame && !payload.end_image_url) {
+          payload.last_frame = url;
+        } else if (role === "first_frame" || role === "last_frame" || role === "control") {
+          appendMediaItems(payload, "reference_images", [{ url, role }]);
+        } else {
+          appendMediaItems(payload, "reference_images", [url]);
+        }
+        continue;
+      }
+      if (item.type === "video_url") {
+        const url = extractMediaUrl(item, "video_url");
+        if (!url) continue;
+        const vidObj = isObject(item.video_url) ? item.video_url : {};
+        const dur = vidObj.duration_seconds ?? vidObj.durationSeconds ?? vidObj.duration ??
+          item.duration_seconds ?? item.durationSeconds ?? item.duration;
+        const entry = dur !== undefined && dur !== null
+          ? { url, duration_seconds: dur, ...(role && role !== "reference_video" ? { role } : {}) }
+          : (role && role !== "reference_video" ? { url, role } : url);
+        appendMediaItems(payload, "reference_videos", [entry]);
+        continue;
+      }
+      if (item.type === "audio_url") {
+        const url = extractMediaUrl(item, "audio_url");
+        if (!url) continue;
+        const entry = ["control", "control_audio", "audio_control"].includes(role)
+          ? { url, role }
+          : url;
+        appendMediaItems(payload, "reference_audios", [entry]);
+      }
+    }
+    if (!payload.prompt && textParts.length > 0) {
+      payload.prompt = textParts.join("\n");
+    }
+    delete metaCopy.content;
+  }
+
+  const metaRatio = typeof metaCopy.ratio === "string" && metaCopy.ratio.trim()
+    ? metaCopy.ratio.trim()
+    : (typeof metaCopy.aspect_ratio === "string" && metaCopy.aspect_ratio.trim() ? metaCopy.aspect_ratio.trim() : "");
+  if (metaRatio && !payload.ratio && !payload.aspect_ratio) {
+    payload.ratio = metaRatio;
+  }
+  delete metaCopy.ratio;
+  delete metaCopy.aspect_ratio;
+
+  if (typeof metaCopy.resolution === "string" && metaCopy.resolution.trim() && !payload.resolution) {
+    payload.resolution = metaCopy.resolution.trim();
+  }
+  delete metaCopy.resolution;
+
+  if (metaCopy.seconds !== undefined && metaCopy.duration !== undefined && Number(metaCopy.seconds) !== Number(metaCopy.duration)) {
+    throw new Error("seconds conflicts with duration in metadata");
+  }
+  const metaSec = metaCopy.seconds !== undefined ? metaCopy.seconds : metaCopy.duration;
+  if (metaSec !== undefined) {
+    const topSec = payload.seconds !== undefined ? payload.seconds : payload.duration;
+    if (topSec !== undefined && Number(topSec) !== Number(metaSec)) {
+      throw new Error("seconds conflicts with metadata");
+    }
+    if (topSec === undefined) {
+      payload.seconds = metaSec;
+    }
+  }
+  delete metaCopy.seconds;
+  delete metaCopy.duration;
+
+  if (typeof metaCopy.omni_reference_task_type === "string") {
+    const taskType = metaCopy.omni_reference_task_type.trim().toLowerCase();
+    if ((taskType === "edit" || taskType === "extend") && !payload.task_mode && !payload.mode) {
+      payload.task_mode = taskType;
+    }
+  }
+  delete metaCopy.omni_reference_task_type;
+
+  if (typeof metaCopy.generate_audio === "boolean" && payload.enable_audio === undefined) {
+    payload.enable_audio = metaCopy.generate_audio;
+  }
+  delete metaCopy.generate_audio;
+
+  if (metaCopy.first_frame && !payload.first_frame && !payload.firstFrame && !payload.start_image_url) {
+    payload.first_frame = metaCopy.first_frame;
+  }
+  delete metaCopy.first_frame;
+
+  if (metaCopy.last_frame && !payload.last_frame && !payload.lastFrame && !payload.end_image_url) {
+    payload.last_frame = metaCopy.last_frame;
+  }
+  delete metaCopy.last_frame;
+
+  for (const key of ["images", "image_urls", "reference_images"]) {
+    if (Array.isArray(metaCopy[key])) appendMediaItems(payload, "reference_images", metaCopy[key]);
+    delete metaCopy[key];
+  }
+  for (const key of ["videos", "reference_videos"]) {
+    if (Array.isArray(metaCopy[key])) appendMediaItems(payload, "reference_videos", metaCopy[key]);
+    delete metaCopy[key];
+  }
+  for (const key of ["audios", "reference_audios"]) {
+    if (Array.isArray(metaCopy[key])) appendMediaItems(payload, "reference_audios", metaCopy[key]);
+    delete metaCopy[key];
+  }
+
+  if (Object.keys(metaCopy).length === 0) {
+    delete payload.metadata;
+  } else {
+    payload.metadata = metaCopy;
+  }
+}
+
 function sanitizeAndNormalizeRequest(rawBody, modelValue) {
   if (!isObject(rawBody)) throw new Error("JSON object or multipart/form-data body is required");
   for (const key of Object.keys(rawBody)) {
@@ -476,6 +643,7 @@ function sanitizeAndNormalizeRequest(rawBody, modelValue) {
     if (v !== undefined) payload[k] = v;
   }
   payload.model = model;
+  unpackMetadata(payload);
 
   if (payload.seconds !== undefined && payload.duration !== undefined && Number(payload.seconds) !== Number(payload.duration)) {
     throw new Error("seconds conflicts with duration");
@@ -520,7 +688,7 @@ function countRefMedia(rawBody) {
   for (const k of ["input_reference", "image", "image_url", "reference_image"]) {
     if (isReference(rawBody[k])) inputImages += 1;
   }
-  for (const k of ["images", "reference_images", "referenceImages", "reference_image_urls"]) {
+  for (const k of ["images", "image_urls", "reference_images", "referenceImages", "reference_image_urls"]) {
     if (Array.isArray(rawBody[k])) inputImages += rawBody[k].filter(isReference).length;
   }
   if (isReference(rawBody.video)) {
@@ -680,13 +848,22 @@ function failureMessage(body) {
   return "Video generation failed";
 }
 
+function hasMedia(v) {
+  return Array.isArray(v) ? v.length > 0 : Boolean(v);
+}
+
 function inferAction(payload) {
   if (payload.task_mode === "edit" || payload.mode === "edit") return "video_edit";
   if (payload.task_mode === "extend" || payload.mode === "extend") return "video_extend";
-  if (payload.reference_videos || payload.referenceVideos || payload.videos || payload.reference_audios || payload.referenceAudios || payload.audios || payload.reference_images || payload.referenceImages || payload.images || payload.references) {
+  if (
+    hasMedia(payload.reference_videos) || hasMedia(payload.referenceVideos) || hasMedia(payload.videos) ||
+    hasMedia(payload.reference_audios) || hasMedia(payload.referenceAudios) || hasMedia(payload.audios) ||
+    hasMedia(payload.reference_images) || hasMedia(payload.referenceImages) || hasMedia(payload.images) ||
+    hasMedia(payload.image_urls) || hasMedia(payload.references)
+  ) {
     return "reference_to_video";
   }
-  if (payload.input_reference || payload.image || payload.image_url || payload.first_frame || payload.start_image_url) {
+  if (payload.input_reference || payload.image || payload.image_url || payload.first_frame || payload.last_frame || payload.start_image_url || payload.end_image_url) {
     return "image_to_video";
   }
   return "text_to_video";

@@ -8,7 +8,7 @@ export const meta = {
     en: "Third-party OpenAI-compatible Grok video generation, billed by seconds and resolution. Resolution support depends on the provider; not the native xAI API.",
     zh: "第三方 OpenAI 视频兼容 Grok，按秒和清晰度计费。清晰度需上游支持；不是 xAI 官方原生接口。",
   },
-  version: "2.1.0",
+  version: "2.2.0",
   author: { name: "lysimportant/forknewapi" },
   models: [],
   modelRouting: "channel",
@@ -71,6 +71,97 @@ export const meta = {
 };
 
 const GROK_RESOLUTIONS = ["480p", "720p", "1080p", "4k"];
+const MAX_INPUT_MEDIA = 128;
+
+function isReferenceMedia(item) {
+  if (item === undefined || item === null || item === "") return false;
+  if (typeof item !== "object" || Array.isArray(item)) return true;
+  return !["first_frame", "last_frame", "control", "control_audio", "audio_control"].includes(String(item.role || "").trim().toLowerCase());
+}
+
+function extractImageUrl(item) {
+  if (typeof item === "string") return item.trim();
+  if (!item || typeof item !== "object" || Array.isArray(item)) return "";
+  if (item.image_url && typeof item.image_url === "object" && typeof item.image_url.url === "string") {
+    return item.image_url.url.trim();
+  }
+  if (typeof item.image_url === "string") return item.image_url.trim();
+  if (typeof item.url === "string") return item.url.trim();
+  return "";
+}
+
+function normalizeMediaRequest(req) {
+  const out = Object.assign({}, req);
+  if (out.metadata === undefined || out.metadata === null) return out;
+  let metaObj = out.metadata;
+  if (typeof metaObj === "string") {
+    const trimmed = metaObj.trim();
+    if (!trimmed) {
+      delete out.metadata;
+      return out;
+    }
+    metaObj = JSON.parse(trimmed);
+  }
+  if (!metaObj || typeof metaObj !== "object" || Array.isArray(metaObj)) return out;
+  const metaCopy = Object.assign({}, metaObj);
+  if (Array.isArray(metaCopy.content)) {
+    const extraRefs = [];
+    for (const item of metaCopy.content) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      if (item.type !== "image_url") continue;
+      const url = extractImageUrl(item);
+      if (!url) continue;
+      const role = typeof item.role === "string" ? item.role.trim().toLowerCase() : "";
+      if (role === "first_frame" && !out.first_frame) {
+        out.first_frame = url;
+      } else if (role === "last_frame" && !out.last_frame) {
+        out.last_frame = url;
+      } else {
+        extraRefs.push(url);
+      }
+    }
+    if (extraRefs.length > 0) {
+      out.reference_images = (Array.isArray(out.reference_images) ? out.reference_images : []).concat(extraRefs);
+    }
+    delete metaCopy.content;
+  }
+  if (metaCopy.omni_reference_task_type !== undefined) delete metaCopy.omni_reference_task_type;
+  const metaRatio = typeof metaCopy.ratio === "string" && metaCopy.ratio.trim()
+    ? metaCopy.ratio.trim()
+    : (typeof metaCopy.aspect_ratio === "string" && metaCopy.aspect_ratio.trim() ? metaCopy.aspect_ratio.trim() : "");
+  if (metaRatio && !out.aspect_ratio && !out.ratio && metaRatio.toLowerCase() !== "adaptive") {
+    out.aspect_ratio = metaRatio;
+  }
+  delete metaCopy.ratio;
+  delete metaCopy.aspect_ratio;
+  if (Object.keys(metaCopy).length === 0) {
+    delete out.metadata;
+  } else {
+    out.metadata = metaCopy;
+  }
+  return out;
+}
+
+function countInputImages(req, files) {
+  let total = (files || []).length;
+  for (const key of ["input_reference", "image", "image_url", "reference_image"]) {
+    if (isReferenceMedia(req[key])) total += 1;
+  }
+  for (const key of ["reference_images", "images", "image_urls", "referenceImages"]) {
+    if (Array.isArray(req[key])) total += req[key].filter(isReferenceMedia).length;
+  }
+  return Math.min(total, MAX_INPUT_MEDIA);
+}
+
+function inferAction(req, files) {
+  for (const key of ["reference_images", "images", "image_urls", "referenceImages"]) {
+    if (Array.isArray(req[key]) && req[key].length > 0) return "reference_to_video";
+  }
+  if (req.input_reference || req.image || req.image_url || req.reference_image || req.first_frame || req.last_frame || (files || []).length) {
+    return "image_to_video";
+  }
+  return "text_to_video";
+}
 
 /** 规范化根地址、/v1 地址或完整 /v1/videos 提交地址；不改变供应商自定义路径前缀。 */
 function apiBase(ctx) {
@@ -139,10 +230,11 @@ function resolutionFact(req) {
 
 /** 构造第三方 /videos 请求；有文件时复用宿主 multipart 文件引用，不读取本机文件。 */
 export function buildSubmitRequest(ctx) {
-  if (ctx.action && !["text_to_video", "image_to_video"].includes(ctx.action)) throw new Error("unsupported video action");
+  if (ctx.action && !["text_to_video", "image_to_video", "reference_to_video"].includes(ctx.action)) throw new Error("unsupported video action");
   const req = ctx.requestBody;
   validateRequest(req);
-  const body = Object.assign({}, req, { model: ctx.upstreamModel || ctx.model });
+  const normalized = normalizeMediaRequest(req);
+  const body = Object.assign({}, normalized, { model: ctx.upstreamModel || ctx.model });
   const headers = { Authorization: "Bearer " + ctx.apiKey };
   const descriptor = { url: apiBase(ctx) + "/videos", method: "POST", headers };
   if ((ctx.files || []).length) {
@@ -177,8 +269,8 @@ export function parseSubmitResponse(_ctx, resp) {
 export function extractUsage(ctx) {
   validateRequest(ctx.requestBody);
   if (ctx.usagePurpose === "billing_ratios") return {};
-  const req = ctx.requestBody;
-  const inputImages = (ctx.files && ctx.files.length) ? ctx.files.length : (req.input_reference || req.image ? 1 : 0);
+  const req = normalizeMediaRequest(ctx.requestBody);
+  const inputImages = countInputImages(req, ctx.files);
   return {
     count: 1,
     seconds: Number(req.seconds === undefined ? req.duration : req.seconds),
@@ -300,11 +392,12 @@ export const protocols = {
           throw new Error("only one input_reference file is supported");
       } else throw new Error("JSON or multipart body required");
       validateRequest(req);
+      const normalized = normalizeMediaRequest(req);
       return {
         kind: "submit",
         model: ctx.model,
-        action: req.input_reference || req.image || (ctx.body.files || []).length ? "image_to_video" : "text_to_video",
-        requestBody: Object.assign({}, req, { model: ctx.model }),
+        action: inferAction(normalized, ctx.body.files),
+        requestBody: Object.assign({}, normalized, { model: ctx.model }),
       };
     },
     /** 返回标准视频任务表示；宿主负责写入最终公共状态与生命周期字段。 */
@@ -319,7 +412,7 @@ export const protocols = {
       const req = ctx.body && ctx.body.kind === "json" && ctx.body.value;
       if (!req || typeof req !== "object" || Array.isArray(req) || typeof req.input !== "string")
         throw new Error("video Responses requires a text input string");
-      for (const key of ["tools", "tool_choice", "previous_response_id", "conversation", "instructions", "images", "image", "input_reference"]) {
+      for (const key of ["tools", "tool_choice", "previous_response_id", "conversation", "instructions", "images", "image", "input_reference", "reference_images"]) {
         if (req[key] !== undefined && req[key] !== null) throw new Error("video Responses does not support " + key);
       }
       const body = { model: ctx.model, prompt: req.input };

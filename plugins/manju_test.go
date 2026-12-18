@@ -32,6 +32,7 @@ func TestManjuVideo(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("channel routing and unfiltered discovery", func(t *testing.T) {
+		assert.Equal(t, "1.2.0", plugin.Meta.Version)
 		assert.Equal(t, "channel", plugin.Meta.ModelRouting)
 		assert.Empty(t, plugin.Meta.Models)
 		binding, found := registry.Generation().LookupPluginEndpoint("POST", "/v1/videos", "manju")
@@ -259,4 +260,66 @@ func TestManjuVideo(t *testing.T) {
 			assert.Equal(t, want, settled)
 		})
 	}
+
+	t.Run("canvas omni metadata content on seedance-2.0-fast", func(t *testing.T) {
+		longURL := "https://cdn.example/very/long/path/" + strings.Repeat("a", 2100) + ".png"
+		ctx, err := decodeModel(t, "seedance-2.0-fast", "seedance-2.0-fast", map[string]any{
+			"duration": 10,
+			"metadata": map[string]any{
+				"ratio":                    "adaptive",
+				"resolution":               "720p",
+				"omni_reference_task_type": "reference",
+				"content": []any{
+					map[string]any{"type": "text", "text": "海边的日落"},
+					map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": longURL}},
+					map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": "https://cdn.example/c2.png"}},
+					map[string]any{"type": "video_url", "role": "reference_video", "video_url": map[string]any{"url": "https://cdn.example/v1.mp4"}},
+					map[string]any{"type": "audio_url", "role": "reference_audio", "audio_url": map[string]any{"url": "https://cdn.example/a1.mp3"}},
+				},
+			},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "reference_to_video", ctx["action"])
+
+		request := call(t, "buildSubmitRequest", ctx)
+		body := manjuObject(t, request["body"])
+		assert.Equal(t, "seedance-2.0-fast", body["model"])
+		assert.Equal(t, "16:9", body["ratio"])
+		assert.Equal(t, "720p", body["resolution"])
+		assert.Equal(t, 10.0, body["seconds"])
+		assert.Equal(t, []any{longURL, "https://cdn.example/c2.png"}, body["reference_images"])
+		assert.Equal(t, []any{"https://cdn.example/v1.mp4"}, body["reference_videos"])
+		assert.Equal(t, []any{"https://cdn.example/a1.mp3"}, body["reference_audios"])
+		assert.NotContains(t, body, "metadata")
+
+		usage := call(t, "extractUsage", ctx)
+		assert.Equal(t, map[string]any{
+			"count": 1.0, "seconds": 10.0, "resolution": "720P",
+			"input_images": 2.0, "input_videos": 1.0, "input_audios": 1.0, "input_video_seconds": 0.0,
+		}, usage)
+	})
+
+	t.Run("unified top-level media aliases and frames", func(t *testing.T) {
+		ctx, err := decodeModel(t, "seedance-2.0-fast", "seedance-2.0-fast", map[string]any{
+			"ratio":       "adaptive",
+			"first_frame": "https://cdn.example/first.png",
+			"images":      []string{"https://cdn.example/ref.png"},
+			"last_frame":  "https://cdn.example/last.png",
+			"videos":      []string{"https://cdn.example/ref.mp4"},
+			"audios":      []string{"https://cdn.example/ref.mp3"},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "reference_to_video", ctx["action"])
+
+		request := call(t, "buildSubmitRequest", ctx)
+		body := manjuObject(t, request["body"])
+		assert.Equal(t, "16:9", body["ratio"])
+		assert.Equal(t, []any{
+			"https://cdn.example/first.png",
+			"https://cdn.example/ref.png",
+			"https://cdn.example/last.png",
+		}, body["reference_images"])
+		assert.Equal(t, []any{"https://cdn.example/ref.mp4"}, body["reference_videos"])
+		assert.Equal(t, []any{"https://cdn.example/ref.mp3"}, body["reference_audios"])
+	})
 }
