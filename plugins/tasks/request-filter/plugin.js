@@ -97,6 +97,15 @@ export const meta = {
         },
         default: false,
       },
+      showMatchedContent: {
+        type: "boolean",
+        title: { en: "Show matched content", zh: "显示命中内容" },
+        description: {
+          en: "Include matched keywords or text in the rejection message and logs so users know what to modify",
+          zh: "在拒绝提示和日志详情中显示命中拦截的敏感内容，提醒用户修改后重试",
+        },
+        default: true,
+      },
     },
   },
   samples: [
@@ -335,9 +344,15 @@ function compileRules(config) {
   return compiled;
 }
 
-function matches(rule, text, lowered) {
-  if (rule.regex) return rule.regex.test(text);
-  return (rule.caseSensitive ? text : lowered).includes(rule.keyword);
+function findRuleMatch(rule, text, lowered) {
+  if (rule.regex) {
+    const matched = text.match(rule.regex);
+    return matched ? matched[0] : "";
+  }
+  const haystack = rule.caseSensitive ? text : lowered;
+  const idx = haystack.indexOf(rule.keyword);
+  if (idx < 0) return "";
+  return text.slice(idx, idx + rule.keyword.length) || rule.keyword;
 }
 
 // The keyword list stays in Go: a hook reads ctx.config.keywords as
@@ -346,14 +361,34 @@ function hasKeywords(config) {
   return isObject(config.keywords) && config.keywords.count > 0;
 }
 
-// firstMatch returns the id of the first rule that matches one of texts,
-// "keywords" when only the keyword list does, or "".
+function truncateRunes(text, maxRunes) {
+  const chars = Array.from(String(text || ""));
+  if (chars.length <= maxRunes) return chars.join("");
+  return chars.slice(0, Math.max(1, maxRunes - 1)).join("") + "…";
+}
+
+function formatMatchedTerms(terms) {
+  const cleaned = [];
+  const seen = new Set();
+  for (const raw of terms) {
+    const item = String(raw || "").replace(/\s+/g, " ").trim();
+    if (!item || seen.has(item)) continue;
+    seen.add(item);
+    cleaned.push(truncateRunes(item, 40));
+    if (cleaned.length >= 5) break;
+  }
+  return cleaned.join("、");
+}
+
+// firstMatch returns { ruleId, matched } for the first rule or keyword list match,
+// or null when nothing matched.
 function firstMatch(config, rules, texts) {
   if (rules.length > 0) {
     const lowered = texts.map((text) => text.toLowerCase());
     for (const rule of rules) {
       for (let i = 0; i < texts.length; i++) {
-        if (matches(rule, texts[i], lowered[i])) return rule.id;
+        const hit = findRuleMatch(rule, texts[i], lowered[i]);
+        if (hit !== "") return { ruleId: rule.id, matched: formatMatchedTerms([hit]) };
       }
     }
   }
@@ -361,9 +396,32 @@ function firstMatch(config, rules, texts) {
   // keyword that none of them holds.
   if (hasKeywords(config) && texts.length > 0) {
     const found = utils.keywords("keywords", texts.join("\n"), { caseSensitive: config.keywordsCaseSensitive === true });
-    if (found.length > 0) return "keywords";
+    if (found.length > 0) return { ruleId: "keywords", matched: formatMatchedTerms(found) };
   }
-  return "";
+  return null;
+}
+
+function buildRejectionMessage(config, matched, isReply) {
+  const showMatched = config.showMatchedContent !== false && matched !== "";
+  if (config.message) {
+    if (!showMatched) return truncateRunes(config.message, 256);
+    const suffix = "（命中拦截内容：" + matched + "）";
+    const baseMax = Math.max(16, 256 - Array.from(suffix).length);
+    return truncateRunes(config.message, baseMax) + suffix;
+  }
+  if (!showMatched) return "";
+  const prefix = isReply ? "回复内容包含敏感词「" : "请求内容包含敏感词「";
+  const tail = isReply ? "」，已拦截" : "」，请修改后重试";
+  const matchMax = Math.max(8, 256 - Array.from(prefix).length - Array.from(tail).length);
+  return prefix + truncateRunes(matched, matchMax) + tail;
+}
+
+function buildRejectionNotice(config, matched) {
+  if (config.showMatchedContent === false || matched === "") return null;
+  return {
+    en: truncateRunes("Matched blocked content: " + matched, 200),
+    zh: truncateRunes("命中拦截内容：" + matched, 200),
+  };
 }
 
 // The text of the request's documents: text, PDF and DOCX files, as far as
@@ -385,11 +443,14 @@ function check(ctx, req, attachments) {
   const config = ctx.config || {};
   const rules = compileRules(config);
   if (rules.length === 0 && !hasKeywords(config)) return { action: "continue" };
-  let ruleId = firstMatch(config, rules, collectTexts(req.body, ctx.format));
-  if (ruleId === "" && attachments) ruleId = firstMatch(config, rules, attachmentTexts());
-  if (ruleId === "") return { action: "continue" };
-  const result = { action: "reject", code: "request_filtered", ruleId: ruleId };
-  if (config.message) result.message = config.message;
+  let match = firstMatch(config, rules, collectTexts(req.body, ctx.format));
+  if (!match && attachments) match = firstMatch(config, rules, attachmentTexts());
+  if (!match) return { action: "continue" };
+  const result = { action: "reject", code: "request_filtered", ruleId: match.ruleId };
+  const message = buildRejectionMessage(config, match.matched, false);
+  if (message) result.message = message;
+  const notice = buildRejectionNotice(config, match.matched);
+  if (notice) result.notice = notice;
   return result;
 }
 
@@ -430,10 +491,13 @@ export function reply(ctx, res) {
   if (rules.length === 0 && !hasKeywords(config)) return { action: "pass" };
   for (const output of res.outputs) {
     if (output.text === "") continue;
-    const ruleId = firstMatch(config, rules, [output.text]);
-    if (ruleId === "") continue;
-    const result = { action: "stop", code: "request_filtered", findings: [{ rule: ruleId, count: 1 }] };
-    if (config.message) result.message = config.message;
+    const match = firstMatch(config, rules, [output.text]);
+    if (!match) continue;
+    const result = { action: "stop", code: "request_filtered", findings: [{ rule: match.ruleId, count: 1 }] };
+    const message = buildRejectionMessage(config, match.matched, true);
+    if (message) result.message = message;
+    const notice = buildRejectionNotice(config, match.matched);
+    if (notice) result.notice = notice;
     return result;
   }
   return { action: "continue", hold: res.stream ? replyHold(config, rules) : 0 };

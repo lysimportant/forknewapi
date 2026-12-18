@@ -103,7 +103,9 @@ func TestRequestFilterPlugin(t *testing.T) {
 			assert.Equal(t, "reject", result.Action)
 			assert.Equal(t, "request_filtered", result.Code)
 			assert.Equal(t, tc.ruleID, result.RuleID)
-			assert.Equal(t, "This topic is not allowed", result.Message)
+			assert.Contains(t, result.Message, "This topic is not allowed")
+			assert.Contains(t, result.Message, "命中拦截内容：")
+			assert.Contains(t, result.Notice["zh"], "命中拦截内容：")
 		})
 	}
 
@@ -123,12 +125,20 @@ func TestRequestFilterPlugin(t *testing.T) {
 		assert.Contains(t, err.Error(), `Rule "r2" has an invalid regular expression`)
 	})
 
-	t.Run("without a message the host's default applies", func(t *testing.T) {
+	t.Run("without a message matched content is shown by default and can be hidden", func(t *testing.T) {
 		result := runRequestPlugin(t, "request-filter", "ingress", `{"rules": [{"id": "k", "pattern": "blocked"}]}`,
 			jsplugin.TransformRequest{Body: json.RawMessage(`{"prompt": "blocked words"}`)})
 		assert.Equal(t, "reject", result.Action)
 		assert.Equal(t, "k", result.RuleID)
-		assert.Empty(t, result.Message)
+		assert.Contains(t, result.Message, "blocked")
+		assert.Equal(t, "命中拦截内容：blocked", result.Notice["zh"])
+
+		hidden := runRequestPlugin(t, "request-filter", "ingress", `{"rules": [{"id": "k", "pattern": "blocked"}], "showMatchedContent": false}`,
+			jsplugin.TransformRequest{Body: json.RawMessage(`{"prompt": "blocked words"}`)})
+		assert.Equal(t, "reject", hidden.Action)
+		assert.Equal(t, "k", hidden.RuleID)
+		assert.Empty(t, hidden.Message)
+		assert.Empty(t, hidden.Notice)
 	})
 
 	t.Run("a rule without an id is named by its position", func(t *testing.T) {
@@ -788,7 +798,13 @@ func TestRequestFilterReply(t *testing.T) {
 	assert.Equal(t, jsplugin.ReplyResult{Action: "pass"}, runReplyHook(t, "request-filter", `{"rules": [], "replies": true}`, true, false, "project falcon"))
 
 	result := runReplyHook(t, "request-filter", keywords, true, false, "The plan is PROJECT FALCON.")
-	assert.Equal(t, jsplugin.ReplyResult{Action: "stop", Code: "request_filtered", Message: "Not here", Findings: []jsplugin.TransformFinding{{Rule: "falcon", Count: 1}}}, result)
+	assert.Equal(t, jsplugin.ReplyResult{
+		Action:   "stop",
+		Code:     "request_filtered",
+		Message:  "Not here（命中拦截内容：PROJECT FALCON）",
+		Notice:   jsplugin.LocalizedText{"en": "Matched blocked content: PROJECT FALCON", "zh": "命中拦截内容：PROJECT FALCON"},
+		Findings: []jsplugin.TransformFinding{{Rule: "falcon", Count: 1}},
+	}, result)
 
 	// The hold covers the longest keyword; a regular expression gets a fixed
 	// hold.
@@ -798,7 +814,8 @@ func TestRequestFilterReply(t *testing.T) {
 	assert.Equal(t, 256, result.Hold)
 	result = runReplyHook(t, "request-filter", `{"rules": [{"id": "r", "type": "regex", "pattern": "a+b"}], "replies": true}`, false, true, "xaaab")
 	assert.Equal(t, "stop", result.Action)
-	assert.Empty(t, result.Message)
+	assert.Contains(t, result.Message, "aaab")
+	assert.Equal(t, "命中拦截内容：aaab", result.Notice["zh"])
 }
 
 func TestContentModerationReply(t *testing.T) {
@@ -1182,7 +1199,12 @@ func TestRequestFilterKeywords(t *testing.T) {
 	require.NotNil(t, result.Rejected)
 	assert.Equal(t, "request_filtered", result.Rejected.Code)
 	assert.Equal(t, "keywords", result.Steps[0].RuleID)
-	assert.NotContains(t, result.Rejected.Message, "Forbidden")
+	assert.Contains(t, result.Rejected.Message, "Forbidden")
+	assert.Equal(t, "命中拦截内容：Forbidden", result.Record[0].Notice["zh"])
+
+	hiddenResult := dryRunBuiltIn(t, "request-filter", map[string]any{"keywords": "Forbidden\n秘密", "showMatchedContent": false}, `{"model":"gpt","messages":[{"role":"user","content":"this is FORBIDDEN"}]}`)
+	require.NotNil(t, hiddenResult.Rejected)
+	assert.NotContains(t, hiddenResult.Rejected.Message, "Forbidden")
 	result = dryRunBuiltIn(t, "request-filter", map[string]any{"keywords": "Forbidden", "keywordsCaseSensitive": true}, `{"model":"gpt","messages":[{"role":"user","content":"this is FORBIDDEN"}]}`)
 	assert.Nil(t, result.Rejected)
 
@@ -1221,8 +1243,13 @@ func TestRequestFilterKeywords(t *testing.T) {
 
 	// Replies too, holding back the longest keyword.
 	replies := `{"keywords": "Forbidden\nab", "replies": true}`
-	assert.Equal(t, jsplugin.ReplyResult{Action: "stop", Code: "request_filtered", Findings: []jsplugin.TransformFinding{{Rule: "keywords", Count: 1}}},
-		runReplyHook(t, "request-filter", replies, true, false, "this is forbidden"))
+	assert.Equal(t, jsplugin.ReplyResult{
+		Action:   "stop",
+		Code:     "request_filtered",
+		Message:  "回复内容包含敏感词「Forbidden」，已拦截",
+		Notice:   jsplugin.LocalizedText{"en": "Matched blocked content: Forbidden", "zh": "命中拦截内容：Forbidden"},
+		Findings: []jsplugin.TransformFinding{{Rule: "keywords", Count: 1}},
+	}, runReplyHook(t, "request-filter", replies, true, false, "this is forbidden"))
 	assert.Equal(t, jsplugin.ReplyResult{Action: "continue", Hold: len("Forbidden") - 1}, runReplyHook(t, "request-filter", replies, true, false, "fine"))
 }
 
