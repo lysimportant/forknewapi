@@ -187,6 +187,16 @@ func TestZhiyingVideo(t *testing.T) {
 		assert.Equal(t, float64(5), klingSubmit["body"].(map[string]any)["duration"])
 		assert.Equal(t, "480p", klingSubmit["body"].(map[string]any)["resolution"])
 		assert.Equal(t, "480P", zhiyingCall(t, plugin, "extractUsage", klingCtx)["resolution"])
+
+		sd26Ctx := zhiyingMappedContext(t, plugin, "My-SD26-Alias", "", map[string]any{"model": "My-SD26-Alias", "prompt": zhiyingPrompt, "ratio": "adaptive"})
+		sd26Ctx["upstreamModel"] = "seedance-2.6-line1"
+		sd26Submit := zhiyingCall(t, plugin, "buildSubmitRequest", sd26Ctx)
+		assert.Equal(t, plugin.Meta.BaseURL+"/v1/seedance26-line1/generations", sd26Submit["url"])
+		assert.Equal(t, "seedance-2.6-line1", sd26Submit["body"].(map[string]any)["model"])
+		assert.Equal(t, float64(5), sd26Submit["body"].(map[string]any)["duration"])
+		assert.Equal(t, "720p", sd26Submit["body"].(map[string]any)["resolution"])
+		assert.Equal(t, "16:9", sd26Submit["body"].(map[string]any)["aspect_ratio"])
+		assert.Equal(t, "720P", zhiyingCall(t, plugin, "extractUsage", sd26Ctx)["resolution"])
 	})
 
 	models := []struct {
@@ -207,6 +217,10 @@ func TestZhiyingVideo(t *testing.T) {
 		{"happywan-line1", "/v1/happywan-line1/generations", 5, "720P"},
 		{"happywan-special", "/v1/happywan-special/generations", 45, "720P"},
 		{"sd-2.5-fullblood-line2", "/v1/generations", 30, "720P"},
+		{"seedance-2.5-line-1", "/v1/seedance25-line-1/generations", 30, "720P"},
+		{"happywan-deal", "/v1/happywan-deal/generations", 5, "720P"},
+		{"seedance-2.6-line1", "/v1/seedance26-line1/generations", 5, "720P"},
+		{"seedance-2.6-line2", "/v1/seedance26-line2/generations", 5, "720P"},
 		{"kling-4.5", "/v1/kling-45/generations", 5, "480P"},
 	}
 	for _, tc := range models {
@@ -318,6 +332,49 @@ func TestZhiyingVideo(t *testing.T) {
 		objectPayload := zhiyingCall(t, plugin, "buildSubmitRequest", objectRefCtx)["body"].(map[string]any)
 		assert.Equal(t, []any{"https://media.example/ref.png"}, objectPayload["reference_images"])
 		assert.Equal(t, float64(1), zhiyingCall(t, plugin, "extractUsage", objectRefCtx)["input_images"])
+
+		for _, sd26 := range []struct {
+			model string
+			path  string
+		}{
+			{"seedance-2.6-line1", "/v1/seedance26-line1/generations"},
+			{"seedance-2.6-line2", "/v1/seedance26-line2/generations"},
+		} {
+			sd26Ctx := zhiyingSubmitContext(t, plugin, sd26.model, map[string]any{
+				"model": sd26.model, "prompt": zhiyingPrompt, "duration": 15, "ratio": "adaptive", "generate_audio": true,
+				"metadata": map[string]any{
+					"content": []any{
+						map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": "https://media.example/char.png"}},
+						map[string]any{"type": "video_url", "role": "reference_video", "video_url": map[string]any{"url": "https://media.example/clip.mp4"}},
+						map[string]any{"type": "audio_url", "role": "reference_audio", "audio_url": map[string]any{"url": "https://media.example/bgm.mp3"}},
+					},
+				},
+			})
+			sd26Submit := zhiyingCall(t, plugin, "buildSubmitRequest", sd26Ctx)
+			assert.Equal(t, plugin.Meta.BaseURL+sd26.path, sd26Submit["url"])
+			sd26Payload := sd26Submit["body"].(map[string]any)
+			assert.Equal(t, []any{"https://media.example/char.png"}, sd26Payload["reference_images"])
+			assert.Equal(t, []any{"https://media.example/clip.mp4"}, sd26Payload["reference_videos"])
+			assert.Equal(t, []any{"https://media.example/bgm.mp3"}, sd26Payload["reference_audios"])
+			assert.Equal(t, "16:9", sd26Payload["aspect_ratio"])
+			assert.Equal(t, "720p", sd26Payload["resolution"])
+			assert.Equal(t, float64(15), sd26Payload["duration"])
+			assert.Equal(t, true, sd26Payload["generate_audio"])
+			assert.JSONEq(t, `{"count":1,"seconds":15,"resolution":"720P","input_images":1,"input_videos":1,"input_audios":1,"input_video_seconds":0}`,
+				mustJSON(t, zhiyingCall(t, plugin, "extractUsage", sd26Ctx)))
+		}
+
+		dealCtx := zhiyingSubmitContext(t, plugin, "happywan-deal", map[string]any{
+			"model": "happywan-deal", "prompt": zhiyingPrompt, "duration": 10, "resolution": "1080p",
+			"images": []any{"https://media.example/a.png"}, "videos": []any{"file_video_1234567890"},
+		})
+		dealSubmit := zhiyingCall(t, plugin, "buildSubmitRequest", dealCtx)
+		assert.Equal(t, plugin.Meta.BaseURL+"/v1/happywan-deal/generations", dealSubmit["url"])
+		dealPayload := dealSubmit["body"].(map[string]any)
+		assert.Equal(t, []any{"https://media.example/a.png"}, dealPayload["reference_images"])
+		assert.Equal(t, []any{"file_video_1234567890"}, dealPayload["reference_videos"])
+		assert.JSONEq(t, `{"count":1,"seconds":10,"resolution":"1080P","input_images":1,"input_videos":1,"input_audios":0,"input_video_seconds":0}`,
+			mustJSON(t, zhiyingCall(t, plugin, "extractUsage", dealCtx)))
 	})
 
 	t.Run("request limits", func(t *testing.T) {
@@ -374,6 +431,18 @@ func TestZhiyingVideo(t *testing.T) {
 					},
 				},
 			}},
+			{"sd26 line1 short prompt", "seedance-2.6-line1", map[string]any{"prompt": "短提示词"}},
+			{"sd26 line1 rejects generate_audio false", "seedance-2.6-line1", map[string]any{"generate_audio": false}},
+			{"sd26 line1 unsupported 1080p", "seedance-2.6-line1", map[string]any{"resolution": "1080p"}},
+			{"sd26 line1 duration below minimum", "seedance-2.6-line1", map[string]any{"duration": 3}},
+			{"sd26 line1 duration above maximum", "seedance-2.6-line1", map[string]any{"duration": 31}},
+			{"sd26 line1 unsupported auto ratio", "seedance-2.6-line1", map[string]any{"aspect_ratio": "auto"}},
+			{"sd26 line1 rejects direct mode", "seedance-2.6-line1", map[string]any{"reference_mode": "multi_reference"}},
+			{"sd26 line1 rejects first frame", "seedance-2.6-line1", map[string]any{"first_frame": "https://media.example/first.png"}},
+			{"sd26 line2 too many images", "seedance-2.6-line2", map[string]any{"reference_images": fileIDs("image", 11)}},
+			{"sd26 line2 too many videos", "seedance-2.6-line2", map[string]any{"reference_videos": fileIDs("video", 6)}},
+			{"sd26 line2 too many audios", "seedance-2.6-line2", map[string]any{"reference_audios": fileIDs("audio", 6)}},
+			{"happywan deal rejects audio only", "happywan-deal", map[string]any{"reference_audios": fileIDs("audio", 1)}},
 			{"blank model", "  ", map[string]any{}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -402,6 +471,8 @@ func TestZhiyingVideo(t *testing.T) {
 			{"above 30 seconds", line2, map[string]any{"input_video_seconds": 30.1}, nil},
 			{"45 second limit", "seedance-2.5-line2", map[string]any{"input_video_seconds": 45}, float64(45)},
 			{"above 45 seconds", "happywan-line1", map[string]any{"reference_video_seconds": 46}, nil},
+			{"happywan deal 45.2 limit", "happywan-deal", map[string]any{"reference_video_seconds": 45.2}, 45.2},
+			{"happywan deal above 45.2", "happywan-deal", map[string]any{"reference_video_seconds": 45.3}, nil},
 			{"host limit", "seedance-2.0-official", map[string]any{"input_video_seconds": relaycommon.MaxTaskDurationSeconds}, float64(relaycommon.MaxTaskDurationSeconds)},
 			{"above host limit", "seedance-2.0-official", map[string]any{"reference_video_seconds": relaycommon.MaxTaskDurationSeconds + 1}, nil},
 			{"missing measurement", line2, map[string]any{"seconds": 12}, nil},

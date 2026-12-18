@@ -2,6 +2,12 @@
 const STANDARD_RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
 const RESOLUTIONS = ["480P", "720P", "768P", "1080P", "2K", "4K"];
 const MEDIA_FIELDS = ["reference_images", "reference_videos", "reference_audios"];
+const MEDIA_ALIAS_GROUPS = [
+  ["images", "image_urls", "referenceImages"],
+  ["videos", "referenceVideos"],
+  ["audios", "referenceAudios"],
+];
+const ALL_MEDIA_JSON_FIELDS = new Set([...MEDIA_FIELDS, ...MEDIA_ALIAS_GROUPS.flat(), "metadata"]);
 const FILE_ID = /^file_[A-Za-z0-9_-]{16,100}$/;
 const HTTPS_URL = /^https:\/\/[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::443)?(?:[/?][^\s\\#]*)?$/i;
 const TASK_ID = /^[A-Za-z0-9_-]{1,200}$/;
@@ -25,7 +31,7 @@ const MODELS = {
   "seedance-2.0-official": seedance20Official,
   "seedance-2.0-fast-official": seedance20Official,
   "seedance-2.5-official": { duration: [5, 30, 30], refs: [30, 10, 10, 50], promptMax: 15000 },
-  "seedance-2.0-fast-discount": { duration: [4, 15, 15], refs: [9, 0, 0, 9], promptMax: 10000 },
+  "seedance-2.0-fast-discount": { duration: [4, 15, 15], refs: [9, 0, 0, 9], promptMax: 10000, httpsRefs: true },
   muse: { duration: [5, 60, 5], seconds: [5, 10, 15, 20, 30, 40, 50, 60], refs: [8, 0, 1, 9], ratios: ["16:9", "9:16", "1:1"], httpsRefs: true },
   "happywan-rush": {
     ...happywan,
@@ -36,7 +42,17 @@ const MODELS = {
     httpsRefs: true,
     generateAudio: true,
   },
-  "seedance-2.0-special-98": { segment: "seedance-2.0-special-98", duration: [4, 15, 15], refs: [9, 0, 0, 9], promptMax: 4000 },
+  "seedance-2.0-special-98": { segment: "seedance-2.0-special-98", duration: [4, 15, 15], refs: [9, 0, 0, 9], promptMax: 4000, httpsRefs: true },
+  "seedance-2.5-line-1": {
+    segment: "seedance25-line-1",
+    duration: [4, 30, 30],
+    resolutions: ["480P", "720P"],
+    refs: [30, 10, 10, 50],
+    referenceVideoSecondsMax: 30,
+    promptMax: 20000,
+    httpsRefs: true,
+    directMode: true,
+  },
   "seedance-2.5-line2": {
     segment: "sd25-xl2",
     duration: [4, 30, 5],
@@ -44,6 +60,7 @@ const MODELS = {
     refs: [30, 10, 10, 50],
     referenceVideoSecondsMax: 45,
     promptMax: 20000,
+    httpsRefs: true,
     directMode: true,
     rejectAudioOnly: true,
   },
@@ -54,6 +71,7 @@ const MODELS = {
     refs: [30, 10, 10, 30],
     referenceVideoSecondsMax: 30,
     promptMax: 20000,
+    httpsRefs: true,
     directMode: true,
   },
   "sd-2.5-fullblood-line2": {
@@ -66,8 +84,37 @@ const MODELS = {
     directMode: true,
     rejectAudioOnly: true,
   },
-  "happywan-line1": { ...happywan, segment: "happywan-line1", duration: [4, 45, 5], rejectAudioOnly: true },
+  "happywan-line1": { ...happywan, segment: "happywan-line1", duration: [4, 45, 5], httpsRefs: true, rejectAudioOnly: true },
   "happywan-special": { ...happywan, segment: "happywan-special", duration: [4, 45, 45], rejectAudioOnly: true },
+  "happywan-deal": {
+    ...happywan,
+    segment: "happywan-deal",
+    duration: [4, 45, 5],
+    referenceVideoSecondsMax: 45.2,
+    promptMax: 15000,
+    httpsRefs: true,
+    rejectAudioOnly: true,
+  },
+  "seedance-2.6-line1": {
+    segment: "seedance26-line1",
+    duration: [4, 30, 5],
+    resolutions: ["720P"],
+    refs: [30, 10, 10, 50],
+    promptMin: 10,
+    promptMax: 20000,
+    httpsRefs: true,
+    generateAudio: "true_only",
+  },
+  "seedance-2.6-line2": {
+    segment: "seedance26-line2",
+    duration: [4, 30, 5],
+    resolutions: ["720P"],
+    refs: [10, 5, 5, 20],
+    promptMin: 10,
+    promptMax: 20000,
+    httpsRefs: true,
+    generateAudio: "true_only",
+  },
   "kling-4.5": {
     segment: "kling-45",
     duration: [3, 45, 5],
@@ -85,7 +132,7 @@ export const meta = {
   key: "zhiyingai-video",
   name: "智赢 AI 视频",
   description: { en: "Zhiying AI video generation from text or reference media", zh: "智赢 AI 文本和参考素材视频生成" },
-  version: "1.3.0",
+  version: "1.4.0",
   author: { name: "new-api contributors" },
   baseUrl: "https://zhiyingai.org",
   models: [],
@@ -199,7 +246,10 @@ function normalizeRequest(req, name) {
   const explicitRatioAlias = value("ratio");
   if (explicitRatio !== undefined && explicitRatioAlias !== undefined && explicitRatio !== explicitRatioAlias)
     throw new Error("ratio conflicts with aspect_ratio");
-  const resolvedRatio = explicitRatio === undefined ? explicitRatioAlias : explicitRatio;
+  let resolvedRatio = explicitRatio === undefined ? explicitRatioAlias : explicitRatio;
+  if (typeof resolvedRatio === "string" && resolvedRatio.trim().toLowerCase() === "adaptive") {
+    resolvedRatio = ratios.includes("auto") ? "auto" : sizeRatio || "16:9";
+  }
   const ratio = resolvedRatio === undefined ? sizeRatio || "16:9" : resolvedRatio;
   if (!ratios.includes(ratio)) throw new Error("aspect_ratio is not supported by the selected model");
   if ((sizeTier && sizeTier !== tier) || (sizeRatio && sizeRatio !== ratio)) throw new Error("size conflicts with resolution or aspect_ratio");
@@ -246,9 +296,12 @@ function normalizeRequest(req, name) {
   for (let i = 0; i < MEDIA_FIELDS.length; i++) {
     const field = MEDIA_FIELDS[i];
     const directRefs = value(field);
-    if (directRefs !== undefined && contentRefs[field].length)
-      throw new Error(field + " cannot be combined with metadata.content media");
-    const refs = directRefs !== undefined ? directRefs : contentRefs[field].length ? contentRefs[field] : undefined;
+    const aliasValues = MEDIA_ALIAS_GROUPS[i].map((alias) => value(alias)).filter((v) => v !== undefined);
+    const hasContentRefs = contentRefs[field].length > 0;
+    const providedCount = (directRefs !== undefined ? 1 : 0) + aliasValues.length + (hasContentRefs ? 1 : 0);
+    if (providedCount > 1)
+      throw new Error(field + " cannot be combined with aliases or metadata.content media");
+    const refs = directRefs !== undefined ? directRefs : aliasValues.length ? aliasValues[0] : hasContentRefs ? contentRefs[field] : undefined;
     if (refs === undefined) continue;
     if (!Array.isArray(refs) || refs.length > spec.refs[i]) throw new Error(field + " exceeds the selected model's limit or is not an array");
     const normalizedRefs = [];
@@ -268,6 +321,7 @@ function normalizeRequest(req, name) {
   const generateAudio = value("generate_audio");
   if (generateAudio !== undefined) {
     if (!spec.generateAudio || typeof generateAudio !== "boolean") throw new Error("generate_audio must be a boolean supported by the selected model");
+    if (spec.generateAudio === "true_only" && generateAudio !== true) throw new Error("generate_audio cannot be disabled for the selected model");
     body.generate_audio = generateAudio;
   }
   for (const [field, allowed] of [
@@ -414,7 +468,7 @@ export const protocols = {
         input = Object.create(null);
         for (const [field, values] of Object.entries(ctx.body.fields || {})) {
           if (values.length !== 1) throw new Error("multipart video fields must be provided once");
-          if (MEDIA_FIELDS.includes(field) || field === "metadata") {
+          if (ALL_MEDIA_JSON_FIELDS.has(field)) {
             try {
               input[field] = JSON.parse(values[0]);
             } catch {
@@ -434,6 +488,8 @@ export const protocols = {
       if (!ctx.upstreamModel) {
         if ((input.duration ?? input.seconds ?? input.metadata?.duration ?? input.metadata?.seconds) === undefined) delete body.duration;
         if (input.size === undefined && input.resolution === undefined && input.metadata?.resolution === undefined) delete body.resolution;
+        const rawRatio = input.aspect_ratio ?? input.ratio ?? input.metadata?.aspect_ratio ?? input.metadata?.ratio;
+        if (typeof rawRatio === "string" && rawRatio.trim().toLowerCase() === "adaptive") body.aspect_ratio = rawRatio;
       }
       const action = MEDIA_FIELDS.some((field) => body[field]) ? "reference_to_video" : "text_to_video";
       return { kind: "submit", model: ctx.model, action, requestBody: { ...body, model: ctx.model } };
