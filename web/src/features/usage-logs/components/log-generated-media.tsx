@@ -24,15 +24,21 @@ import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { getTaskArtifacts } from '../api'
 import type { GeneratedMediaItem } from '../types'
 import { DetailSection } from './dialogs/log-detail-layout'
 
+const AUTH_GATED_VIDEO_PROXY_PATTERN =
+  /\/v1\/videos\/[^/]+\/content(?:[?#]|$)/i
+
 function isSafeHttpUrl(raw: string): boolean {
   const trimmed = raw.trim()
   return /^https?:\/\/\S+$/i.test(trimmed)
+}
+
+function isPreviewableMediaUrl(raw: string): boolean {
+  return isSafeHttpUrl(raw) && !AUTH_GATED_VIDEO_PROXY_PATTERN.test(raw.trim())
 }
 
 function MediaItemCard(props: { item: GeneratedMediaItem; index: number }) {
@@ -141,7 +147,8 @@ export function LogGeneratedMedia(props: {
 }) {
   const { t } = useTranslation()
   const inlineItems = (props.items ?? []).filter(
-    (item) => item && typeof item.url === 'string' && isSafeHttpUrl(item.url)
+    (item) =>
+      item && typeof item.url === 'string' && isPreviewableMediaUrl(item.url)
   )
   const shouldFetchArtifacts =
     props.open &&
@@ -152,8 +159,7 @@ export function LogGeneratedMedia(props: {
 
   const artifactsQuery = useQuery({
     queryKey: ['usage-logs', 'detail-task-artifacts', props.taskId],
-    queryFn: async () =>
-      requireServerSuccess(await getTaskArtifacts(props.taskId!)),
+    queryFn: () => getTaskArtifacts(props.taskId!),
     enabled: shouldFetchArtifacts,
     retry: false,
     staleTime: 30_000,
@@ -162,11 +168,31 @@ export function LogGeneratedMedia(props: {
   const fetchedItems: GeneratedMediaItem[] = (
     artifactsQuery.data?.artifacts ?? []
   )
-    .filter((artifact) => typeof artifact.url === 'string' && isSafeHttpUrl(artifact.url))
+    .filter(
+      (artifact) =>
+        typeof artifact.content_url === 'string' &&
+        isSafeHttpUrl(artifact.content_url)
+    )
     .map((artifact) => ({
       type: artifact.type,
-      url: artifact.url,
+      url: artifact.content_url,
     }))
+
+  if (fetchedItems.length === 0) {
+    const legacyUrl = artifactsQuery.data?.legacyContentUrl
+    if (typeof legacyUrl === 'string' && isSafeHttpUrl(legacyUrl)) {
+      fetchedItems.push({ type: 'video', url: legacyUrl })
+    }
+    for (const clip of artifactsQuery.data?.legacyAudioClips ?? []) {
+      if (
+        clip &&
+        typeof clip.audio_url === 'string' &&
+        isSafeHttpUrl(clip.audio_url)
+      ) {
+        fetchedItems.push({ type: 'audio', url: clip.audio_url })
+      }
+    }
+  }
 
   const items = inlineItems.length > 0 ? inlineItems : fetchedItems
 

@@ -31,6 +31,11 @@ type ThinkingContentInfo struct {
 	HasSentThinkingContent  bool
 }
 
+type GeneratedMediaItem struct {
+	Type string `json:"type"`
+	URL  string `json:"url"`
+}
+
 const (
 	LastMessageTypeNone     = convmeta.LastMessageTypeNone
 	LastMessageTypeText     = convmeta.LastMessageTypeText
@@ -201,6 +206,7 @@ type RelayInfo struct {
 	// ImageQuotaBeforeGroup is the frozen legacy estimate before request ratios.
 	ImageRequestCount     int
 	ImageQuotaBeforeGroup float64
+	GeneratedMedia        []GeneratedMediaItem
 
 	Request dto.Request
 

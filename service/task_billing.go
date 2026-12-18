@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net/url"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -246,27 +247,47 @@ func appendTaskLogInfo(task *model.Task, other *model.LogOther) {
 	}
 }
 
-type taskGeneratedMediaItem struct {
-	Type string `json:"type"`
-	URL  string `json:"url"`
-}
-
 const (
 	maxTaskLogGeneratedMediaItems = 24
 	maxTaskLogGeneratedMediaURL   = 2048
 )
 
-// extractTaskGeneratedMedia 从已完成的任务快照中提取可公开预览的媒体直链（图片/视频/音频），
-// 仅保留合法的 http(s) URL，避免把 base64 数据写入日志。
-func extractTaskGeneratedMedia(task *model.Task) []taskGeneratedMediaItem {
-	if task == nil {
+func isAuthGatedVideoProxyURL(rawURL string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	path := strings.ToLower(parsed.Path)
+	const prefix = "/v1/videos/"
+	idx := strings.Index(path, prefix)
+	if idx < 0 {
+		return false
+	}
+	rest := path[idx+len(prefix):]
+	taskSeg, ok := strings.CutSuffix(rest, "/content")
+	return ok && taskSeg != "" && !strings.Contains(taskSeg, "/")
+}
+
+// ExtractGeneratedMediaFromJSON 从 JSON 响应或任务快照中提取可公开预览的媒体直链（图片/视频/音频），
+// 仅保留合法且无需 Bearer 鉴权即可预览的 http(s) URL。
+func ExtractGeneratedMediaFromJSON(raw []byte, defaultType string) []relaycommon.GeneratedMediaItem {
+	if len(raw) == 0 {
 		return nil
 	}
-	defaultType := inferTaskMediaTypeFromAction(task.Action)
-	items := make([]taskGeneratedMediaItem, 0, 5)
+	var payload map[string]any
+	if err := common.Unmarshal(raw, &payload); err != nil || payload == nil {
+		return nil
+	}
+	items := make([]relaycommon.GeneratedMediaItem, 0, 5)
 	seen := make(map[string]struct{}, 5)
-	add := func(rawURL, mediaType string) {
-		if len(items) >= maxTaskLogGeneratedMediaItems {
+	add := newGeneratedMediaCollector(defaultType, &items, seen)
+	collectGeneratedMediaFromMap(payload, defaultType, add)
+	return items
+}
+
+func newGeneratedMediaCollector(defaultType string, items *[]relaycommon.GeneratedMediaItem, seen map[string]struct{}) func(rawURL, mediaType string) {
+	return func(rawURL, mediaType string) {
+		if len(*items) >= maxTaskLogGeneratedMediaItems {
 			return
 		}
 		trimmed := strings.TrimSpace(rawURL)
@@ -277,6 +298,9 @@ func extractTaskGeneratedMedia(task *model.Task) []taskGeneratedMediaItem {
 		if !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "http://") {
 			return
 		}
+		if isAuthGatedVideoProxyURL(trimmed) {
+			return
+		}
 		if _, dup := seen[trimmed]; dup {
 			return
 		}
@@ -285,19 +309,50 @@ func extractTaskGeneratedMedia(task *model.Task) []taskGeneratedMediaItem {
 		if kind == "" {
 			kind = inferTaskMediaTypeFromURL(lower, defaultType)
 		}
-		items = append(items, taskGeneratedMediaItem{Type: kind, URL: trimmed})
+		*items = append(*items, relaycommon.GeneratedMediaItem{Type: kind, URL: trimmed})
 	}
+}
 
-	if len(task.Data) > 0 {
-		var payload map[string]any
-		if err := common.Unmarshal(task.Data, &payload); err == nil && payload != nil {
-			collectGeneratedMediaFromMap(payload, defaultType, add)
-		}
+// extractTaskGeneratedMedia 从已完成的任务快照中提取可公开预览的媒体直链（图片/视频/音频），
+// 仅保留合法的 http(s) URL，避免把 base64 数据写入日志。
+func extractTaskGeneratedMedia(task *model.Task) []relaycommon.GeneratedMediaItem {
+	if task == nil {
+		return nil
 	}
+	defaultType := inferTaskMediaTypeFromAction(task.Action)
+	items := ExtractGeneratedMediaFromJSON(task.Data, defaultType)
+	seen := make(map[string]struct{}, len(items)+2)
+	for _, item := range items {
+		seen[item.URL] = struct{}{}
+	}
+	add := newGeneratedMediaCollector(defaultType, &items, seen)
 	if task.PrivateData.ResultURL != "" {
 		add(task.PrivateData.ResultURL, "")
 	}
+	if len(items) == 0 && task.Status == model.TaskStatusSuccess && task.ResultRetrievable() && task.TaskID != "" && defaultType == "video" {
+		if signedURL, err := BuildTaskArtifactContentURL(task.TaskID, "video"); err == nil && signedURL != "" {
+			add(signedURL, "video")
+		}
+	}
 	return items
+}
+
+// backfillTaskConsumeLogGeneratedMedia 在异步任务完成时将生成媒体链接回写到对应的消费日志中。
+func backfillTaskConsumeLogGeneratedMedia(ctx context.Context, task *model.Task) {
+	if task == nil || task.Status != model.TaskStatusSuccess || task.PrivateData.Execution == nil {
+		return
+	}
+	requestID := strings.TrimSpace(task.PrivateData.Execution.RequestID)
+	if requestID == "" {
+		return
+	}
+	media := extractTaskGeneratedMedia(task)
+	if len(media) == 0 {
+		return
+	}
+	if err := model.UpdateConsumeLogGeneratedMedia(task.UserId, requestID, media); err != nil {
+		logger.LogWarn(ctx, common.LogText("failed to backfill generated_media on consume log (task=%s): %s", task.TaskID, err.Error()))
+	}
 }
 
 func collectGeneratedMediaFromMap(payload map[string]any, defaultType string, add func(url, mediaType string)) {

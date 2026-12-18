@@ -18,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -512,15 +513,90 @@ func TestAppendTaskLogInfoExtractsGeneratedMedia(t *testing.T) {
 	appendTaskLogInfo(task, other)
 	snap := other.Snapshot()
 
-	media, ok := snap["generated_media"].([]taskGeneratedMediaItem)
+	media, ok := snap["generated_media"].([]relaycommon.GeneratedMediaItem)
 	require.True(t, ok)
-	assert.Equal(t, []taskGeneratedMediaItem{
+	assert.Equal(t, []relaycommon.GeneratedMediaItem{
 		{Type: "image", URL: "https://cdn.example.test/1.png"},
 		{Type: "image", URL: "https://cdn.example.test/2.png"},
 		{Type: "image", URL: "https://cdn.example.test/3.png"},
 		{Type: "image", URL: "https://cdn.example.test/4.png"},
 		{Type: "image", URL: "https://cdn.example.test/grid.png"},
 	}, media)
+}
+
+func TestExtractGeneratedMediaFromJSONFiltersProxyAndBase64(t *testing.T) {
+	raw := []byte(`{
+		"data": [
+			{"url": "https://img.example.test/out1.png"},
+			{"b64_json": "AAAA"},
+			{"video_url": "https://api.example.test/v1/videos/task_123/content"},
+			{"video_url": "https://cdn.example.test/clip.mp4"}
+		]
+	}`)
+
+	media := ExtractGeneratedMediaFromJSON(raw, "image")
+	assert.Equal(t, []relaycommon.GeneratedMediaItem{
+		{Type: "image", URL: "https://img.example.test/out1.png"},
+		{Type: "video", URL: "https://cdn.example.test/clip.mp4"},
+	}, media)
+}
+
+func TestExtractTaskGeneratedMediaFallsBackToSignedVideoArtifactURL(t *testing.T) {
+	oldSecret := common.CryptoSecret
+	oldAddr := system_setting.ServerAddress
+	common.CryptoSecret = "unit-test-secret-for-artifact-url"
+	system_setting.ServerAddress = "https://api.example.test"
+	t.Cleanup(func() {
+		common.CryptoSecret = oldSecret
+		system_setting.ServerAddress = oldAddr
+	})
+
+	task := &model.Task{
+		TaskID: "task_vid_1",
+		Action: "image_to_video",
+		Status: model.TaskStatusSuccess,
+		Data:   json.RawMessage(`{"status":"SUCCESS","progress":"100%"}`),
+	}
+	task.PrivateData.ResultURL = "https://api.example.test/v1/videos/task_vid_1/content"
+
+	media := extractTaskGeneratedMedia(task)
+	require.Len(t, media, 1)
+	assert.Equal(t, "video", media[0].Type)
+	assert.Contains(t, media[0].URL, "https://api.example.test/v1/tasks/task_vid_1/artifacts/video/content?access=")
+}
+
+func TestBackfillTaskConsumeLogGeneratedMediaUpdatesExistingLog(t *testing.T) {
+	truncate(t)
+	logEntry := &model.Log{
+		UserId:    91,
+		CreatedAt: time.Now().Unix(),
+		Type:      model.LogTypeConsume,
+		ModelName: "midjourney-v8.2",
+		RequestId: "req-async-mj-1",
+		Other:     `{"is_task":true,"task_id":"task_mj_async_1"}`,
+	}
+	require.NoError(t, model.LOG_DB.Create(logEntry).Error)
+
+	task := &model.Task{
+		TaskID: "task_mj_async_1",
+		UserId: 91,
+		Action: "image_generation",
+		Status: model.TaskStatusSuccess,
+		Data:   json.RawMessage(`{"data":[{"url":"https://cdn.example.test/mj1.png"}]}`),
+	}
+	task.PrivateData.Execution = &model.TaskExecutionSnapshot{RequestID: "req-async-mj-1"}
+
+	backfillTaskConsumeLogGeneratedMedia(context.Background(), task)
+
+	var updated model.Log
+	require.NoError(t, model.LOG_DB.First(&updated, logEntry.Id).Error)
+	var other map[string]any
+	require.NoError(t, json.Unmarshal([]byte(updated.Other), &other))
+	assert.Equal(t, true, other["is_task"])
+	assert.Equal(t, "task_mj_async_1", other["task_id"])
+	assert.Equal(t, []any{
+		map[string]any{"type": "image", "url": "https://cdn.example.test/mj1.png"},
+	}, other["generated_media"])
 }
 
 func TestTaskBillingContextPriceDataFiltersMultiplier(t *testing.T) {

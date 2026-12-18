@@ -883,13 +883,21 @@ export function useCommonLogsColumns(
           }
 
           const generatedMediaCount = Array.isArray(other?.generated_media)
-            ? other.generated_media.filter(
-                (item) =>
-                  item &&
-                  typeof item.url === 'string' &&
-                  /^https?:\/\/\S+$/i.test(item.url.trim())
-              ).length
+            ? other.generated_media.filter((item) => {
+                if (!item || typeof item.url !== 'string') return false
+                const url = item.url.trim()
+                return (
+                  /^https?:\/\/\S+$/i.test(url) &&
+                  !/\/v1\/videos\/[^/]+\/content(?:[?#]|$)/i.test(url)
+                )
+              }).length
             : 0
+          const showTaskPreviewBadge =
+            generatedMediaCount === 0 &&
+            log.type === 2 &&
+            other?.is_task === true &&
+            Boolean(other?.task_id) &&
+            other?.result_discarded !== true
 
           return (
             <>
@@ -899,10 +907,12 @@ export function useCommonLogsColumns(
                 onClick={() => setDialogOpen(true)}
                 title={t('Click to view full details')}
               >
-                {generatedMediaCount > 0 && (
+                {(generatedMediaCount > 0 || showTaskPreviewBadge) && (
                   <span className='bg-primary/10 text-primary inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium'>
                     <ImageIcon className='size-3' aria-hidden='true' />
-                    {t('Preview')} ({generatedMediaCount})
+                    {generatedMediaCount > 0
+                      ? `${t('Preview')} (${generatedMediaCount})`
+                      : t('Preview')}
                   </span>
                 )}
                 {detailPreview}

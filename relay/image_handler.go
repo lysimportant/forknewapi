@@ -29,6 +29,53 @@ type outboundImageCounter interface {
 	OutboundImageCount(body []byte) (*uint, error)
 }
 
+const maxCapturedImageResponseBytes = 256 * 1024
+
+type imageResponseCaptureWriter struct {
+	gin.ResponseWriter
+	buf        bytes.Buffer
+	maxCapture int
+	overflow   bool
+}
+
+func newImageResponseCaptureWriter(w gin.ResponseWriter, maxCapture int) *imageResponseCaptureWriter {
+	return &imageResponseCaptureWriter{
+		ResponseWriter: w,
+		maxCapture:     maxCapture,
+	}
+}
+
+func (w *imageResponseCaptureWriter) Write(p []byte) (int, error) {
+	if !w.overflow {
+		if w.buf.Len()+len(p) <= w.maxCapture {
+			_, _ = w.buf.Write(p)
+		} else {
+			w.overflow = true
+			w.buf.Reset()
+		}
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *imageResponseCaptureWriter) WriteString(s string) (int, error) {
+	if !w.overflow {
+		if w.buf.Len()+len(s) <= w.maxCapture {
+			_, _ = w.buf.WriteString(s)
+		} else {
+			w.overflow = true
+			w.buf.Reset()
+		}
+	}
+	return w.ResponseWriter.WriteString(s)
+}
+
+func (w *imageResponseCaptureWriter) Bytes() []byte {
+	if w.overflow {
+		return nil
+	}
+	return w.buf.Bytes()
+}
+
 func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
 	info.InitChannelMeta(c)
 	info.BillingImageCount = nil
@@ -216,11 +263,29 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 		}
 	}
 
+	origWriter := c.Writer
+	var capture *imageResponseCaptureWriter
+	if !info.IsStream && origWriter != nil {
+		capture = newImageResponseCaptureWriter(origWriter, maxCapturedImageResponseBytes)
+		c.Writer = capture
+		defer func() {
+			c.Writer = origWriter
+		}()
+	}
+
 	usage, newAPIError := adaptor.DoResponse(c, httpResp, info)
+	if capture != nil {
+		c.Writer = origWriter
+	}
 	if newAPIError != nil {
 		// reset status code 重置状态码
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 		return newAPIError
+	}
+	if capture != nil {
+		if media := service.ExtractGeneratedMediaFromJSON(capture.Bytes(), "image"); len(media) > 0 {
+			info.GeneratedMedia = media
+		}
 	}
 
 	// The log content shows the settled count: the count the handler derived

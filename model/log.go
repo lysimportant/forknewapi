@@ -2,6 +2,8 @@ package model
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -415,6 +417,40 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			NodeName:            common.NodeName,
 		})
 	}
+}
+
+// UpdateConsumeLogGeneratedMedia backfills public generated_media entries onto
+// the consume log created for an asynchronous task once the task completes.
+func UpdateConsumeLogGeneratedMedia(userId int, requestId string, media any) error {
+	trimmedReqID := strings.TrimSpace(requestId)
+	if userId <= 0 || trimmedReqID == "" || media == nil || LOG_DB == nil || common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return nil
+	}
+	var log Log
+	err := LOG_DB.Where("user_id = ? AND request_id = ? AND type = ?", userId, trimmedReqID, LogTypeConsume).
+		Order("id desc").
+		First(&log).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		return err
+	}
+	var otherMap map[string]any
+	if strings.TrimSpace(log.Other) != "" {
+		if unmarshalErr := json.Unmarshal([]byte(log.Other), &otherMap); unmarshalErr != nil {
+			otherMap = nil
+		}
+	}
+	if otherMap == nil {
+		otherMap = make(map[string]any)
+	}
+	otherMap["generated_media"] = media
+	encoded, err := json.Marshal(otherMap)
+	if err != nil {
+		return err
+	}
+	return LOG_DB.Model(&Log{}).Where("id = ?", log.Id).Update("other", string(encoded)).Error
 }
 
 type RecordTaskBillingLogParams struct {
