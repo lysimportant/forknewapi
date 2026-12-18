@@ -280,3 +280,111 @@ func TestKlongPartnerCanvasOmniReferenceMetadata(t *testing.T) {
 	assert.Equal(t, float64(6), usage["input_video_seconds"])
 	assert.Equal(t, float64(1), usage["input_audios"])
 }
+
+func TestKlongPartnerV112NewModelsAndFields(t *testing.T) {
+	plugin := loadKlongPartnerPlugin(t)
+
+	for _, tc := range []struct {
+		name           string
+		model          string
+		body           map[string]any
+		wantRes        string
+		wantSec        float64
+		wantImages     float64
+		wantVideos     float64
+		wantOmitRes    bool
+		wantBodyField  string
+		wantFieldValue any
+	}{
+		{
+			name:  "seedance2.6",
+			model: "seedance2.6",
+			body: map[string]any{
+				"model": "seedance2.6", "prompt": "smooth orbit", "seconds": 10, "resolution": "4k", "generate_audio": true,
+			},
+			wantRes: "4K", wantSec: 10, wantBodyField: "generate_audio", wantFieldValue: true,
+		},
+		{
+			name:  "seedance2.6-flash",
+			model: "seedance2.6-flash",
+			body: map[string]any{
+				"model": "seedance2.6-flash", "prompt": "fast pan", "seconds": 8, "resolution": "1080p",
+			},
+			wantRes: "1080P", wantSec: 8, wantBodyField: "resolution", wantFieldValue: "1080p",
+		},
+		{
+			name:  "kling-4.5 draft conversion",
+			model: "kling-4.5",
+			body: map[string]any{
+				"model": "kling-4.5", "prompt": "draft to 1080p", "seconds": 45, "resolution": "1080p",
+				"draft_task_id": "task_draft_1", "return_last_frame": true, "negative_prompt": "blur",
+			},
+			wantRes: "1080P", wantSec: 45, wantBodyField: "draft_task_id", wantFieldValue: "task_draft_1",
+		},
+		{
+			name:  "pixverse-v7 60s 2k",
+			model: "pixverse-v7",
+			body: map[string]any{
+				"model": "pixverse-v7", "prompt": "long take", "seconds": 60, "resolution": "2k",
+			},
+			wantRes: "2K", wantSec: 60, wantBodyField: "resolution", wantFieldValue: "2k",
+		},
+		{
+			name:  "gemini-omni-1.2-flash 360p maps to 480P billing",
+			model: "gemini-omni-1.2-flash",
+			body: map[string]any{
+				"model": "gemini-omni-1.2-flash", "prompt": "audio sync", "seconds": 5, "resolution": "360p",
+			},
+			wantRes: "480P", wantSec: 5, wantBodyField: "resolution", wantFieldValue: "360p",
+		},
+		{
+			name:  "video upscale with input_video",
+			model: "视频超分",
+			body: map[string]any{
+				"model": "视频超分", "prompt": "upscale", "seconds": 12, "input_video": "https://cdn.example/in.mp4",
+			},
+			wantOmitRes: true, wantSec: 12, wantVideos: 1, wantBodyField: "input_video", wantFieldValue: "https://cdn.example/in.mp4",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			submit := klongCallObject(t, plugin, "buildSubmitRequest", map[string]any{
+				"baseUrl":       "https://klong.invalid/v1",
+				"apiKey":        "fixture-only",
+				"model":         tc.model,
+				"upstreamModel": tc.model,
+				"requestBody":   tc.body,
+			})
+			reqBody := submit["body"].(map[string]any)
+			assert.Equal(t, tc.wantFieldValue, reqBody[tc.wantBodyField])
+			usage := klongCallObject(t, plugin, "extractUsage", map[string]any{
+				"model":         tc.model,
+				"upstreamModel": tc.model,
+				"requestBody":   tc.body,
+			})
+			assert.Equal(t, tc.wantSec, usage["seconds"])
+			assert.Equal(t, tc.wantVideos, usage["input_videos"])
+			if tc.wantOmitRes {
+				assert.NotContains(t, usage, "resolution")
+			} else {
+				assert.Equal(t, tc.wantRes, usage["resolution"])
+			}
+		})
+	}
+
+	// Verify 200 MiB multipart video upload limit for upscale.
+	decodedVal, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
+		"operation":     "create",
+		"model":         "视频超分",
+		"upstreamModel": "视频超分",
+		"body": map[string]any{
+			"kind":   "multipart",
+			"fields": map[string]any{"model": []string{"视频超分"}, "prompt": []string{"upscale"}, "seconds": []string{"10"}},
+			"files": []any{map[string]any{
+				"field": "input_video", "ref": "opaque-video-1", "filename": "clip.mp4", "mimeType": "video/mp4", "size": 150 * 1024 * 1024,
+			}},
+		},
+	})
+	require.NoError(t, err)
+	decoded := klongObject(t, decodedVal)
+	assert.Equal(t, "reference_to_video", decoded["action"])
+}

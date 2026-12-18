@@ -29,7 +29,7 @@ export const meta = {
     en: "MegaAi unified video generation gateway",
     zh: "MegaAi 统一视频生成网关",
   },
-  version: "1.1.0",
+  version: "1.2.0",
   author: { name: "lysimportant/forknewapi" },
   website: "https://megaviews.top/docs",
   baseUrl: "https://megaviews.top",
@@ -151,6 +151,7 @@ const REQUEST_FIELDS = new Set([
   "negative_prompt",
   "generate_audio",
   "watermark",
+  "extra",
   "metadata",
 ]);
 
@@ -523,6 +524,20 @@ function normalizeRequest(request) {
 
   let seed;
   if (source.seed !== undefined && source.seed !== null) seed = parseSeed(source.seed, "seed");
+  let extra;
+  if (source.extra !== undefined && source.extra !== null) {
+    if (!isObject(source.extra)) fail("extra must be a JSON object");
+    const extraKeys = Object.keys(source.extra);
+    for (let index = 0; index < extraKeys.length; index += 1) {
+      const ek = extraKeys[index];
+      if (
+        ["seconds", "duration", "duration_seconds", "durationSeconds", "video_duration", "resolution", "video_resolution", "videoResolution", "size", "n", "count", "batch_size"].indexOf(ek) >= 0
+      ) {
+        fail("extra." + ek + " is not supported; provide billing parameters at the top level");
+      }
+    }
+    extra = clone(source.extra);
+  }
   if (source.n !== undefined && source.n !== null) {
     if ((typeof source.n !== "number" && typeof source.n !== "string") || Number(source.n) !== 1) fail("n must be 1");
   }
@@ -540,6 +555,7 @@ function normalizeRequest(request) {
   if (ratio !== undefined) normalized.ratio = ratio;
   if (resolution !== undefined) normalized.resolution = resolution;
   if (seed !== undefined) normalized.seed = seed;
+  if (extra !== undefined) normalized.extra = extra;
   const referenceImages = (firstFrame ? [firstFrame] : []).concat(images, target.images);
   if (referenceImages.length > 0) normalized.referenceImages = referenceImages;
   const referenceVideos = videos.concat(target.videos);
@@ -573,12 +589,12 @@ function decodedBody(body) {
     const field = fieldNames[index];
     const values = body.fields[field];
     if (!Array.isArray(values) || values.length === 0) fail("form field " + field + " is missing");
-    if (field === "metadata") {
-      if (values.length !== 1) fail("form field metadata must be submitted once");
+    if (field === "metadata" || field === "extra") {
+      if (values.length !== 1) fail("form field " + field + " must be submitted once");
       try {
-        request.metadata = JSON.parse(values[0]);
+        request[field] = JSON.parse(values[0]);
       } catch (e) {
-        fail("form field metadata must be valid JSON");
+        fail("form field " + field + " must be valid JSON");
       }
       continue;
     }
@@ -680,6 +696,7 @@ function upstreamBody(request, model) {
     const field = mediaFields[index];
     if (normalized[field] !== undefined) body[field] = normalized[field].slice();
   }
+  if (normalized.extra !== undefined) body.extra = clone(normalized.extra);
   if (normalized.metadata !== undefined) body.metadata = clone(normalized.metadata);
   return body;
 }

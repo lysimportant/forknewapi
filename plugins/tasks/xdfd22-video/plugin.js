@@ -24,9 +24,11 @@ const MAX_INPUT_MEDIA = 128;
 const KNOWN_MODELS = {
   "LG-sd2.0-933": { secondsField: "seconds", ratioField: "aspect_ratio", supportsMediaArrays: true, supportsFrames: false, defaultSeconds: 5, defaultResolution: "720p", defaultRatio: "16:9", resolutions: ["480p", "720p", "1080p", "4k"] },
   "LG-sd2.0-fast-933": { secondsField: "seconds", ratioField: "aspect_ratio", supportsMediaArrays: true, supportsFrames: false, defaultSeconds: 5, defaultResolution: "720p", defaultRatio: "16:9", resolutions: ["720p"] },
-  "LG-sd2.5-LL-EC": { secondsField: "seconds", ratioField: "aspect_ratio", supportsMediaArrays: true, supportsFrames: false, defaultSeconds: 5, defaultResolution: "720p", defaultRatio: "16:9", resolutions: ["720p"] },
+  "LG-sd2.5-LL-EC": { secondsField: "seconds", ratioField: "aspect_ratio", supportsMediaArrays: true, supportsFrames: false, defaultSeconds: 5, defaultResolution: "720p", defaultRatio: "16:9", resolutions: ["480p", "720p", "1080p"] },
   "LG-sd2.0-fast-EC": { secondsField: "seconds", ratioField: "ratio", supportsMediaArrays: true, supportsVideoAudio: false, supportsFrames: false, defaultSeconds: 5, defaultResolution: "720p", defaultRatio: "16:9", resolutions: ["720p"] },
   "P-sd25-720p-30s": { secondsField: "seconds", ratioField: "aspect_ratio", supportsMediaArrays: true, supportsFrames: false, defaultSeconds: 5, defaultResolution: "720p", defaultRatio: "16:9", resolutions: ["720p"] },
+  "SD2.5-yz": { secondsField: "seconds", ratioField: "aspect_ratio", supportsMediaArrays: true, supportsFrames: false, defaultSeconds: 5, defaultResolution: "720p", defaultRatio: "16:9", resolutions: ["480p", "720p"] },
+  "LL- 2.5 满参（满血）": { secondsField: "seconds", ratioField: "aspect_ratio", supportsMediaArrays: true, supportsFrames: false, defaultSeconds: 5, defaultResolution: "720p", defaultRatio: "16:9", resolutions: ["720p", "1080p", "2k", "4k"] },
   "L-Sd2.0-fast-933-支持人脸": { secondsField: "seconds", ratioField: "ratio", supportsMediaArrays: true, supportsFrames: false, defaultSeconds: 5, defaultResolution: "720p", defaultRatio: "16:9", resolutions: ["480p", "720p"] },
   "L-Sd2.0-满血-933-支持人脸": { secondsField: "seconds", ratioField: "ratio", supportsMediaArrays: true, supportsFrames: false, defaultSeconds: 5, defaultResolution: "720p", defaultRatio: "16:9", resolutions: ["480p", "720p"] },
   "L-Sd2.0-mini-933-支持人脸": { secondsField: "seconds", ratioField: "ratio", supportsMediaArrays: true, supportsFrames: false, defaultSeconds: 5, defaultResolution: "720p", defaultRatio: "16:9", resolutions: ["480p", "720p"] },
@@ -98,7 +100,7 @@ export const meta = {
     en: "XDFD22 unified video generation plugin",
     zh: "XDFD22（xdfd22.top）全系视频模型插件",
   },
-  version: "1.1.1",
+  version: "1.2.0",
   author: { name: "custom" },
   website: "https://xdfd22.top/studio/docs/index.html",
   baseUrl: DEFAULT_BASE_URL,
@@ -213,6 +215,7 @@ const REQUEST_FIELDS = new Set([
   "audio_urls",
   "reference_audios",
   "referenceAudios",
+  "references",
   "metadata",
 ]);
 
@@ -577,6 +580,35 @@ function normalizeRequest(rawBody, model) {
   const extraVideos = collectMedia(source, "videos", VIDEO_LIST_FIELDS);
   const extraAudios = collectMedia(source, "audios", AUDIO_LIST_FIELDS);
 
+  let mixedReferences;
+  if (source.references !== undefined && source.references !== null) {
+    if (!Array.isArray(source.references)) fail("references must be an array");
+    if (
+      target.images.length > 0 || target.videos.length > 0 || target.audios.length > 0 ||
+      extraImages.length > 0 || extraVideos.length > 0 || extraAudios.length > 0
+    ) {
+      fail("references cannot be combined with images, videos, audios, or metadata.content media");
+    }
+    mixedReferences = [];
+    for (let i = 0; i < source.references.length; i += 1) {
+      const item = source.references[i];
+      if (!isObject(item)) fail("references items must be objects");
+      const refType = trimmed(item.type).toLowerCase();
+      if (refType !== "image" && refType !== "video" && refType !== "audio") {
+        fail("unsupported references item type: " + String(item.type));
+      }
+      const refURL = mediaURL(item.source !== undefined ? item.source : item.url, "references");
+      if (refType === "image") target.images.push({ url: refURL });
+      else if (refType === "video") {
+        const videoRef = { url: refURL };
+        const rawDur = item.duration_seconds !== undefined ? item.duration_seconds : item.durationSeconds;
+        if (rawDur !== undefined && rawDur !== null) videoRef.duration = parseSeconds(rawDur, "references.durationSeconds");
+        target.videos.push(videoRef);
+      } else target.audios.push({ url: refURL });
+      mixedReferences.push({ type: refType, source: refURL });
+    }
+  }
+
   const images = target.images.map(function (item) { return item.url; }).concat(extraImages.map(function (item) { return item.url; }));
   const allVideos = target.videos.concat(extraVideos);
   const videos = allVideos.map(function (item) {
@@ -649,6 +681,7 @@ function normalizeRequest(rawBody, model) {
   };
   if (firstFrame) normalized.first_frame = firstFrame;
   if (lastFrame) normalized.last_frame = lastFrame;
+  if (mixedReferences && mixedReferences.length > 0) normalized.references = mixedReferences;
   if (seconds !== undefined) normalized.seconds = seconds;
   if (resolution !== undefined) normalized.resolution = resolution;
   if (ratio !== undefined) normalized.ratio = ratio;
@@ -679,6 +712,10 @@ function upstreamBody(normalized, model, spec) {
   }
   if (normalized.first_frame) body.first_frame = normalized.first_frame;
   if (normalized.last_frame) body.last_frame = normalized.last_frame;
+  if (normalized.references && normalized.references.length > 0) {
+    body.references = normalized.references.slice();
+    return body;
+  }
   if (normalized.images.length > 0) body.images = normalized.images.slice();
   if (normalized.videos.length > 0) {
     body.videos = normalized.videos.map(function (item) {

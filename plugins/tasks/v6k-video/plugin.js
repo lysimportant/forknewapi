@@ -20,11 +20,11 @@ export const meta = {
     en: "V6K site OpenAI-compatible video generation",
     zh: "通过 V6K 站点的 OpenAI 兼容视频接口生成视频",
   },
-  version: "1.1.0",
+  version: "1.2.0",
   author: { name: "lysimportant/forknewapi" },
   website: "https://www.v6k.top",
   baseUrl: "https://www.v6k.top",
-  allowedHosts: ["www.v6k.top:443"],
+  allowedHosts: ["www.v6k.top:443", "zenveo.vip:443"],
   models: [],
   modelRouting: "channel",
   modelDiscovery: { protocol: "openai", path: "/v1/models" },
@@ -309,6 +309,8 @@ function collectScalar(source, field, aliases, parser) {
 
 function parseRatio(value, field) {
   const text = trimmed(value);
+  const lower = text.toLowerCase();
+  if (lower === "auto" || lower === "adaptive") return lower;
   if (!/^[1-9][0-9]{0,3}:[1-9][0-9]{0,3}$/.test(text)) fail(field + " must be a ratio like 16:9");
   return text;
 }

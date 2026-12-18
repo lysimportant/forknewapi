@@ -27,7 +27,7 @@ export const meta = {
   key: "manju",
   name: "Manju Video",
   description: { en: "Manju video generation from text, images, video and audio", zh: "Manju 文生视频与图像、视频、音频参考生成" },
-  version: "1.2.0",
+  version: "1.3.0",
   author: { name: "new-api contributors" },
   baseUrl: "https://manju.my",
   models: [],
@@ -256,8 +256,12 @@ function videoRequest(ctx, input, files) {
   if (typeof seconds === "string" && /^\d{1,2}$/.test(seconds)) seconds = Number(seconds);
   if (!validSeconds(seconds)) throw new Error("Video duration must be an integer from 4 to 30 seconds");
 
-  if (input.resolution !== undefined && !["720p", "720P"].includes(input.resolution))
-    throw new Error("This Manju video request requires 720p");
+  let resolution = input.resolution === undefined && metaTransport ? metaTransport.resolution : input.resolution;
+  if (resolution !== undefined) {
+    if (typeof resolution !== "string" || !["720p", "1080p"].includes(resolution.trim().toLowerCase()))
+      throw new Error("This Manju video request supports 720p or 1080p");
+    resolution = resolution.trim().toLowerCase();
+  }
 
   let ratio = input.ratio === undefined ? input.aspect_ratio : input.ratio;
   if (input.aspect_ratio !== undefined && input.ratio !== undefined && input.aspect_ratio !== input.ratio) {
@@ -266,16 +270,25 @@ function videoRequest(ctx, input, files) {
   if (typeof ratio === "string" && ratio.trim().toLowerCase() === "adaptive") {
     ratio = "16:9";
   }
-  if (input.size !== undefined && !["720p", "720P"].includes(input.size)) {
+  if (input.size !== undefined && !["720p", "720P", "1080p", "1080P"].includes(input.size)) {
     const match = typeof input.size === "string" && /^(\d{3,4})x(\d{3,4})$/i.exec(input.size);
-    if (!match || Math.min(Number(match[1]), Number(match[2])) !== 720) throw new Error("Unsupported 720p video size");
+    const shortSide = match ? Math.min(Number(match[1]), Number(match[2])) : 0;
+    if (shortSide !== 720 && shortSide !== 1080) throw new Error("Unsupported Manju video size");
+    const sizeResolution = shortSide === 1080 ? "1080p" : "720p";
+    if (resolution !== undefined && resolution !== sizeResolution) throw new Error("Conflicting resolution and size");
+    resolution = sizeResolution;
     const sizeRatio = RATIOS.find((item) => {
       const [w, h] = item.split(":");
       return Number(match[1]) * Number(h) === Number(match[2]) * Number(w);
     });
     if (!sizeRatio || (ratio !== undefined && sizeRatio !== ratio)) throw new Error("Invalid size or conflicting ratio");
     ratio = sizeRatio;
+  } else if (typeof input.size === "string" && ["720p", "720P", "1080p", "1080P"].includes(input.size)) {
+    const sizeResolution = input.size.toLowerCase();
+    if (resolution !== undefined && resolution !== sizeResolution) throw new Error("Conflicting resolution and size");
+    resolution = sizeResolution;
   }
+  if (resolution === undefined) resolution = "720p";
   if (ratio === undefined && metaTransport) {
     const metaRatio = metaTransport.ratio === undefined ? metaTransport.aspect_ratio : metaTransport.ratio;
     if (typeof metaRatio === "string" && metaRatio.trim()) {
@@ -284,7 +297,7 @@ function videoRequest(ctx, input, files) {
   }
   if (ratio === undefined) ratio = "16:9";
   if (!RATIOS.includes(ratio)) throw new Error("Invalid or conflicting video ratio");
-  const body = { model, prompt, seconds, ratio, resolution: "720p" };
+  const body = { model, prompt, seconds, ratio, resolution };
   if (metaTransport && Object.keys(metaTransport.remaining).length > 0) {
     const json = JSON.stringify(metaTransport.remaining);
     if (json.length > 2048 || encodeURIComponent(json).replace(/%../g, "x").length > 2048) throw new Error("Metadata exceeds 2048 bytes");

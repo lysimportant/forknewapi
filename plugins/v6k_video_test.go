@@ -56,7 +56,7 @@ func TestV6KVideoPluginContract(t *testing.T) {
 	assert.Equal(t, []string{"task-submit-no-retry@1"}, plugin.Meta.RequiredCapabilities)
 	assert.Equal(t, "per_task", plugin.Meta.FetchMode)
 	assert.Equal(t, v6kBaseURL, plugin.Meta.BaseURL)
-	assert.Equal(t, []string{"www.v6k.top:443"}, plugin.Meta.AllowedHosts)
+	assert.Equal(t, []string{"www.v6k.top:443", "zenveo.vip:443"}, plugin.Meta.AllowedHosts)
 	assert.Equal(t, []jsplugin.ProtocolClaim{{Name: "openai_video"}}, plugin.Meta.Protocols)
 	assert.Equal(t, "Video generation unit price", plugin.Meta.UsageSchema["count"].Description["en"])
 	assert.Equal(t, "视频生成单价", plugin.Meta.UsageSchema["count"].Description["zh"])
@@ -400,4 +400,15 @@ func TestV6KVideoCanvasRequests(t *testing.T) {
 			assert.JSONEq(t, tc.want, mustJSON(t, request["body"]))
 		})
 	}
+
+	t.Run("zenveo domain and adaptive ratio", func(t *testing.T) {
+		ctx := v6kSubmitContext("seedance-2.5", map[string]any{
+			"prompt": "smooth camera",
+			"ratio":  "adaptive",
+		})
+		ctx["baseUrl"] = "https://zenveo.vip"
+		req := v6kCallObject(t, plugin, "buildSubmitRequest", ctx)
+		assert.Equal(t, "https://zenveo.vip/v1/videos", req["url"])
+		assert.Equal(t, "adaptive", req["body"].(map[string]any)["ratio"])
+	})
 }

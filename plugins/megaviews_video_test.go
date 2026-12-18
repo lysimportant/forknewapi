@@ -427,4 +427,24 @@ func TestMegaViewsVideoCanvasRequests(t *testing.T) {
 			assert.JSONEq(t, tc.want, mustJSON(t, request["body"]))
 		})
 	}
+
+	t.Run("minimax h3 extra style and seed forwarding", func(t *testing.T) {
+		ctx := megaViewsSubmitContext("minimax-h3-high", map[string]any{
+			"model":           "minimax-h3-high",
+			"prompt":          "<Picture 1> action scene",
+			"duration":        20,
+			"ratio":           "16:9",
+			"resolution":      "768p",
+			"referenceImages": []string{"https://cdn.example/p1.png"},
+			"extra":           map[string]any{"style": 2, "seed": 123456789},
+		})
+		request := megaViewsCallObject(t, plugin, "buildSubmitRequest", ctx)
+		body := request["body"].(map[string]any)
+		assert.Equal(t, map[string]any{"style": float64(2), "seed": float64(123456789)}, body["extra"])
+
+		_, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", megaViewsSubmitContext("minimax-h3-high", map[string]any{
+			"model": "minimax-h3-high", "prompt": "bad", "extra": map[string]any{"duration": 999},
+		}))
+		require.ErrorContains(t, err, "extra.duration")
+	})
 }

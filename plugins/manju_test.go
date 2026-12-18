@@ -32,7 +32,7 @@ func TestManjuVideo(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("channel routing and unfiltered discovery", func(t *testing.T) {
-		assert.Equal(t, "1.2.0", plugin.Meta.Version)
+		assert.Equal(t, "1.3.0", plugin.Meta.Version)
 		assert.Equal(t, "channel", plugin.Meta.ModelRouting)
 		assert.Empty(t, plugin.Meta.Models)
 		binding, found := registry.Generation().LookupPluginEndpoint("POST", "/v1/videos", "manju")
@@ -129,7 +129,7 @@ func TestManjuVideo(t *testing.T) {
 		{"above maximum", map[string]any{"duration": 31}},
 		{"fractional duration", map[string]any{"duration": 5.5}},
 		{"explicit zero", map[string]any{"seconds": 0}},
-		{"unsupported resolution", map[string]any{"resolution": "1080p"}},
+		{"unsupported resolution", map[string]any{"resolution": "4k"}},
 		{"conflicting ratio", map[string]any{"ratio": "1:1", "size": "720x1280"}},
 		{"oversized metadata in UTF-8", map[string]any{"metadata": map[string]any{"label": strings.Repeat("字", 700)}}},
 		{"conflicting image aliases", map[string]any{"image_refs": []string{}, "input_reference": "https://cdn.example/a.png"}},
@@ -321,5 +321,16 @@ func TestManjuVideo(t *testing.T) {
 		}, body["reference_images"])
 		assert.Equal(t, []any{"https://cdn.example/ref.mp4"}, body["reference_videos"])
 		assert.Equal(t, []any{"https://cdn.example/ref.mp3"}, body["reference_audios"])
+	})
+
+	t.Run("1080p resolution and size support", func(t *testing.T) {
+		ctx, err := decode(t, map[string]any{"resolution": "1080p", "size": "1920x1080"})
+		require.NoError(t, err)
+		request := call(t, "buildSubmitRequest", ctx)
+		body := manjuObject(t, request["body"])
+		assert.Equal(t, "1080p", body["resolution"])
+		assert.Equal(t, "16:9", body["ratio"])
+		usage := call(t, "extractUsage", ctx)
+		assert.Equal(t, "1080P", usage["resolution"])
 	})
 }

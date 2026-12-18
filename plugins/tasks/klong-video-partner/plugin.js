@@ -12,9 +12,9 @@
 const DEFAULT_BASE_URL = "https://api.klong.lat";
 
 const MAX_IMAGE_BYTES = 30 * 1024 * 1024;
-const MAX_VIDEO_BYTES = 80 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
 const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
-const MAX_TOTAL_UPLOAD_BYTES = 100 * 1024 * 1024;
+const MAX_TOTAL_UPLOAD_BYTES = 200 * 1024 * 1024;
 const MAX_INPUT_MEDIA = 128;
 const MAX_SECONDS = 3600; // pluginkit.MaxUsageSeconds
 const BILLING_RESOLUTIONS = ["480P", "720P", "768P", "1080P", "2K", "4K"];
@@ -148,6 +148,54 @@ const MODEL_SPECS = {
     resolutions: ["1080p"],
     defaultResolution: "1080p",
   },
+  "seedance2.6": {
+    billing: "per_second_video_ref",
+    defaultSeconds: 5,
+    minSeconds: 4,
+    maxSeconds: 30,
+    resolutions: ["720p", "1080p", "4k"],
+    defaultResolution: "720p",
+  },
+  "seedance2.6-flash": {
+    billing: "per_second_video_ref",
+    defaultSeconds: 5,
+    minSeconds: 4,
+    maxSeconds: 30,
+    resolutions: ["720p", "1080p"],
+    defaultResolution: "720p",
+  },
+  "kling-4.5": {
+    billing: "per_second",
+    defaultSeconds: 5,
+    minSeconds: 4,
+    maxSeconds: 45,
+    resolutions: ["480p", "1080p"],
+    defaultResolution: "1080p",
+  },
+  "pixverse-v7": {
+    billing: "per_second_plus_ref",
+    defaultSeconds: 5,
+    minSeconds: 4,
+    maxSeconds: 60,
+    resolutions: ["480p", "720p", "1080p", "2k"],
+    defaultResolution: "480p",
+  },
+  "gemini-omni-1.2-flash": {
+    billing: "per_second",
+    defaultSeconds: 5,
+    minSeconds: 3,
+    maxSeconds: 15,
+    resolutions: ["360p", "720p", "1080p", "4k"],
+    defaultResolution: "720p",
+  },
+  "视频超分": {
+    billing: "per_second_only",
+    defaultSeconds: 1,
+    minSeconds: 1,
+    maxSeconds: MAX_SECONDS,
+    resolutions: [],
+    defaultResolution: "",
+  },
 };
 
 // Only use case folding for known defaults and bounds, never for the wire ID.
@@ -156,19 +204,20 @@ const CHANNEL_MODEL_SPEC = {
   defaultSeconds: 0,
   minSeconds: 1,
   maxSeconds: MAX_SECONDS,
-  resolutions: ["480p", "720p", "768p", "1080p", "1088p", "1440p", "2k", "2160p", "4k"],
+  resolutions: ["360p", "480p", "720p", "768p", "1080p", "1088p", "1440p", "2k", "2160p", "4k"],
   defaultResolution: "480p",
 };
 
 const ALLOWED_FIELDS = new Set([
-  "model", "prompt", "seconds", "duration", "size", "resolution", "ratio", "aspect_ratio", "orientation", "n",
-  "enable_audio", "extra_parameters", "watermark",
+  "model", "prompt", "content", "negative_prompt", "seconds", "duration", "size", "resolution", "ratio", "aspect_ratio", "orientation", "n",
+  "enable_audio", "generate_audio", "generateAudio", "camera_fixed", "fps", "extra_parameters", "watermark",
+  "draft", "draft_task_id", "return_last_frame", "omni_reference_task_type",
   "task_mode", "mode", "video_url",
   "input_reference", "image", "image_url", "reference_image",
-  "first_frame", "firstFrame", "start_image_url",
-  "last_frame", "lastFrame", "end_image_url",
+  "first_frame", "firstFrame", "start_image_url", "first_image",
+  "last_frame", "lastFrame", "end_image_url", "last_image",
   "images", "image_urls", "reference_images", "referenceImages", "reference_image_urls",
-  "video", "videos", "reference_videos", "referenceVideos",
+  "video", "videos", "reference_videos", "referenceVideos", "file", "input_video", "idempotency_key",
   "audio", "audios", "reference_audios", "referenceAudios",
   "references", "filePaths", "file_paths",
   "seed", "style", "extra", "metadata",
@@ -182,7 +231,7 @@ const ARRAY_FORM_FIELDS = new Set([
 ]);
 
 const JSON_FORM_FIELDS = new Set([
-  "references", "extra", "extra_parameters", "metadata",
+  "content", "references", "extra", "extra_parameters", "metadata",
   "images", "image_urls", "reference_images", "referenceImages", "reference_image_urls",
   "videos", "reference_videos", "referenceVideos",
   "audios", "reference_audios", "referenceAudios",
@@ -191,9 +240,9 @@ const JSON_FORM_FIELDS = new Set([
 
 const SINGLE_FILE_FIELDS = new Set([
   "input_reference", "image", "reference_image",
-  "first_frame", "firstFrame", "start_image_url",
-  "last_frame", "lastFrame", "end_image_url",
-  "video", "video_url", "audio",
+  "first_frame", "firstFrame", "start_image_url", "first_image",
+  "last_frame", "lastFrame", "end_image_url", "last_image",
+  "video", "video_url", "file", "input_video", "audio",
 ]);
 
 const MULTI_FILE_FIELDS = new Set([
@@ -205,6 +254,7 @@ const MULTI_FILE_FIELDS = new Set([
 function billingResolution(raw) {
   const key = typeof raw === "string" ? raw.trim().toLowerCase() : "";
   switch (key) {
+    case "360p":
     case "480p":
       return "480P";
     case "720p":
@@ -233,7 +283,7 @@ export const meta = {
     en: "Official Klong video plugin with channel model discovery and media uploads",
     zh: "小恐龙官方视频插件，支持渠道模型发现和素材上传",
   },
-  version: "1.4.1",
+  version: "1.5.0",
   author: {name: "Klong AI"},
   baseUrl: DEFAULT_BASE_URL,
   upstreams: ["vendor", "new_api"],
@@ -330,7 +380,7 @@ function inferFileCategoryAndMime(file) {
   const rawMime = typeof file.mimeType === "string" ? file.mimeType.split(";")[0].trim().toLowerCase() : "";
   const fname = typeof file.filename === "string" ? file.filename.toLowerCase() : "";
 
-  if (field === "video" || field === "video_url" || field === "videos" || field === "reference_videos" || field === "referenceVideos") {
+  if (field === "video" || field === "video_url" || field === "file" || field === "input_video" || field === "videos" || field === "reference_videos" || field === "referenceVideos") {
     const mime = rawMime.startsWith("video/") ? rawMime : (fname.endsWith(".mov") ? "video/quicktime" : (fname.endsWith(".webm") ? "video/webm" : "video/mp4"));
     return {category: "video", mime, limit: MAX_VIDEO_BYTES};
   }
@@ -433,7 +483,7 @@ function decodeBody(body) {
       }
       totalBytes += file.size;
       if (totalBytes > MAX_TOTAL_UPLOAD_BYTES) {
-        throw new Error("Total uploaded media size exceeds 100 MiB");
+        throw new Error("Total uploaded media size exceeds 200 MiB");
       }
       const placeholder = {
         __fileRef: file.ref,
@@ -695,6 +745,12 @@ function countRefMedia(rawBody) {
     inputVideos += 1;
     inputVideoSeconds += referenceDuration(rawBody.video);
   }
+  for (const k of ["input_video", "file"]) {
+    if (isReference(rawBody[k])) {
+      inputVideos += 1;
+      inputVideoSeconds += referenceDuration(rawBody[k]);
+    }
+  }
   for (const k of ["reference_videos", "referenceVideos", "videos"]) {
     if (!Array.isArray(rawBody[k])) continue;
     for (const item of rawBody[k]) {
@@ -857,13 +913,14 @@ function inferAction(payload) {
   if (payload.task_mode === "extend" || payload.mode === "extend") return "video_extend";
   if (
     hasMedia(payload.reference_videos) || hasMedia(payload.referenceVideos) || hasMedia(payload.videos) ||
+    hasMedia(payload.input_video) || hasMedia(payload.file) ||
     hasMedia(payload.reference_audios) || hasMedia(payload.referenceAudios) || hasMedia(payload.audios) ||
     hasMedia(payload.reference_images) || hasMedia(payload.referenceImages) || hasMedia(payload.images) ||
-    hasMedia(payload.image_urls) || hasMedia(payload.references)
+    hasMedia(payload.image_urls) || hasMedia(payload.references) || hasMedia(payload.content)
   ) {
     return "reference_to_video";
   }
-  if (payload.input_reference || payload.image || payload.image_url || payload.first_frame || payload.last_frame || payload.start_image_url || payload.end_image_url) {
+  if (payload.input_reference || payload.image || payload.image_url || payload.first_frame || payload.last_frame || payload.first_image || payload.last_image || payload.start_image_url || payload.end_image_url) {
     return "image_to_video";
   }
   return "text_to_video";
@@ -917,7 +974,7 @@ export function parseTaskResult(ctx, value, response) {
   const status = statusName(body.status);
   const saved = isObject(ctx.state) && isObject(ctx.state.klong_partner) ? ctx.state.klong_partner.usage : null;
 
-  if (status === "SUCCESS" && saved && (saved.billing === "flat_plus_ref" || saved.billing === "per_second_plus_ref")) {
+  if (status === "SUCCESS" && saved && (saved.billing === "flat_plus_ref" || saved.billing === "per_second_plus_ref" || saved.billing === "per_second_video_ref")) {
     if (isObject(body.usage) && String(body.usage.state).toLowerCase() === "provisional") {
       return {
         status: "IN_PROGRESS",
@@ -942,15 +999,16 @@ export function parseTaskResult(ctx, value, response) {
 
 export function extractUsage(ctx) {
   const u = computeUsageFacts(ctx.requestBody || {}, ctx.upstreamModel || ctx.model);
-  return {
+  const out = {
     count: u.count,
     seconds: u.seconds,
-    resolution: u.billingResolution,
     input_images: u.input_images,
     input_videos: u.input_videos,
     input_video_seconds: u.input_video_seconds,
     input_audios: u.input_audios,
   };
+  if (u.billingResolution) out.resolution = u.billingResolution;
+  return out;
 }
 
 export function extractUsageOnComplete(task, result, data) {
