@@ -4324,3 +4324,32 @@ test('quick options show only applicable shortcuts when the provider changes', a
     quick.getByRole('switch', { name: 'Auto-disable channel' })
   ).toBeChecked()
 })
+
+test('codex channel exposes and persists force_priority_service_tier toggle', async () => {
+  editingChannel = {
+    ...editingChannel,
+    type: 57,
+    settings: '{}',
+  }
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+
+  await user.click(screen.getByRole('tab', { name: /Request & Response/ }))
+  const forceFastSwitch = screen.getByRole('switch', {
+    name: 'Force Fast mode (service_tier: priority)',
+  })
+  expect(forceFastSwitch).not.toBeChecked()
+  await user.click(forceFastSwitch)
+  expect(forceFastSwitch).toBeChecked()
+
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+  const payload = put.mock.calls[0]?.[1] as { settings?: string }
+  expect(JSON.parse(payload.settings || '{}')).toMatchObject({
+    force_priority_service_tier: true,
+  })
+})

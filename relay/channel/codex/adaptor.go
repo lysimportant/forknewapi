@@ -96,6 +96,11 @@ func (a *Adaptor) ConvertOpenAIResponsesRequest(c *gin.Context, info *relaycommo
 		request.Instructions = json.RawMessage(`""`)
 	}
 
+	// Normalize client-side "fast" alias to the upstream Codex "priority" tier.
+	if strings.EqualFold(strings.TrimSpace(request.ServiceTier), "fast") {
+		request.ServiceTier = "priority"
+	}
+
 	if isCompact {
 		return request, nil
 	}

@@ -319,6 +319,7 @@ export const channelFormSchema = z
     azure_responses_version: z.string().optional(), // Azure specific
     // Field passthrough controls (stored in settings JSON)
     allow_service_tier: z.boolean().optional(), // OpenAI/Anthropic
+    force_priority_service_tier: z.boolean().optional(), // OpenAI/Codex: force service_tier=priority (Fast mode)
     disable_store: z.boolean().optional(), // OpenAI only
     allow_safety_identifier: z.boolean().optional(), // OpenAI only
     allow_include_obfuscation: z.boolean().optional(), // OpenAI: include usage obfuscation
@@ -526,6 +527,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   azure_responses_version: '',
   // Field passthrough controls
   allow_service_tier: false,
+  force_priority_service_tier: false,
   disable_store: false,
   allow_safety_identifier: false,
   allow_include_obfuscation: false,
@@ -616,6 +618,7 @@ export function transformChannelToFormDefaults(
   let awsKeyType: 'ak_sk' | 'api_key' = 'ak_sk'
   let awsApiType: 'invoke_model' | 'mantle' = 'invoke_model'
   let allowServiceTier = false
+  let forcePriorityServiceTier = false
   let disableStore = false
   let allowSafetyIdentifier = false
   let allowIncludeObfuscation = false
@@ -643,6 +646,7 @@ export function transformChannelToFormDefaults(
       awsKeyType = parsed.aws_key_type || 'ak_sk'
       awsApiType = parsed.aws_api_type || 'invoke_model'
       allowServiceTier = parsed.allow_service_tier === true
+      forcePriorityServiceTier = parsed.force_priority_service_tier === true
       disableStore = parsed.disable_store === true
       allowSafetyIdentifier = parsed.allow_safety_identifier === true
       allowIncludeObfuscation = parsed.allow_include_obfuscation === true
@@ -716,6 +720,7 @@ export function transformChannelToFormDefaults(
     aws_key_type: awsKeyType,
     aws_api_type: awsApiType,
     allow_service_tier: allowServiceTier,
+    force_priority_service_tier: forcePriorityServiceTier,
     disable_store: disableStore,
     allow_include_obfuscation: allowIncludeObfuscation,
     allow_inference_geo: allowInferenceGeo,
@@ -868,12 +873,17 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
   }
 
   if (OPENAI_FIELD_PASSTHROUGH_TYPES.has(formData.type)) {
+    settingsObj.force_priority_service_tier =
+      formData.force_priority_service_tier === true
     settingsObj.disable_store = formData.disable_store === true
     settingsObj.allow_safety_identifier =
       formData.allow_safety_identifier === true
     settingsObj.allow_include_obfuscation =
       formData.allow_include_obfuscation === true
   } else {
+    if ('force_priority_service_tier' in settingsObj) {
+      delete settingsObj.force_priority_service_tier
+    }
     if ('disable_store' in settingsObj) {
       delete settingsObj.disable_store
     }

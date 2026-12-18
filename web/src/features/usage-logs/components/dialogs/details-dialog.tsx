@@ -99,6 +99,7 @@ import {
   isTimingLogType,
 } from '../../lib/utils'
 import { USAGE_BILLING_PATH, type LogOtherData } from '../../types'
+import { LogGeneratedMedia } from '../log-generated-media'
 import { ResponseModelDetails } from '../model-badge'
 import { PluginAuthorLink } from '../plugin-author-link'
 import {
@@ -1060,6 +1061,16 @@ export function DetailsDialog(props: DetailsDialogProps) {
             }
             value={manageOperator}
             mono
+          />
+        )}
+
+        {other && (
+          <LogGeneratedMedia
+            items={other.generated_media}
+            taskId={other.task_id}
+            isTask={other.is_task}
+            resultDiscarded={other.result_discarded}
+            open={props.open}
           />
         )}
 

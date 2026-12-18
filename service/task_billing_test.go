@@ -491,6 +491,38 @@ func TestTaskBillingOtherSeparatesPluginAndRootDiagnostics(t *testing.T) {
 	assert.NotContains(t, runtimeInfo, "author")
 }
 
+func TestAppendTaskLogInfoExtractsGeneratedMedia(t *testing.T) {
+	task := &model.Task{
+		TaskID: "task_mj_5",
+		Action: "image_generation",
+		Data: json.RawMessage(`{
+			"data": [
+				{"url": "https://cdn.example.test/1.png"},
+				{"url": "https://cdn.example.test/2.png"},
+				{"url": "https://cdn.example.test/3.png"},
+				{"url": "https://cdn.example.test/4.png"},
+				{"b64_json": "AAAA"}
+			],
+			"grid_image_url": "https://cdn.example.test/grid.png"
+		}`),
+	}
+	task.PrivateData.ResultURL = "https://cdn.example.test/1.png"
+
+	other := model.NewLogOther()
+	appendTaskLogInfo(task, other)
+	snap := other.Snapshot()
+
+	media, ok := snap["generated_media"].([]taskGeneratedMediaItem)
+	require.True(t, ok)
+	assert.Equal(t, []taskGeneratedMediaItem{
+		{Type: "image", URL: "https://cdn.example.test/1.png"},
+		{Type: "image", URL: "https://cdn.example.test/2.png"},
+		{Type: "image", URL: "https://cdn.example.test/3.png"},
+		{Type: "image", URL: "https://cdn.example.test/4.png"},
+		{Type: "image", URL: "https://cdn.example.test/grid.png"},
+	}, media)
+}
+
 func TestTaskBillingContextPriceDataFiltersMultiplier(t *testing.T) {
 	priceData := taskBillingContextPriceData(&model.TaskBillingContext{
 		OtherRatios: map[string]float64{

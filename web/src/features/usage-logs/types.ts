@@ -109,6 +109,11 @@ export const USAGE_BILLING_PATH = {
 export type UsageBillingPath =
   (typeof USAGE_BILLING_PATH)[keyof typeof USAGE_BILLING_PATH]
 
+export interface GeneratedMediaItem {
+  type: 'image' | 'video' | 'audio' | 'file'
+  url: string
+}
+
 export interface ToolSurchargeItem {
   name: string
   count: number
@@ -339,6 +344,9 @@ export interface LogOtherData {
   is_system_prompt_overwritten?: boolean
   po?: string[]
   request_plugins?: RequestPluginRecordItem[]
+  task_id?: string
+  result_discarded?: boolean
+  generated_media?: GeneratedMediaItem[]
   billing_source?: string
   group?: string
   stream_status?: {

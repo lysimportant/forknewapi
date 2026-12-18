@@ -1304,7 +1304,7 @@ func RemoveDisabledFields(jsonData []byte, channelOtherSettings dto.ChannelOther
 	if model_setting.GetGlobalSettings().PassThroughRequestEnabled || channelPassThroughEnabled {
 		return jsonData, nil
 	}
-	if !hasRemovableDisabledField(jsonData, channelOtherSettings) {
+	if !channelOtherSettings.ForcePriorityServiceTier && !hasRemovableDisabledField(jsonData, channelOtherSettings) {
 		return jsonData, nil
 	}
 
@@ -1316,8 +1316,8 @@ func RemoveDisabledFields(jsonData []byte, channelOtherSettings dto.ChannelOther
 	}
 
 	var disabled []string
-	// 默认移除 service_tier，除非明确允许（避免额外计费风险）
-	if !channelOtherSettings.AllowServiceTier {
+	// 默认移除 service_tier，除非明确允许或强制启用 priority（避免额外计费风险）
+	if !channelOtherSettings.AllowServiceTier && !channelOtherSettings.ForcePriorityServiceTier {
 		disabled = append(disabled, "service_tier")
 	}
 
@@ -1355,6 +1355,11 @@ func RemoveDisabledFields(jsonData []byte, channelOtherSettings dto.ChannelOther
 	}
 	if removeObfuscation && len(doc.Get("stream_options").Map()) == 0 {
 		if err := DeleteJSONMember(doc, "stream_options"); err != nil {
+			return nil, err
+		}
+	}
+	if channelOtherSettings.ForcePriorityServiceTier {
+		if err := SetJSONMember(doc, "", "service_tier", "priority"); err != nil {
 			return nil, err
 		}
 	}

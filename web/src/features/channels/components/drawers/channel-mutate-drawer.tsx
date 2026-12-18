@@ -351,6 +351,7 @@ const SENSITIVE_FORM_FIELDS = [
   'system_prompt',
   'system_prompt_override',
   'allow_service_tier',
+  'force_priority_service_tier',
   'disable_store',
   'allow_safety_identifier',
   'allow_include_obfuscation',
@@ -3266,6 +3267,32 @@ export function ChannelMutateDrawer({
 
           {OPENAI_FIELD_PASSTHROUGH_TYPES.has(currentType) && (
             <>
+              <FormField
+                control={form.control}
+                name='force_priority_service_tier'
+                render={({ field }) => (
+                  <FormItem className='flex items-center justify-between gap-3 px-4 py-3'>
+                    <div className='space-y-0.5'>
+                      <FormLabel className='text-sm'>
+                        {t('Force Fast mode (service_tier: priority)')}
+                      </FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Force service_tier to priority on outbound requests to enable Codex Fast mode'
+                        )}
+                      </FormDescription>
+                    </div>
+                    <FormControl>
+                      <Switch
+                        disabled={sensitiveLocked}
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
+
               <FormField
                 control={form.control}
                 name='disable_store'

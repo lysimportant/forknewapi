@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef } from '@tanstack/react-table'
-import { GitBranch, Sparkles, KeyRound } from 'lucide-react'
+import { GitBranch, Image as ImageIcon, Sparkles, KeyRound } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -882,14 +882,29 @@ export function useCommonLogsColumns(
             )
           }
 
+          const generatedMediaCount = Array.isArray(other?.generated_media)
+            ? other.generated_media.filter(
+                (item) =>
+                  item &&
+                  typeof item.url === 'string' &&
+                  /^https?:\/\/\S+$/i.test(item.url.trim())
+              ).length
+            : 0
+
           return (
             <>
               <button
                 type='button'
-                className='group flex max-w-[200px] items-center gap-1 text-left text-xs'
+                className='group flex max-w-[220px] items-center gap-1.5 text-left text-xs'
                 onClick={() => setDialogOpen(true)}
                 title={t('Click to view full details')}
               >
+                {generatedMediaCount > 0 && (
+                  <span className='bg-primary/10 text-primary inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium'>
+                    <ImageIcon className='size-3' aria-hidden='true' />
+                    {t('Preview')} ({generatedMediaCount})
+                  </span>
+                )}
                 {detailPreview}
               </button>
               <DetailsDialog

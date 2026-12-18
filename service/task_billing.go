@@ -229,6 +229,9 @@ func appendTaskLogInfo(task *model.Task, other *model.LogOther) {
 		// persisted, so no artifact can be retrieved for this task.
 		other.SetPublic("result_discarded", true)
 	}
+	if media := extractTaskGeneratedMedia(task); len(media) > 0 {
+		other.SetPublic("generated_media", media)
+	}
 	if task.PrivateData.Execution != nil {
 		AppendTaskPluginAuditInfo(other, task.PrivateData.Execution.TaskPlugin)
 	}
@@ -240,6 +243,142 @@ func appendTaskLogInfo(task *model.Task, other *model.LogOther) {
 	}
 	if task.PrivateData.NodeName != "" {
 		other.SetRoot("node_name", task.PrivateData.NodeName)
+	}
+}
+
+type taskGeneratedMediaItem struct {
+	Type string `json:"type"`
+	URL  string `json:"url"`
+}
+
+const (
+	maxTaskLogGeneratedMediaItems = 24
+	maxTaskLogGeneratedMediaURL   = 2048
+)
+
+// extractTaskGeneratedMedia 从已完成的任务快照中提取可公开预览的媒体直链（图片/视频/音频），
+// 仅保留合法的 http(s) URL，避免把 base64 数据写入日志。
+func extractTaskGeneratedMedia(task *model.Task) []taskGeneratedMediaItem {
+	if task == nil {
+		return nil
+	}
+	defaultType := inferTaskMediaTypeFromAction(task.Action)
+	items := make([]taskGeneratedMediaItem, 0, 5)
+	seen := make(map[string]struct{}, 5)
+	add := func(rawURL, mediaType string) {
+		if len(items) >= maxTaskLogGeneratedMediaItems {
+			return
+		}
+		trimmed := strings.TrimSpace(rawURL)
+		if trimmed == "" || len(trimmed) > maxTaskLogGeneratedMediaURL || strings.ContainsAny(trimmed, " \t\r\n") {
+			return
+		}
+		lower := strings.ToLower(trimmed)
+		if !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "http://") {
+			return
+		}
+		if _, dup := seen[trimmed]; dup {
+			return
+		}
+		seen[trimmed] = struct{}{}
+		kind := mediaType
+		if kind == "" {
+			kind = inferTaskMediaTypeFromURL(lower, defaultType)
+		}
+		items = append(items, taskGeneratedMediaItem{Type: kind, URL: trimmed})
+	}
+
+	if len(task.Data) > 0 {
+		var payload map[string]any
+		if err := common.Unmarshal(task.Data, &payload); err == nil && payload != nil {
+			collectGeneratedMediaFromMap(payload, defaultType, add)
+		}
+	}
+	if task.PrivateData.ResultURL != "" {
+		add(task.PrivateData.ResultURL, "")
+	}
+	return items
+}
+
+func collectGeneratedMediaFromMap(payload map[string]any, defaultType string, add func(url, mediaType string)) {
+	if dataList, ok := payload["data"].([]any); ok {
+		for _, entry := range dataList {
+			obj, ok := entry.(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, pair := range []struct {
+				key  string
+				kind string
+			}{
+				{"url", ""},
+				{"image_url", "image"},
+				{"imageUrl", "image"},
+				{"video_url", "video"},
+				{"videoUrl", "video"},
+				{"audio_url", "audio"},
+				{"audioUrl", "audio"},
+			} {
+				if val, ok := obj[pair.key].(string); ok {
+					add(val, pair.kind)
+				}
+			}
+		}
+	}
+	for _, pair := range []struct {
+		key  string
+		kind string
+	}{
+		{"grid_image_url", "image"},
+		{"gridImageUrl", "image"},
+		{"image_url", "image"},
+		{"imageUrl", "image"},
+		{"video_url", "video"},
+		{"videoUrl", "video"},
+		{"audio_url", "audio"},
+		{"audioUrl", "audio"},
+		{"url", ""},
+	} {
+		if val, ok := payload[pair.key].(string); ok {
+			add(val, pair.kind)
+		}
+	}
+	for _, nestedKey := range []string{"output", "result", "data"} {
+		if nested, ok := payload[nestedKey].(map[string]any); ok {
+			collectGeneratedMediaFromMap(nested, defaultType, add)
+		}
+	}
+}
+
+func inferTaskMediaTypeFromAction(action string) string {
+	lower := strings.ToLower(strings.TrimSpace(action))
+	switch {
+	case strings.Contains(lower, "video"):
+		return "video"
+	case strings.Contains(lower, "audio") || strings.Contains(lower, "music"):
+		return "audio"
+	default:
+		return "image"
+	}
+}
+
+func inferTaskMediaTypeFromURL(lowerURL, fallback string) string {
+	path := lowerURL
+	if idx := strings.IndexAny(path, "?#"); idx >= 0 {
+		path = path[:idx]
+	}
+	switch {
+	case strings.HasSuffix(path, ".mp4") || strings.HasSuffix(path, ".webm") || strings.HasSuffix(path, ".mov"):
+		return "video"
+	case strings.HasSuffix(path, ".mp3") || strings.HasSuffix(path, ".wav") || strings.HasSuffix(path, ".ogg") || strings.HasSuffix(path, ".m4a"):
+		return "audio"
+	case strings.HasSuffix(path, ".png") || strings.HasSuffix(path, ".jpg") || strings.HasSuffix(path, ".jpeg") || strings.HasSuffix(path, ".webp") || strings.HasSuffix(path, ".gif"):
+		return "image"
+	default:
+		if fallback != "" {
+			return fallback
+		}
+		return "image"
 	}
 }
 

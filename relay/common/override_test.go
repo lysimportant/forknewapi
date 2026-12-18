@@ -2474,6 +2474,37 @@ func TestRemoveDisabledFieldsAllowSpeed(t *testing.T) {
 	assertJSONEqual(t, `{"speed":"fast","store":true}`, string(out))
 }
 
+func TestRemoveDisabledFieldsForcePriorityServiceTier(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected string
+	}{
+		{
+			name:     "injects priority when service_tier is missing",
+			input:    `{"model":"gpt-5.4","store":false}`,
+			expected: `{"model":"gpt-5.4","store":false,"service_tier":"priority"}`,
+		},
+		{
+			name:     "overrides existing service_tier even when AllowServiceTier is false",
+			input:    `{"model":"gpt-5.4","service_tier":"default","safety_identifier":"u1"}`,
+			expected: `{"model":"gpt-5.4","service_tier":"priority"}`,
+		},
+	}
+
+	settings := dto.ChannelOtherSettings{
+		ForcePriorityServiceTier: true,
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := RemoveDisabledFields([]byte(tc.input), settings, false)
+			require.NoError(t, err)
+			require.JSONEq(t, tc.expected, string(out))
+		})
+	}
+}
+
 func TestApplyParamOverrideWithRelayInfoRecordsOperationAuditInDebugMode(t *testing.T) {
 	originalDebugEnabled := common2.DebugEnabled
 	common2.DebugEnabled = true
