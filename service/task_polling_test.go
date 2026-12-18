@@ -962,12 +962,22 @@ func TestUpdateVideoSingleTaskPollClassification(t *testing.T) {
 		wantUnchanged bool
 	}{
 		{
-			name:          "404 fails immediately and refunds",
+			name:          "404 increments without failing immediately",
 			statusCode:    http.StatusNotFound,
+			wantStatus:    model.TaskStatusInProgress,
+			wantFailures:  1,
+			wantRefund:    false,
+			wantUnchanged: true,
+		},
+		{
+			name:          "404 reaches threshold and refunds",
+			statusCode:    http.StatusNotFound,
+			priorFailures: 2,
+			maxFailures:   3,
 			wantStatus:    model.TaskStatusFailure,
+			wantFailures:  3,
 			wantRefund:    true,
 			wantReason:    "Upstream task not found",
-			wantUnchanged: false,
 		},
 		{
 			name:          "401 increments without changing status",
@@ -1090,20 +1100,31 @@ func TestUpdateVideoSingleTaskPollClassification(t *testing.T) {
 
 func TestUpdateBatchTasksPollClassification(t *testing.T) {
 	testCases := []struct {
-		name         string
-		statusCode   int
-		resultStatus model.TaskStatus
-		wantStatus   model.TaskStatus
-		wantFailures int
-		wantRefund   bool
-		wantReason   string
+		name          string
+		statusCode    int
+		priorFailures int
+		maxFailures   int
+		resultStatus  model.TaskStatus
+		wantStatus    model.TaskStatus
+		wantFailures  int
+		wantRefund    bool
+		wantReason    string
 	}{
 		{
-			name:       "404 fails the batch and refunds",
-			statusCode: http.StatusNotFound,
-			wantStatus: model.TaskStatusFailure,
-			wantRefund: true,
-			wantReason: "Upstream task not found",
+			name:         "404 increments every task without failing immediately",
+			statusCode:   http.StatusNotFound,
+			wantStatus:   model.TaskStatusInProgress,
+			wantFailures: 1,
+		},
+		{
+			name:          "404 reaches threshold fails the batch and refunds",
+			statusCode:    http.StatusNotFound,
+			priorFailures: 2,
+			maxFailures:   3,
+			wantStatus:    model.TaskStatusFailure,
+			wantFailures:  3,
+			wantRefund:    true,
+			wantReason:    "Upstream task not found",
 		},
 		{
 			name:         "401 increments every task",
@@ -1128,9 +1149,16 @@ func TestUpdateBatchTasksPollClassification(t *testing.T) {
 			seedToken(t, tokenID, userID, "sk-batch-class", tokenRemain)
 			seedTaskPollingChannel(t, channelID, true)
 
+			if testCase.maxFailures > 0 {
+				previous := constant.TaskPollMaxFailures
+				constant.TaskPollMaxFailures = testCase.maxFailures
+				t.Cleanup(func() { constant.TaskPollMaxFailures = previous })
+			}
+
 			task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
 			task.TaskID = "task_batch_class"
 			task.PrivateData.UpstreamTaskID = "upstream_batch_class"
+			task.PrivateData.PollFailures = testCase.priorFailures
 			require.NoError(t, model.DB.Create(task).Error)
 			upstreamID := task.GetUpstreamTaskID()
 

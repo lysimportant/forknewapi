@@ -34,6 +34,13 @@ func xdfd22CallObject(t *testing.T, plugin *jsplugin.LoadedPlugin, name string, 
 
 func TestXDFD22VideoPluginUnifiedSchemaAndBilling(t *testing.T) {
 	plugin := loadXDFD22VideoPlugin(t)
+	assert.Equal(t, "1.1.1", plugin.Meta.Version)
+	assert.Equal(t, []string{"xdfd22.top:443", "video.xdfd22.top:443"}, plugin.Meta.AllowedHosts)
+	assert.NoError(t, jsplugin.ValidateRequestURL(
+		"https://video.xdfd22.top/v1/tasks/task_vq_1/artifacts/video/content?ticket=abc",
+		xdfd22BaseURL,
+		plugin.Meta.AllowedHosts,
+	))
 	assert.Equal(t, "channel", plugin.Meta.ModelRouting)
 	assert.Equal(t, "Video generation unit price", plugin.Meta.UsageSchema["count"].Description["en"])
 	assert.Equal(t, "视频生成单价", plugin.Meta.UsageSchema["seconds"].Description["zh"])
