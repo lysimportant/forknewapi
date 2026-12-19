@@ -22,12 +22,12 @@ import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
 import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
@@ -126,11 +126,45 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [model, dynamicPriceOptions, currency]
   )
+  const dynamicEntries = dynamicSummary
+    ? [
+        ...dynamicSummary.primaryEntries.slice(
+          0,
+          dynamicSummary.providerCount ? 2 : undefined
+        ),
+        ...dynamicSummary.secondaryEntries.filter(
+          (entry) => entry.field === 'cacheReadPrice' && entry.unit === 'token'
+        ),
+      ]
+    : []
+  const isSingleTaskPrice =
+    dynamicSummary?.isTaskUsage &&
+    !dynamicSummary.isSpecialExpression &&
+    dynamicEntries.length === 1
+  const pricingHeader = (
+    <>
+      <ModelBillingModeBadge
+        model={props.model}
+        appearance='caption'
+        className={
+          isSingleTaskPrice
+            ? '[&>span]:overflow-visible [&>span]:whitespace-normal'
+            : undefined
+        }
+      />
+      {dynamicSummary?.providerCount && (
+        <span className='text-muted-foreground text-[11px] break-words'>
+          {t('{{count}} providers', {
+            count: dynamicSummary.providerCount,
+          })}
+          {dynamicSummary.hasUnconfiguredProviders &&
+            ` · ${t('Not configured for some providers')}`}
+        </span>
+      )}
+    </>
+  )
   let priceSummary: ReactNode
   if (dynamicSummary) {
-    const cacheReadEntries = dynamicSummary.secondaryEntries.filter(
-      (entry) => entry.field === 'cacheReadPrice' && entry.unit === 'token'
-    )
     if (dynamicSummary.isSpecialExpression) {
       priceSummary = (
         <div className='col-span-full min-w-0'>
@@ -142,60 +176,83 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </code>
         </div>
       )
-    } else if (
-      dynamicSummary.primaryEntries.length > 0 ||
-      cacheReadEntries.length > 0
-    ) {
+    } else if (dynamicEntries.length > 0) {
+      const isTaskPrice = dynamicSummary.isTaskUsage
+      const taskTier = isTaskPrice &&
+        dynamicSummary.tierCount > 1 &&
+        dynamicSummary.tier?.label &&
+        !dynamicSummary.primaryEntries.some(
+          (entry) => entry.formattedRange
+        ) && (
+          <span className='text-muted-foreground col-span-full text-right text-xs [overflow-wrap:anywhere]'>
+            ({dynamicSummary.tier.label})
+          </span>
+        )
       priceSummary = (
         <>
-          {[
-            dynamicSummary.primaryEntries.slice(
-              0,
-              dynamicSummary.providerCount ? 2 : undefined
-            ),
-            cacheReadEntries,
-          ]
-            .flat()
-            .map((entry) => {
-              const unitLabelKey = getDynamicPriceUnitLabelKey(entry)
-              const unitLabel = taskUsageUnitLabel(
-                entry,
-                i18n.language,
-                unitLabelKey ? t(unitLabelKey) : tokenUnitLabel
-              )
-              let label: ReactNode = null
-              if (entry.labelKind !== 'schema') {
-                label = t(entry.shortLabel)
-              } else {
-                label = taskPriceLabel(
-                  entry.description,
-                  entry.shortLabel,
-                  i18n.language
-                )
-              }
+          {dynamicEntries.map((entry) => {
+            const unitLabelKey = getDynamicPriceUnitLabelKey(entry)
+            const unitLabel = taskUsageUnitLabel(
+              entry,
+              i18n.language,
+              unitLabelKey ? t(unitLabelKey) : tokenUnitLabel
+            )
+            const label =
+              entry.labelKind === 'schema'
+                ? taskPriceLabel(
+                    entry.description,
+                    entry.shortLabel,
+                    i18n.language
+                  )
+                : t(entry.shortLabel)
+            const description = label && (
+              <span className='text-muted-foreground text-[11px] break-words whitespace-normal'>
+                {label}
+              </span>
+            )
+            const price = (
+              <span
+                className={cn(
+                  'font-mono text-[13px] font-semibold tabular-nums',
+                  !isTaskPrice && 'flex flex-wrap items-baseline gap-x-1'
+                )}
+              >
+                <span>{entry.formattedRange ?? entry.formatted}</span>
+                <span
+                  className={cn(
+                    'text-muted-foreground text-[11px] font-normal',
+                    !isTaskPrice && 'whitespace-nowrap'
+                  )}
+                >
+                  {' '}
+                  / {unitLabel}
+                </span>
+              </span>
+            )
+            if (isTaskPrice) {
               return (
                 <div
                   key={entry.key}
-                  className={cn(
-                    'flex min-w-0 flex-col gap-0.5',
-                    dynamicSummary.isTaskUsage && 'col-span-full'
-                  )}
+                  className='col-span-full flex min-w-0 items-baseline justify-between gap-2'
                 >
-                  {label && (
-                    <span className='text-muted-foreground text-[11px] break-words whitespace-normal'>
-                      {label}
-                    </span>
-                  )}
-                  <span className='flex flex-wrap items-baseline gap-x-1 font-mono text-[13px] font-semibold tabular-nums'>
-                    <span>{entry.formattedRange ?? entry.formatted}</span>
-                    <span className='text-muted-foreground text-[11px] font-normal whitespace-nowrap'>
-                      {' '}
-                      / {unitLabel}
-                    </span>
-                  </span>
+                  <div className='flex min-w-0 flex-col gap-0.5 [overflow-wrap:anywhere]'>
+                    {isSingleTaskPrice && pricingHeader}
+                    {description}
+                  </div>
+                  <div className='flex max-w-[60%] min-w-0 shrink-0 flex-col gap-0.5 text-right [overflow-wrap:anywhere]'>
+                    {price}
+                    {isSingleTaskPrice && taskTier}
+                  </div>
                 </div>
               )
-            })}
+            }
+            return (
+              <div key={entry.key} className='flex min-w-0 flex-col gap-0.5'>
+                {description}
+                {price}
+              </div>
+            )
+          })}
           {dynamicSummary.isTimePricing && (
             <span className='text-muted-foreground col-span-full text-xs'>
               {t('Current period price')}
@@ -206,16 +263,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               {t('Token or per-call pricing')}
             </span>
           )}
-          {dynamicSummary.isTaskUsage &&
-            dynamicSummary.tierCount > 1 &&
-            dynamicSummary.tier?.label &&
-            !dynamicSummary.primaryEntries.some(
-              (entry) => entry.formattedRange
-            ) && (
-              <span className='text-muted-foreground col-span-full text-xs break-words'>
-                ({dynamicSummary.tier.label})
-              </span>
-            )}
+          {!isSingleTaskPrice && taskTier}
           {dynamicSummary.taskSurcharge && (
             <TaskSurchargeNote
               surcharge={dynamicSummary.taskSurcharge}
@@ -429,16 +477,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           aria-label={t('Pricing')}
           className='flex min-w-0 flex-col gap-1'
         >
-          <ModelBillingModeBadge model={props.model} appearance='caption' />
-          {dynamicSummary?.providerCount && (
-            <span className='text-muted-foreground text-[11px] break-words'>
-              {t('{{count}} providers', {
-                count: dynamicSummary.providerCount,
-              })}
-              {dynamicSummary.hasUnconfiguredProviders &&
-                ` · ${t('Not configured for some providers')}`}
-            </span>
-          )}
+          {!isSingleTaskPrice && pricingHeader}
           <div className='grid grid-cols-[repeat(auto-fit,minmax(76px,1fr))] gap-x-2 gap-y-1'>
             {priceSummary}
           </div>

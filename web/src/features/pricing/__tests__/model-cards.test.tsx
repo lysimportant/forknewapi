@@ -722,6 +722,96 @@ describe('model cards', () => {
     expect(screen.queryByText(/1K|1M/)).not.toBeInTheDocument()
   })
 
+  it('places a single task price and its resolution to the right of the billing title and description', () => {
+    render(
+      <ModelCard
+        model={pricingModel({
+          billing_mode: 'tiered_expr',
+          billing_expr:
+            'u("resolution") == "720P" ? tier("720P", u("seconds") * 0.4) : tier("1080P", u("seconds") * 0)',
+          billing_usage_schema: {
+            seconds: {
+              type: 'number',
+              unit: 'second',
+              description: { en: 'Video generation unit price' },
+            },
+            resolution: { enum: ['720P', '1080P'] },
+          },
+        })}
+        onClick={vi.fn()}
+      />
+    )
+
+    const pricing = within(screen.getByRole('group', { name: 'Pricing' }))
+    const title = pricing.getByText('Task billing')
+    const description = pricing.getByText('Video generation unit price')
+    const amount = pricing.getByText('$0.4')
+    const resolution = pricing.getByText('(720P)')
+    expect(title).toBeVisible()
+    expect(description).toBeVisible()
+    expect(amount).toBeVisible()
+    expect(resolution).toBeVisible()
+
+    const left = description.parentElement
+    const row = left?.parentElement
+    const right = left?.nextElementSibling
+    expect(row).toHaveClass('flex', 'justify-between')
+    expect(row).not.toHaveClass('flex-col')
+    expect(left).toContainElement(title)
+    expect(right).toHaveClass('text-right')
+    expect(right).toHaveTextContent(/^\$0\.4\s*\/\s*s\s*\(720P\)$/)
+  })
+
+  it('pairs each task price range and unit with its own description on the right', () => {
+    render(
+      <ModelCard
+        model={pricingModel({
+          billing_mode: 'tiered_expr',
+          billing_expr:
+            'u("resolution") == "720P" ? tier("720P", u("seconds") * 0.4 + u("count") * 2) : tier("1080P", u("seconds") * 0.8 + u("count") * 3)',
+          billing_usage_schema: {
+            seconds: {
+              type: 'number',
+              unit: 'second',
+              description: { en: 'Video generation per second' },
+            },
+            count: {
+              type: 'number',
+              unit: 'count',
+              unitLabel: { en: 'video' },
+              description: { en: 'Video generation per output' },
+            },
+            resolution: { enum: ['720P', '1080P'] },
+          },
+        })}
+        onClick={vi.fn()}
+      />
+    )
+
+    const pricing = within(screen.getByRole('group', { name: 'Pricing' }))
+    expect(pricing.getByText('Task billing')).toBeVisible()
+    expect(pricing.queryByText(/\((720P|1080P)\)/)).not.toBeInTheDocument()
+
+    const second = pricing.getByText('Video generation per second')
+    const output = pricing.getByText('Video generation per output')
+    const secondAmount = pricing.getByText('$0.4 – $0.8')
+    const outputAmount = pricing.getByText('$2 – $3')
+    expect(secondAmount).toBeVisible()
+    expect(outputAmount).toBeVisible()
+
+    const secondRow = second.closest('.flex.justify-between')
+    const outputRow = output.closest('.flex.justify-between')
+    expect(secondRow?.firstElementChild).toContainElement(second)
+    expect(outputRow?.firstElementChild).toContainElement(output)
+
+    const secondPrice = secondRow?.lastElementChild
+    const outputPrice = outputRow?.lastElementChild
+    expect(secondPrice).toHaveClass('text-right')
+    expect(outputPrice).toHaveClass('text-right')
+    expect(secondPrice).toHaveTextContent(/^\$0\.4 – \$0\.8\s*\/\s*s$/)
+    expect(outputPrice).toHaveTextContent(/^\$2 – \$3\s*\/\s*video$/)
+  })
+
   it('hides a task usage price left at zero while another usage price is set', () => {
     render(
       <ModelCard
