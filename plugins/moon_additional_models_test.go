@@ -69,7 +69,7 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 				}
 				schema, _ := plugin.Meta.UsageForModel(tc.id)
 				require.Contains(t, schema, "resolution")
-				assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, schema["resolution"].Enum)
+				assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, schema["resolution"].Enum)
 				assert.Equal(t, "count", schema["count"].Unit)
 				assert.Equal(t, "second", schema["seconds"].Unit)
 				for _, field := range []string{"input_images", "input_videos", "input_audios"} {

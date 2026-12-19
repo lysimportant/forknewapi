@@ -317,7 +317,7 @@ describe('视频清晰度浏览与原始计费隔离', () => {
   )
 })
 
-test('超过六档仍可编辑额外规格，Enter沿可见行移动且不改价格', async () => {
+test('超过七档仍可编辑额外规格，Enter沿可见行移动且不改价格', async () => {
   const user = userEvent.setup()
   const onChange = vi.fn()
   render(
@@ -327,7 +327,9 @@ test('超过六档仍可编辑额外规格，Enter沿可见行移动且不改价
       requestRuleExpr=''
       usageSchema={{
         seconds: { type: 'number', unit: 'second' },
-        resolution: { enum: ['10k', '8k', '4k', '2k', '1080p', '720p', '480p'] },
+        resolution: {
+          enum: ['10k', '8k', '4k', '2k', '1080p', '720p', '480p', '360p'],
+        },
         audio: { enum: ['true', 'false'] },
       }}
       onBillingExprChange={onChange}
@@ -345,6 +347,7 @@ test('超过六档仍可编辑额外规格，Enter沿可见行移动且不改价
     ),
   ]
   expect(visibleResolutions).toEqual([
+    '360p',
     '480p',
     '720p',
     '1080p',
@@ -354,13 +357,13 @@ test('超过六档仍可编辑额外规格，Enter沿可见行移动且不改价
   ])
   await user.click(
     screen.getByRole('textbox', {
-      name: 'Unit price: seconds: audio: true · resolution: 480p',
+      name: 'Unit price: seconds: audio: true · resolution: 360p',
     })
   )
   await user.keyboard('{Enter}')
   expect(
     screen.getByRole('textbox', {
-      name: 'Unit price: seconds: audio: false · resolution: 480p',
+      name: 'Unit price: seconds: audio: false · resolution: 360p',
     })
   ).toHaveFocus()
   await user.click(

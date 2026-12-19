@@ -67,8 +67,9 @@ export const meta = {
       description: { en: "Input audio unit price", zh: "输入音频单价" },
     },
     resolution: {
-      enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+      enum: ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"],
       enumLabels: {
+        "360P": { en: "360P", zh: "360P" },
         "480P": { en: "480P", zh: "480P" },
         "720P": { en: "720P", zh: "720P" },
         "768P": { en: "768P", zh: "768P" },
@@ -80,6 +81,7 @@ export const meta = {
     },
   },
   usageExamples: [
+    { label: "360P · 5 秒", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0, resolution: "360P" } },
     { label: "480P · 5 秒", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0, resolution: "480P" } },
     { label: "720P · 5 秒", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0, resolution: "720P" } },
     { label: "768P · 5 秒", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0, resolution: "768P" } },
@@ -92,8 +94,8 @@ export const meta = {
 
 const MIN_SECONDS = 1;
 const MAX_SECONDS = 3600;
-/** 计费用量事实统一使用六档大写清晰度；上游按模型可能写小写或其它等价写法。 */
-const RESOLUTIONS = ["480P", "720P", "768P", "1080P", "2K", "4K"];
+/** 计费用量事实统一使用七档大写清晰度；上游按模型可能写小写或其它等价写法。 */
+const RESOLUTIONS = ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"];
 /** 参考素材按件计费，宿主对 count 用量事实的上限为 128。 */
 const MAX_INPUT_MEDIA = 128;
 
@@ -327,7 +329,7 @@ function parseSize(value, field) {
   return text;
 }
 
-/** 把上游分辨率写法归一到统一六档大写计费枚举；无法识别时返回空串（不写用量事实）。 */
+/** 把上游分辨率写法归一到统一七档大写计费枚举；无法识别时返回空串（不写用量事实）。 */
 function resolutionFact(value) {
   const text = trimmed(value).toUpperCase();
   if (RESOLUTIONS.indexOf(text) >= 0) return text;
@@ -337,10 +339,11 @@ function resolutionFact(value) {
   if (text === "768") return "768P";
   if (text === "720" || text === "HD") return "720P";
   if (text === "480" || text === "SD") return "480P";
+  if (text === "360") return "360P";
   return "";
 }
 
-/** 只提供像素尺寸的模型用短边归一到统一六档大写计费枚举。 */
+/** 只提供像素尺寸的模型用短边归一到统一七档大写计费枚举。 */
 function resolutionFactFromSize(size) {
   const match = /^([0-9]{2,5})x([0-9]{2,5})$/i.exec(trimmed(size));
   if (!match) return "";
@@ -351,6 +354,7 @@ function resolutionFactFromSize(size) {
   if (shortEdge >= 768) return "768P";
   if (shortEdge >= 720) return "720P";
   if (shortEdge >= 480) return "480P";
+  if (shortEdge >= 360) return "360P";
   return "";
 }
 

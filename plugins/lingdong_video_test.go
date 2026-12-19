@@ -71,13 +71,13 @@ func TestLingdongVideoPluginContract(t *testing.T) {
 	assert.Equal(t, "输入音频单价", plugin.Meta.UsageSchema["input_audios"].Description["zh"])
 	assert.Equal(t, "second", plugin.Meta.UsageSchema["input_video_seconds"].Unit)
 	assert.Equal(t, "Input video unit price", plugin.Meta.UsageSchema["input_video_seconds"].Description["en"])
-	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
+	assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
 	assert.Equal(t, "输出视频分辨率", plugin.Meta.UsageSchema["resolution"].Description["zh"])
 	assert.Empty(t, plugin.Meta.UsageProfiles)
 	h3Schema, _ := plugin.Meta.UsageForModel("vendor-MiniMax-H3-fast")
-	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, h3Schema["resolution"].Enum)
+	assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, h3Schema["resolution"].Enum)
 	otherSchema, _ := plugin.Meta.UsageForModel("cvk-2.5-720")
-	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, otherSchema["resolution"].Enum)
+	assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, otherSchema["resolution"].Enum)
 	require.NotEmpty(t, plugin.Meta.UsageExamples)
 	for _, example := range plugin.Meta.UsageExamples {
 		assert.Len(t, example.Facts, len(plugin.Meta.UsageSchema))
@@ -415,4 +415,20 @@ func TestLingdongVideoUsage(t *testing.T) {
 	assert.Empty(t, lingdongCallObject(t, plugin, "extractUsage", ratioContext))
 	assert.Empty(t, lingdongCallObject(t, plugin, "extractUsage", lingdongSubmitContext("cvk", map[string]any{"prompt": "x", "seed": 1})))
 	assert.Nil(t, lingdongCall(t, plugin, "extractUsageOnComplete", map[string]any{}, map[string]any{"status": "SUCCESS"}, map[string]any{"duration": 6}))
+
+	canvasCtx := lingdongSubmitContext("cvk-2.5-720", map[string]any{
+		"prompt": "camera moves forward",
+		"ratio":  "adaptive",
+		"metadata": map[string]any{
+			"omni_reference_task_type": "reference",
+			"content": []any{
+				map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": "https://cdn.example/c.png"}},
+			},
+		},
+	})
+	canvasSubmit := lingdongCallObject(t, plugin, "buildSubmitRequest", canvasCtx)
+	canvasBody := canvasSubmit["body"].(map[string]any)
+	assert.Equal(t, "16:9", canvasBody["ratio"])
+	assert.Equal(t, []any{"https://cdn.example/c.png"}, canvasBody["images"])
+	assert.NotContains(t, canvasBody, "metadata")
 }

@@ -2803,3 +2803,53 @@ func TestNativeRouteCredentialRewritesOnlyTheVendorsOwnForm(t *testing.T) {
 		})
 	}
 }
+
+func TestLookupTaskPluginEndpointIncludesChannelPluginsOnStaticModelOverlap(t *testing.T) {
+	database := setupChannelRoutingTestDB(t, "sqlite")
+	registry := jsplugin.NewRegistry()
+	staticSource := `
+export const meta = {
+  apiVersion: 1, key: "vertex-route-overlap", name: "Vertex Overlap", version: "1.0.0", author: { name: "Test" },
+  channelTypes: [41],
+  models: ["gemini-omni-1.2-flash"], fetchMode: "per_task", protocols: ["openai_video"],
+};
+export const protocols = { openai_video: { decodeRequest(ctx) { return { kind: "submit", model: ctx.model, requestBody: ctx.body.value }; }, render(ctx, task) { return task; } } };
+export function buildSubmitRequest() { return {}; }
+export function parseSubmitResponse() { return {}; }
+export function buildQueryRequest() { return {}; }
+export function parseTaskResult() { return {}; }
+export function listArtifacts() { return []; }
+export function buildContentRequest() { return {}; }
+`
+	channelSource := `
+export const meta = {
+  apiVersion: 1, key: "klong-route-overlap", name: "Klong Overlap", version: "1.0.0", author: { name: "Test" },
+  models: [], modelRouting: "channel", fetchMode: "per_task", protocols: ["openai_video"],
+};
+export const protocols = { openai_video: { decodeRequest(ctx) { return { kind: "submit", model: ctx.model, requestBody: ctx.body.value }; }, render(ctx, task) { return task; } } };
+export function buildSubmitRequest() { return {}; }
+export function parseSubmitResponse() { return {}; }
+export function buildQueryRequest() { return {}; }
+export function parseTaskResult() { return {}; }
+export function listArtifacts() { return []; }
+export function buildContentRequest() { return {}; }
+`
+	_, err := registry.Register(staticSource, jsplugin.Options{})
+	require.NoError(t, err)
+	_, err = registry.Register(channelSource, jsplugin.Options{})
+	require.NoError(t, err)
+
+	setting := `{"task_plugin_key":"klong-route-overlap"}`
+	require.NoError(t, database.Create(&model.Channel{
+		Id: 1, Type: constant.ChannelTypeTaskPlugin, Status: common.ChannelStatusEnabled,
+		Name: "klong", Key: "fixture", Models: "gemini-omni-1.2-flash", Setting: &setting,
+	}).Error)
+
+	endpoint, found := lookupTaskPluginEndpoint(registry.Generation(), http.MethodPost, "/v1/videos", "gemini-omni-1.2-flash")
+	require.True(t, found)
+	var keys []string
+	for _, candidate := range endpoint.Candidates {
+		keys = append(keys, candidate.Plugin.Meta.Key)
+	}
+	assert.Equal(t, []string{"klong-route-overlap", "vertex-route-overlap"}, keys)
+}

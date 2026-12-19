@@ -31,8 +31,9 @@ export const meta = {
       description: { en: "Video generation unit price", zh: "视频生成单价" },
     },
     resolution: {
-      enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+      enum: ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"],
       enumLabels: {
+        "360P": { en: "360P", zh: "360P" },
         "480P": { en: "480P", zh: "480P" },
         "720P": { en: "720P", zh: "720P" },
         "768P": { en: "768P", zh: "768P" },
@@ -67,6 +68,7 @@ export const meta = {
     },
   },
   usageExamples: [
+    { label: "360P · 5s", facts: { count: 1, seconds: 5, resolution: "360P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
     { label: "720P · 5s", facts: { count: 1, seconds: 5, resolution: "720P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
     { label: "720P · 8s · reference", facts: { count: 1, seconds: 8, resolution: "720P", input_images: 2, input_videos: 1, input_video_seconds: 0, input_audios: 1 } },
   ],
@@ -612,9 +614,11 @@ export function buildQueryRequest(ctx) {
 function catalogUsageResolution(body) {
   const raw = trimmed(body && (body.resolution !== undefined ? body.resolution : body.size)).toUpperCase();
   if (!raw) return "";
-  if (["480P", "720P", "768P", "1080P", "2K", "4K"].includes(raw)) return raw;
-  if (["480", "720", "768", "1080"].includes(raw)) return raw + "P";
+  if (["360P", "480P", "720P", "768P", "1080P", "2K", "4K"].includes(raw)) return raw;
+  if (["360", "480", "720", "768", "1080"].includes(raw)) return raw + "P";
   const dimensions = {
+    "640X360": "360P",
+    "360X640": "360P",
     "854X480": "480P",
     "480X854": "480P",
     "1280X720": "720P",

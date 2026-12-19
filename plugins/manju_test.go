@@ -45,7 +45,7 @@ func TestManjuVideo(t *testing.T) {
 		assert.Equal(t, "/v1/models", plugin.Meta.ModelDiscovery.Path)
 		assert.Len(t, plugin.Meta.UsageSchema, 7)
 		assert.Empty(t, plugin.Meta.UsageProfiles)
-		assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
+		assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
 	})
 
 	decodeModel := func(t *testing.T, model, upstream string, fields map[string]any) (map[string]any, error) {

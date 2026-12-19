@@ -64,12 +64,12 @@ func TestNSKevenVideoPluginContract(t *testing.T) {
 	assert.Equal(t, "段", plugin.Meta.UsageSchema["input_videos"].UnitLabel["zh"])
 	assert.Equal(t, "count", plugin.Meta.UsageSchema["input_audios"].Unit)
 	assert.Equal(t, "second", plugin.Meta.UsageSchema["input_video_seconds"].Unit)
-	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
+	assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
 	assert.Empty(t, plugin.Meta.UsageProfiles)
 	h3Schema, _ := plugin.Meta.UsageForModel("MiniMax,H3")
-	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, h3Schema["resolution"].Enum)
+	assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, h3Schema["resolution"].Enum)
 	genericSchema, _ := plugin.Meta.UsageForModel("sd-2-E5")
-	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, genericSchema["resolution"].Enum)
+	assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, genericSchema["resolution"].Enum)
 	require.NotEmpty(t, plugin.Meta.UsageExamples)
 	for _, example := range plugin.Meta.UsageExamples {
 		assert.Len(t, example.Facts, len(plugin.Meta.UsageSchema))
@@ -363,6 +363,11 @@ func TestNSKevenVideoCanvasRequests(t *testing.T) {
 				map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": "https://cdn.example/ref.png"}},
 			}}},
 			want: `{"model":"even--seedance-2.0-720p","prompt":"animate Image 1","seconds":"5","resolution":"720p","images":["https://cdn.example/ref.png"]}`,
+		},
+		{
+			name: "canvas adaptive ratio", model: "even-sd2.5-A", action: "image_to_video",
+			body: map[string]any{"model": "canvas-alias", "prompt": "animate @图1", "ratio": "adaptive", "images": []string{"https://cdn.example/ref.png"}},
+			want: `{"model":"even-sd2.5-A","prompt":"animate @图1","seconds":"5","resolution":"480p","aspect_ratio":"16:9","images":["https://cdn.example/ref.png"]}`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

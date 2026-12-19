@@ -176,7 +176,7 @@ func TestMiniMaxH3VideoSecondsBilling(t *testing.T) {
 	assert.Equal(t, "number", plugin.Meta.UsageSchema["seconds"].Type)
 	assert.Equal(t, "second", plugin.Meta.UsageSchema["seconds"].Unit)
 	assert.Equal(t, "count", plugin.Meta.UsageSchema["count"].Unit)
-	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
+	assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
 	// 测试单价分别为 0.10、0.20、0.40 美元/秒，不代表供应商商业报价。
 	const expression = `u("resolution") == "768P" ? tier("768P", u("seconds") * 0.1) : u("resolution") == "1080P" ? tier("1080P", u("seconds") * 0.2) : tier("2K", u("seconds") * 0.4)`
 	for _, test := range []struct {

@@ -1,6 +1,6 @@
 // Canvas Generation API v2.1.0 protocol overrides. The channel owns the catalog.
 const STANDARD_RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
-const RESOLUTIONS = ["480P", "720P", "768P", "1080P", "2K", "4K"];
+const RESOLUTIONS = ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"];
 const MEDIA_FIELDS = ["reference_images", "reference_videos", "reference_audios"];
 const MEDIA_ALIAS_GROUPS = [
   ["images", "image_urls", "referenceImages"],
@@ -147,6 +147,7 @@ export const meta = {
     resolution: {
       enum: RESOLUTIONS,
       enumLabels: {
+        "360P": { en: "360P", zh: "360P" },
         "480P": { en: "480P", zh: "480P" },
         "720P": { en: "720P", zh: "720P" },
         "768P": { en: "768P", zh: "768P" },
@@ -186,6 +187,7 @@ function billingResolution(value) {
   if (typeof value !== "string") return "";
   const tier = value.trim().toUpperCase();
   switch (tier) {
+    case "360":
     case "480":
     case "720":
     case "768":

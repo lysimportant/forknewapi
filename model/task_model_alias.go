@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
 )
 
 // TaskAliasTarget 表示跨渠道聚合后的模型别名或渠道授权模型。
@@ -24,12 +25,15 @@ type TaskAliasTarget struct {
 }
 
 type taskAliasView struct {
-	generation         uint64
-	expiresAt          time.Time
-	byExact            map[string]TaskAliasTarget
-	byFold             map[string]TaskAliasTarget
-	pricingOnlyByExact map[string]TaskAliasTarget
-	usageByExact       map[string]taskAliasUsage
+	generation                 uint64
+	expiresAt                  time.Time
+	byExact                    map[string]TaskAliasTarget
+	byFold                     map[string]TaskAliasTarget
+	pricingOnlyByExact         map[string]TaskAliasTarget
+	usageByExact               map[string]taskAliasUsage
+	channelProvidersByExact    map[string][]string
+	channelUsageByKey          map[string]map[string]taskAliasUsage
+	activeStaticPluginsByModel map[string]map[string]bool
 }
 
 type taskAliasUsage struct {
@@ -37,9 +41,48 @@ type taskAliasUsage struct {
 	examples []jsplugin.UsageExample
 }
 
+// ChannelScopedTaskPluginKeys returns the sorted unique keys of channel-routed
+// task plugins bound to at least one enabled channel serving exact model name.
+func ChannelScopedTaskPluginKeys(g *jsplugin.RoutingGeneration, name string) []string {
+	if g == nil || name == "" {
+		return nil
+	}
+	view := loadFreshTaskAliasView(g)
+	if view == nil {
+		return nil
+	}
+	return slices.Clone(view.channelProvidersByExact[name])
+}
+
 // taskPricingUsage resolves display metadata without changing the routing
 // target. Channel-scoped targets intentionally have no global Declared model.
 func taskPricingUsage(g *jsplugin.RoutingGeneration, name string) (*jsplugin.LoadedPlugin, taskAliasUsage, bool) {
+	channelKeys := ChannelScopedTaskPluginKeys(g, name)
+	if len(channelKeys) > 0 {
+		view := loadFreshTaskAliasView(g)
+		staticProviders := g.PluginsByModel(name)
+		hasActiveStatic := false
+		if view != nil {
+			activeStatic := view.activeStaticPluginsByModel[name]
+			for _, provider := range staticProviders {
+				if activeStatic[provider.Meta.Key] {
+					hasActiveStatic = true
+					break
+				}
+			}
+		}
+		if !hasActiveStatic {
+			if plugin, ok := g.Get(channelKeys[0]); ok {
+				if view != nil {
+					if usage, found := view.channelUsageByKey[name][channelKeys[0]]; found {
+						return plugin, usage, true
+					}
+				}
+				schema, examples := plugin.Meta.UsageForModel(name)
+				return plugin, taskAliasUsage{schema, examples}, true
+			}
+		}
+	}
 	if plugin, ok := g.GetByModel(name); ok {
 		schema, examples := plugin.Meta.UsageForModel(name)
 		return plugin, taskAliasUsage{schema, examples}, true
@@ -64,9 +107,46 @@ func taskPricingUsage(g *jsplugin.RoutingGeneration, name string) (*jsplugin.Loa
 }
 
 func taskPricingPlugins(g *jsplugin.RoutingGeneration, name string) []*jsplugin.LoadedPlugin {
-	providers := g.PluginsByModel(name)
-	if len(providers) > 0 {
-		return providers
+	staticProviders := g.PluginsByModel(name)
+	channelKeys := ChannelScopedTaskPluginKeys(g, name)
+	if len(channelKeys) > 0 {
+		view := loadFreshTaskAliasView(g)
+		activeStatic := map[string]bool(nil)
+		if view != nil {
+			activeStatic = view.activeStaticPluginsByModel[name]
+		}
+		seen := make(map[string]bool, len(staticProviders)+len(channelKeys))
+		merged := make([]*jsplugin.LoadedPlugin, 0, len(staticProviders)+len(channelKeys))
+		for _, provider := range staticProviders {
+			_, hasOverride := billing_setting.GetPluginBillingExpr(provider.Meta.Key, name)
+			if activeStatic[provider.Meta.Key] || hasOverride {
+				seen[provider.Meta.Key] = true
+				merged = append(merged, provider)
+			}
+		}
+		for _, key := range channelKeys {
+			if seen[key] {
+				continue
+			}
+			if plugin, ok := g.Get(key); ok {
+				seen[key] = true
+				merged = append(merged, plugin)
+			}
+		}
+		slices.SortFunc(merged, func(a, b *jsplugin.LoadedPlugin) int {
+			switch {
+			case a.Meta.Key < b.Meta.Key:
+				return -1
+			case a.Meta.Key > b.Meta.Key:
+				return 1
+			default:
+				return 0
+			}
+		})
+		return merged
+	}
+	if len(staticProviders) > 0 {
+		return staticProviders
 	}
 	if target, ok := resolveTaskModelAlias(g, name, true); ok && target.ChannelScoped {
 		if plugin, ok := g.Get(target.PluginKey); ok {
@@ -77,6 +157,13 @@ func taskPricingPlugins(g *jsplugin.RoutingGeneration, name string) []*jsplugin.
 }
 
 func taskPricingProviderUsage(g *jsplugin.RoutingGeneration, name string, provider *jsplugin.LoadedPlugin) taskAliasUsage {
+	if provider != nil && provider.Meta.ModelRouting == "channel" {
+		if view := loadFreshTaskAliasView(g); view != nil {
+			if usage, found := view.channelUsageByKey[name][provider.Meta.Key]; found {
+				return usage
+			}
+		}
+	}
 	if plugin, usage, ok := taskPricingUsage(g, name); ok && plugin.Meta.Key == provider.Meta.Key {
 		return usage
 	}
@@ -88,7 +175,12 @@ func taskPricingProviderUsage(g *jsplugin.RoutingGeneration, name string, provid
 // including harmless legacy fields such as seconds*0, while allowing fields
 // introduced by its selected profile. This must not rewrite stored prices.
 func taskPricingValidationSchema(g *jsplugin.RoutingGeneration, name string, provider *jsplugin.LoadedPlugin) map[string]jsplugin.UsageFieldSchema {
-	if target, ok := resolveTaskModelAlias(g, name, true); ok && target.ChannelScoped && target.PluginKey == provider.Meta.Key {
+	isChannelProvider := provider != nil && provider.Meta.ModelRouting == "channel" && slices.Contains(ChannelScopedTaskPluginKeys(g, name), provider.Meta.Key)
+	if !isChannelProvider {
+		target, ok := resolveTaskModelAlias(g, name, true)
+		isChannelProvider = ok && target.ChannelScoped && target.PluginKey == provider.Meta.Key
+	}
+	if isChannelProvider {
 		schema := jsplugin.CloneUsageSchema(provider.Meta.UsageSchema)
 		if schema == nil {
 			schema = make(map[string]jsplugin.UsageFieldSchema)
@@ -197,12 +289,15 @@ func buildTaskAliasView(generation *jsplugin.RoutingGeneration) *taskAliasView {
 		genNum = generation.Number
 	}
 	view := &taskAliasView{
-		generation:         genNum,
-		expiresAt:          time.Now().Add(taskAliasViewTTL),
-		byExact:            make(map[string]TaskAliasTarget),
-		byFold:             make(map[string]TaskAliasTarget),
-		pricingOnlyByExact: make(map[string]TaskAliasTarget),
-		usageByExact:       make(map[string]taskAliasUsage),
+		generation:                 genNum,
+		expiresAt:                  time.Now().Add(taskAliasViewTTL),
+		byExact:                    make(map[string]TaskAliasTarget),
+		byFold:                     make(map[string]TaskAliasTarget),
+		pricingOnlyByExact:         make(map[string]TaskAliasTarget),
+		usageByExact:               make(map[string]taskAliasUsage),
+		channelProvidersByExact:    make(map[string][]string),
+		channelUsageByKey:          make(map[string]map[string]taskAliasUsage),
+		activeStaticPluginsByModel: make(map[string]map[string]bool),
 	}
 	if DB == nil {
 		return view
@@ -217,20 +312,80 @@ func buildTaskAliasView(generation *jsplugin.RoutingGeneration) *taskAliasView {
 		return view
 	}
 
+	channelProviderSets := make(map[string]map[string]bool)
+	recordChannelProvider := func(alias string, plugin *jsplugin.LoadedPlugin, usage taskAliasUsage) {
+		if plugin == nil || alias == "" {
+			return
+		}
+		key := plugin.Meta.Key
+		set := channelProviderSets[alias]
+		if set == nil {
+			set = make(map[string]bool)
+			channelProviderSets[alias] = set
+		}
+		set[key] = true
+		byKey := view.channelUsageByKey[alias]
+		if byKey == nil {
+			byKey = make(map[string]taskAliasUsage)
+			view.channelUsageByKey[alias] = byKey
+		}
+		if existing, exists := byKey[key]; !exists {
+			byKey[key] = usage
+		} else if !reflect.DeepEqual(existing, usage) {
+			byKey[key] = taskAliasUsage{plugin.Meta.UsageSchema, plugin.Meta.UsageExamples}
+		}
+	}
+	recordActiveStatic := func(modelName string, plugin *jsplugin.LoadedPlugin) {
+		if plugin == nil || modelName == "" {
+			return
+		}
+		set := view.activeStaticPluginsByModel[modelName]
+		if set == nil {
+			set = make(map[string]bool)
+			view.activeStaticPluginsByModel[modelName] = set
+		}
+		set[plugin.Meta.Key] = true
+	}
+
 	drafts := make(map[string]*taskAliasDraft)
 	for i := range channels {
 		channel := &channels[i]
 		var channelPlugin *jsplugin.LoadedPlugin
 		var setting dto.ChannelSettings
-		if channel.Type == constant.ChannelTypeTaskPlugin && channel.Setting != nil && *channel.Setting != "" {
+		var boundPlugins []*jsplugin.LoadedPlugin
+		if (channel.Type == constant.ChannelTypeTaskPlugin || channel.Type == constant.ChannelTypeNewAPI) && channel.Setting != nil && *channel.Setting != "" {
 			// GetSetting 在解析失败时保存渠道；这里只加载部分列，必须保持只读。
 			if err := common.UnmarshalJsonStr(*channel.Setting, &setting); err != nil {
 				common.SysError(common.LogText("task alias view: channel %d invalid setting JSON (%T)", channel.Id, err))
 				continue
 			}
-			if plugin, ok := generation.Get(setting.TaskPluginKey); ok && plugin.Meta.ModelRouting == "channel" {
-				channelPlugin = plugin
+			if channel.Type == constant.ChannelTypeTaskPlugin {
+				if plugin, ok := generation.Get(setting.TaskPluginKey); ok {
+					boundPlugins = append(boundPlugins, plugin)
+					if plugin.Meta.ModelRouting == "channel" {
+						channelPlugin = plugin
+					}
+				}
+			} else {
+				seenKeys := make(map[string]bool)
+				if setting.TaskPluginKey != "" {
+					if plugin, ok := generation.Get(setting.TaskPluginKey); ok {
+						seenKeys[plugin.Meta.Key] = true
+						boundPlugins = append(boundPlugins, plugin)
+					}
+				}
+				for _, extKey := range setting.TaskExtendPluginKeys {
+					if extKey == "" || seenKeys[extKey] {
+						continue
+					}
+					if plugin, ok := generation.Get(extKey); ok {
+						seenKeys[extKey] = true
+						boundPlugins = append(boundPlugins, plugin)
+					}
+				}
 			}
+		} else if generation != nil {
+			boundPlugins = generation.PluginsByChannelType(channel.Type)
 		}
 		mappingJSON := channel.GetModelMapping()
 		modelMap := make(map[string]string)
@@ -248,12 +403,26 @@ func buildTaskAliasView(generation *jsplugin.RoutingGeneration) *taskAliasView {
 			if alias == "" {
 				continue
 			}
-			if canonical, declared := generation.CanonicalModel(alias); declared && (canonical == alias || channelPlugin == nil) {
-				continue
-			}
 			tail, cyclic := followChannelModelMapping(modelMap, alias)
 			if cyclic {
 				common.SysError(common.LogText("task alias mapping cycle dropped: channel=%d key=%q", channel.Id, alias))
+				continue
+			}
+			for _, bp := range boundPlugins {
+				if bp.Meta.ModelRouting == "channel" {
+					modelType := TaskPluginModelType(bp, setting, tail)
+					schema, examples := bp.Meta.UsageForModelType(tail, modelType)
+					recordChannelProvider(alias, bp, taskAliasUsage{schema, examples})
+				} else {
+					if canonical, ok := generation.CanonicalModel(alias); ok && slices.Contains(bp.Meta.Models, canonical) {
+						recordActiveStatic(canonical, bp)
+					}
+					if canonical, ok := generation.CanonicalModel(tail); ok && slices.Contains(bp.Meta.Models, canonical) {
+						recordActiveStatic(canonical, bp)
+					}
+				}
+			}
+			if canonical, declared := generation.CanonicalModel(alias); declared && (canonical == alias || channelPlugin == nil) {
 				continue
 			}
 			plugin := channelPlugin
@@ -292,6 +461,14 @@ func buildTaskAliasView(generation *jsplugin.RoutingGeneration) *taskAliasView {
 				draft.usageByExact[alias] = append(draft.usageByExact[alias], taskAliasUsage{schema, examples})
 			}
 		}
+	}
+	for alias, set := range channelProviderSets {
+		keys := make([]string, 0, len(set))
+		for key := range set {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		view.channelProvidersByExact[alias] = keys
 	}
 
 	for _, draft := range drafts {

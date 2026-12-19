@@ -248,7 +248,9 @@ export function buildContentRequest(){return {};}
 					assert.Equal(t, "alias-declared", entry.TaskPluginKey)
 				case "global-model":
 					assert.Empty(t, entry.TaskPluginKey)
-					require.Len(t, entry.PluginVariants, 2)
+					// 两个静态声明插件均无已启用渠道，仅有渠道型插件 alias-channel-alpha 活跃提供 global-model。
+					require.Len(t, entry.PluginVariants, 1)
+					assert.Equal(t, "alias-channel-alpha", entry.PluginVariants[0].PluginKey)
 				case "ordinary-model", "seedance2.5-FLASH":
 					assert.Empty(t, entry.TaskPluginKey)
 					assert.Empty(t, entry.UsageSchema)
@@ -313,4 +315,139 @@ func TestModelModifierNamesRouteWithAndWithoutMemoryCache(t *testing.T) {
 		require.NoError(t, err)
 		assert.Nil(t, selected, "memory cache %v", memoryCache)
 	}
+}
+
+func TestChannelPluginOverridesInactiveStaticPluginInPricing(t *testing.T) {
+	registry := jsplugin.NewRegistry()
+	staticSource := `
+export const meta = {
+  apiVersion: 1, key: "vertex-overlap-test", name: "Vertex Overlap", version: "1.0.0", author: { name: "Test" },
+  channelTypes: [41],
+  models: ["gemini-omni-1.2-flash"], fetchMode: "per_task", protocols: ["openai_video"],
+  usageSchema: { seconds: { type: "number", unit: "second", description: { en: "Video generation unit price", zh: "视频生成单价" } } },
+  usageProfiles: [{
+    models: ["gemini-omni-1.2-flash"],
+    schema: {
+      input_tokens: { type: "number", unit: "token", description: { en: "Input token unit price", zh: "输入 Token 单价" } },
+      output_tokens: { type: "number", unit: "token", description: { en: "Text output token unit price", zh: "文本输出 Token 单价" } },
+      video_tokens: { type: "number", unit: "token", description: { en: "Video output token unit price", zh: "视频输出 Token 单价" } },
+    },
+    examples: [{ label: "3s 360p", facts: { input_tokens: 0, output_tokens: 0, video_tokens: 5793 } }],
+  }],
+};
+export const protocols = { openai_video: { decodeRequest(ctx) { return { kind: "submit", model: ctx.model, requestBody: ctx.body.value }; }, render(ctx, task) { return task; } } };
+export function buildSubmitRequest() { return {}; }
+export function parseSubmitResponse() { return {}; }
+export function buildQueryRequest() { return {}; }
+export function parseTaskResult() { return {}; }
+export function listArtifacts() { return []; }
+export function buildContentRequest() { return {}; }
+`
+	_, err := registry.Register(staticSource, jsplugin.Options{})
+	require.NoError(t, err)
+	for _, key := range []string{"klong-overlap-test", "second-overlap-test"} {
+		channelSource := fmt.Sprintf(`
+export const meta = {
+  apiVersion: 1, key: %q, name: %q, version: "1.0.0", author: { name: "Test" },
+  models: [], modelRouting: "channel", fetchMode: "per_task", protocols: ["openai_video"],
+  usageSchema: {
+    count: { type: "number", unit: "count", unitLabel: { en: "video", zh: "条" }, description: { en: "Video generation unit price", zh: "视频生成单价" } },
+    seconds: { type: "number", unit: "second", description: { en: "Video generation unit price", zh: "视频生成单价" } },
+    resolution: {
+      enum: ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"],
+      description: { en: "Output video resolution", zh: "输出视频分辨率" },
+    },
+    input_images: { type: "number", unit: "count", description: { en: "Input image unit price", zh: "输入图片单价" } },
+    input_videos: { type: "number", unit: "count", description: { en: "Input video unit price", zh: "输入视频单价" } },
+    input_video_seconds: { type: "number", unit: "second", description: { en: "Input video unit price", zh: "输入视频单价" } },
+    input_audios: { type: "number", unit: "count", description: { en: "Input audio unit price", zh: "输入音频单价" } },
+  },
+};
+export const protocols = { openai_video: { decodeRequest(ctx) { return { kind: "submit", model: ctx.model, requestBody: ctx.body.value }; }, render(ctx, task) { return task; } } };
+export function buildSubmitRequest() { return {}; }
+export function parseSubmitResponse() { return {}; }
+export function buildQueryRequest() { return {}; }
+export function parseTaskResult() { return {}; }
+export function listArtifacts() { return []; }
+export function buildContentRequest() { return {}; }
+`, key, key)
+		_, err = registry.Register(channelSource, jsplugin.Options{})
+		require.NoError(t, err)
+	}
+
+	previousPath := common.SQLitePath
+	common.SQLitePath = filepath.Join(t.TempDir(), "overlap.db")
+	t.Cleanup(func() { common.SQLitePath = previousPath })
+	t.Setenv("OVERLAP_TEST_DSN", "local")
+	db, dbType, err := chooseDB("OVERLAP_TEST_DSN", false)
+	require.NoError(t, err)
+	previousType := common.MainDatabaseType()
+	common.SetMainDatabaseType(dbType)
+	initCol()
+	t.Cleanup(func() { common.SetMainDatabaseType(previousType); initCol() })
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	previousDB, previousView, previousRegistry := DB, taskAliasViewPtr.Load(), jsplugin.DefaultRegistry
+	DB = db
+	jsplugin.DefaultRegistry = registry
+	taskAliasViewPtr.Store(nil)
+	t.Cleanup(func() {
+		DB = previousDB
+		jsplugin.DefaultRegistry = previousRegistry
+		taskAliasViewPtr.Store(previousView)
+		assert.NoError(t, sqlDB.Close())
+	})
+	require.NoError(t, db.AutoMigrate(&Channel{}, &Option{}))
+
+	klongSetting := `{"task_plugin_key":"klong-overlap-test"}`
+	require.NoError(t, db.Create(&Channel{
+		Id: 1, Type: constant.ChannelTypeTaskPlugin, Status: common.ChannelStatusEnabled,
+		Name: "klong", Key: "fixture", Models: "gemini-omni-1.2-flash", Setting: &klongSetting,
+	}).Error)
+
+	// 1) 仅启用渠道型插件时，默认价格应展示视频清晰度 schema，且不包含未启用的官方静态插件。
+	snapshot, err := GetModelPricingSnapshot([]string{"gemini-omni-1.2-flash"})
+	require.NoError(t, err)
+	require.Len(t, snapshot.Entries, 1)
+	entry := snapshot.Entries[0]
+	assert.Contains(t, entry.UsageSchema, "resolution")
+	assert.Contains(t, entry.UsageSchema, "seconds")
+	assert.NotContains(t, entry.UsageSchema, "video_tokens")
+	assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, entry.UsageSchema["resolution"].Enum)
+	require.Len(t, entry.PluginVariants, 1)
+	assert.Equal(t, "klong-overlap-test", entry.PluginVariants[0].PluginKey)
+	require.NoError(t, ValidateModelPricing("gemini-omni-1.2-flash", PricingValues{
+		"billing_setting.billing_mode": "tiered_expr",
+		"billing_setting.billing_expr": `tier("base", u("seconds") * 0.2)`,
+	}))
+
+	// 2) 再启用第二个渠道型插件时，两家渠道插件都保留，不能因同名被丢弃。
+	secondSetting := `{"task_plugin_key":"second-overlap-test"}`
+	require.NoError(t, db.Create(&Channel{
+		Id: 2, Type: constant.ChannelTypeTaskPlugin, Status: common.ChannelStatusEnabled,
+		Name: "second", Key: "fixture", Models: "gemini-omni-1.2-flash", Setting: &secondSetting,
+	}).Error)
+	rebuildTaskAliasView()
+	snapshot, err = GetModelPricingSnapshot([]string{"gemini-omni-1.2-flash"})
+	require.NoError(t, err)
+	var keys []string
+	for _, v := range snapshot.Entries[0].PluginVariants {
+		keys = append(keys, v.PluginKey)
+	}
+	assert.Equal(t, []string{"klong-overlap-test", "second-overlap-test"}, keys)
+
+	// 3) 同时启用官方静态插件渠道时，三者均在 PluginVariants 中独立展示。
+	require.NoError(t, db.Create(&Channel{
+		Id: 3, Type: 41, Status: common.ChannelStatusEnabled,
+		Name: "vertex", Key: "fixture", Models: "gemini-omni-1.2-flash",
+	}).Error)
+	rebuildTaskAliasView()
+	snapshot, err = GetModelPricingSnapshot([]string{"gemini-omni-1.2-flash"})
+	require.NoError(t, err)
+	keys = nil
+	for _, v := range snapshot.Entries[0].PluginVariants {
+		keys = append(keys, v.PluginKey)
+	}
+	assert.Equal(t, []string{"klong-overlap-test", "second-overlap-test", "vertex-overlap-test"}, keys)
 }

@@ -66,12 +66,14 @@ const DEFAULT_CONTRACT = {
 };
 
 const ALLOWED_RATIOS = new Set(["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"]);
-const RESOLUTIONS = ["480p", "720p", "768p", "1080p", "2k", "4k"];
-const BILLING_RESOLUTIONS = ["480P", "720P", "768P", "1080P", "2K", "4K"];
+const RESOLUTIONS = ["360p", "480p", "720p", "768p", "1080p", "2k", "4k"];
+const BILLING_RESOLUTIONS = ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"];
 
 function billingResolution(value) {
   const key = typeof value === "string" ? value.trim().toLowerCase() : "";
   switch (key) {
+    case "360p":
+      return "360P";
     case "480p":
       return "480P";
     case "720p":
@@ -126,6 +128,7 @@ export const meta = {
     resolution: {
       enum: BILLING_RESOLUTIONS,
       enumLabels: {
+        "360P": { en: "360P", zh: "360P" },
         "480P": { en: "480P", zh: "480P" },
         "720P": { en: "720P", zh: "720P" },
         "768P": { en: "768P", zh: "768P" },
@@ -160,6 +163,7 @@ export const meta = {
     },
   },
   usageExamples: [
+    { label: "360P · 5s", facts: { count: 1, seconds: 5, resolution: "360P", input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0 } },
     { label: "480P · 5s", facts: { count: 1, seconds: 5, resolution: "480P", input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0 } },
     { label: "720P · 5s", facts: { count: 1, seconds: 5, resolution: "720P", input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0 } },
     { label: "768P · 5s", facts: { count: 1, seconds: 5, resolution: "768P", input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0 } },
@@ -391,6 +395,7 @@ function parseResolution(value, field) {
   if (raw === "768") return "768p";
   if (raw === "720" || raw === "hd") return "720p";
   if (raw === "480" || raw === "sd") return "480p";
+  if (raw === "360") return "360p";
   if (raw === "1440" || raw === "1440p" || raw === "2k") return "2k";
   if (raw === "2160p" || raw === "uhd" || raw === "4k") return "4k";
   if (!/^\S{1,32}$/.test(raw)) fail(field + " must be a resolution tier like 720p");
@@ -437,6 +442,7 @@ function sizeResolution(size) {
   if (shortEdge >= 750) return "768p";
   if (shortEdge >= 640) return "720p";
   if (shortEdge >= 400) return "480p";
+  if (shortEdge >= 320) return "360p";
   return "";
 }
 

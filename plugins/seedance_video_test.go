@@ -42,8 +42,8 @@ func TestSeedanceVideoPluginContracts(t *testing.T) {
 		assert.Equal(t, "count", field.Unit)
 		assert.Equal(t, want, field.UnitLabel["en"])
 	}
-	require.Len(t, plugin.Meta.UsageExamples, 5)
-	for i, label := range []string{"480P", "720P", "1080P", "2K", "reference · 720P"} {
+	require.Len(t, plugin.Meta.UsageExamples, 6)
+	for i, label := range []string{"360P", "480P", "720P", "1080P", "2K", "reference · 720P"} {
 		assert.Equal(t, label, plugin.Meta.UsageExamples[i].Label)
 	}
 
@@ -328,7 +328,7 @@ func TestSeedanceVideoBillingSchemes(t *testing.T) {
 	plugin, err := jsplugin.NewRegistry().RegisterFactory(source, jsplugin.Options{})
 	require.NoError(t, err)
 	assert.Equal(t, "second", plugin.Meta.UsageSchema["seconds"].Unit)
-	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
+	assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
 
 	const perCall = `u("count") * 0.35`
 	const perSecond = `u("resolution") == "480P" ? tier("480P", u("seconds") * 0.01) : u("resolution") == "720P" ? tier("720P", u("seconds") * 0.02) : u("resolution") == "1080P" ? tier("1080P", u("seconds") * 0.03) : tier("2K", u("seconds") * 0.04)`

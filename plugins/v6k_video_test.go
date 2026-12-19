@@ -66,7 +66,7 @@ func TestV6KVideoPluginContract(t *testing.T) {
 	assert.Equal(t, "count", plugin.Meta.UsageSchema["input_videos"].Unit)
 	assert.Equal(t, "second", plugin.Meta.UsageSchema["input_video_seconds"].Unit)
 	assert.Equal(t, "输入音频单价", plugin.Meta.UsageSchema["input_audios"].Description["zh"])
-	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
+	assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
 	assert.Equal(t, "输出视频分辨率", plugin.Meta.UsageSchema["resolution"].Description["zh"])
 	require.NotEmpty(t, plugin.Meta.UsageExamples)
 	for _, example := range plugin.Meta.UsageExamples {

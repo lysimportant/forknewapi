@@ -156,7 +156,7 @@ func TestGrokVideoSecondsBilling(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, plugin.Meta.UsageSchema, "seconds")
 	assert.Contains(t, plugin.Meta.UsageSchema, "count")
-	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
+	assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
 	// 单价仅为测试夹具，不代表供应商报价。
 	const expression = `u("resolution") == "480P" ? tier("480P", u("seconds") * 0.2) : u("resolution") == "720P" ? tier("720P", u("seconds") * 0.3) : u("resolution") == "1080P" ? tier("1080P", u("seconds") * 0.4) : tier("4K", u("seconds") * 0.5)`
 	for _, test := range []struct {

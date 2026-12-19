@@ -45,7 +45,7 @@ func TestXDFD22VideoPluginUnifiedSchemaAndBilling(t *testing.T) {
 	assert.Equal(t, "Video generation unit price", plugin.Meta.UsageSchema["count"].Description["en"])
 	assert.Equal(t, "视频生成单价", plugin.Meta.UsageSchema["seconds"].Description["zh"])
 	assert.Equal(t, "条", plugin.Meta.UsageSchema["count"].UnitLabel["zh"])
-	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
+	assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
 	assert.Equal(t, "Input image unit price", plugin.Meta.UsageSchema["input_images"].Description["en"])
 	assert.Equal(t, "Input video unit price", plugin.Meta.UsageSchema["input_videos"].Description["en"])
 	assert.Equal(t, "second", plugin.Meta.UsageSchema["input_video_seconds"].Unit)
@@ -53,7 +53,7 @@ func TestXDFD22VideoPluginUnifiedSchemaAndBilling(t *testing.T) {
 	_, hasLegacyResolution := plugin.Meta.UsageSchema["video_resolution"]
 	assert.False(t, hasLegacyResolution)
 
-	require.Len(t, plugin.Meta.UsageExamples, 6)
+	require.Len(t, plugin.Meta.UsageExamples, 7)
 	for _, example := range plugin.Meta.UsageExamples {
 		assert.Len(t, example.Facts, len(plugin.Meta.UsageSchema))
 	}

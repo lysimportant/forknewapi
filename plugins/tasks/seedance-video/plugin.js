@@ -29,8 +29,9 @@ export const meta = {
       description: { en: "Video generation unit price", zh: "视频生成单价" },
     },
     resolution: {
-      enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+      enum: ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"],
       enumLabels: {
+        "360P": { en: "360P", zh: "360P" },
         "480P": { en: "480P", zh: "480P" },
         "720P": { en: "720P", zh: "720P" },
         "768P": { en: "768P", zh: "768P" },
@@ -65,6 +66,7 @@ export const meta = {
     },
   },
   usageExamples: [
+    { label: "360P", facts: { count: 1, seconds: 5, resolution: "360P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
     { label: "480P", facts: { count: 1, seconds: 5, resolution: "480P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
     { label: "720P", facts: { count: 1, seconds: 5, resolution: "720P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
     { label: "1080P", facts: { count: 1, seconds: 5, resolution: "1080P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },

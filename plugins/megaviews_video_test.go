@@ -63,7 +63,7 @@ func TestMegaViewsVideoPluginContract(t *testing.T) {
 	assert.Equal(t, "视频生成单价", plugin.Meta.UsageSchema["seconds"].Description["zh"])
 	assert.Equal(t, "second", plugin.Meta.UsageSchema["seconds"].Unit)
 	assert.Equal(t, "条", plugin.Meta.UsageSchema["count"].UnitLabel["zh"])
-	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
+	assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
 	assert.Equal(t, "输出视频分辨率", plugin.Meta.UsageSchema["resolution"].Description["zh"])
 	assert.Equal(t, "Input image unit price", plugin.Meta.UsageSchema["input_images"].Description["en"])
 	assert.Equal(t, "张", plugin.Meta.UsageSchema["input_images"].UnitLabel["zh"])
@@ -446,5 +446,20 @@ func TestMegaViewsVideoCanvasRequests(t *testing.T) {
 			"model": "minimax-h3-high", "prompt": "bad", "extra": map[string]any{"duration": 999},
 		}))
 		require.ErrorContains(t, err, "extra.duration")
+
+		adaptiveCtx := megaViewsSubmitContext("seedance-2.5-m3", map[string]any{
+			"model":  "seedance-2.5-m3",
+			"prompt": "camera orbits subject",
+			"ratio":  "adaptive",
+			"metadata": map[string]any{
+				"omni_reference_task_type": "reference",
+				"content": []any{
+					map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": "https://cdn.example/c.png"}},
+				},
+			},
+		})
+		adaptiveBody := megaViewsCallObject(t, plugin, "buildSubmitRequest", adaptiveCtx)["body"].(map[string]any)
+		assert.Equal(t, "16:9", adaptiveBody["ratio"])
+		assert.NotContains(t, adaptiveBody, "metadata")
 	})
 }

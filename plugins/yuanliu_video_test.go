@@ -52,7 +52,7 @@ func TestYuanliuModelContracts(t *testing.T) {
 	assert.Empty(t, plugin.Meta.UsageProfiles)
 	assert.Equal(t, "count", plugin.Meta.UsageSchema["count"].Unit)
 	assert.Equal(t, "second", plugin.Meta.UsageSchema["seconds"].Unit)
-	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
+	assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
 	for key, want := range map[string]string{"input_images": "image", "input_videos": "video", "input_audios": "audio"} {
 		field, ok := plugin.Meta.UsageSchema[key]
 		require.True(t, ok)

@@ -115,8 +115,9 @@ export const meta = {
       description: { en: "Video generation unit price", zh: "视频生成单价" },
     },
     resolution: {
-      enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+      enum: ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"],
       enumLabels: {
+        "360P": { en: "360P", zh: "360P" },
         "480P": { en: "480P", zh: "480P" },
         "720P": { en: "720P", zh: "720P" },
         "768P": { en: "768P", zh: "768P" },
@@ -151,6 +152,7 @@ export const meta = {
     },
   },
   usageExamples: [
+    { label: "360P · 5s", facts: { count: 1, seconds: 5, resolution: "360P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
     { label: "720P · 5s", facts: { count: 1, seconds: 5, resolution: "720P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
     { label: "720P · 5s · 参考素材", facts: { count: 1, seconds: 5, resolution: "720P", input_images: 1, input_videos: 1, input_video_seconds: 0, input_audios: 1 } },
   ],
@@ -168,8 +170,9 @@ export const meta = {
         count: { type: "number", unit: "count", unitLabel: { en: "video", zh: "条" }, description: { en: "Video generation unit price", zh: "视频生成单价" } },
         seconds: { type: "number", unit: "second", description: { en: "Video generation unit price", zh: "视频生成单价" } },
         resolution: {
-          enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+          enum: ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"],
           enumLabels: {
+            "360P": { en: "360P", zh: "360P" },
             "480P": { en: "480P", zh: "480P" },
             "720P": { en: "720P", zh: "720P" },
             "768P": { en: "768P", zh: "768P" },
@@ -185,6 +188,7 @@ export const meta = {
         input_audios: { type: "number", unit: "count", unitLabel: { en: "audio", zh: "段" }, description: { en: "Input audio unit price", zh: "输入音频单价" } },
       },
       examples: [
+        { label: "360P · 5s", facts: { count: 1, seconds: 5, resolution: "360P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
         { label: "720P · 5s", facts: { count: 1, seconds: 5, resolution: "720P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
         { label: "720P · 5s · references", facts: { count: 1, seconds: 5, resolution: "720P", input_images: 1, input_videos: 1, input_video_seconds: 0, input_audios: 1 } },
       ],
@@ -728,7 +732,7 @@ function taskKind(body, fallback, action) {
 /** 清晰度事实只上报宿主声明的大写枚举；像素尺寸与上游大小写差异都归为「未知」。 */
 function videoUsageResolution(facts) {
   const raw = trimmed(facts.resolution).toUpperCase();
-  return ["480P", "720P", "768P", "1080P", "2K", "4K"].includes(raw) ? raw : "";
+  return ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"].includes(raw) ? raw : "";
 }
 
 /** 生成 GlobalStore 任务创建请求；提交结果未知时禁止宿主自动重试。 */

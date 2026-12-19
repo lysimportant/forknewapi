@@ -29,7 +29,7 @@ export const meta = {
     en: "MegaAi unified video generation gateway",
     zh: "MegaAi 统一视频生成网关",
   },
-  version: "1.2.0",
+  version: "1.2.1",
   author: { name: "lysimportant/forknewapi" },
   website: "https://megaviews.top/docs",
   baseUrl: "https://megaviews.top",
@@ -76,8 +76,9 @@ export const meta = {
       description: { en: "Input video unit price", zh: "输入视频单价" },
     },
     resolution: {
-      enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+      enum: ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"],
       enumLabels: {
+        "360P": { en: "360P", zh: "360P" },
         "480P": { en: "480P", zh: "480P" },
         "720P": { en: "720P", zh: "720P" },
         "768P": { en: "768P", zh: "768P" },
@@ -89,6 +90,7 @@ export const meta = {
     },
   },
   usageExamples: [
+    { label: "360P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "360P" } },
     { label: "480P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "480P" } },
     { label: "720P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "720P" } },
     { label: "768P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "768P" } },
@@ -103,8 +105,8 @@ const MIN_SECONDS = 1;
 const MAX_SECONDS = 3600;
 /** 平台随机种子范围为 0 到 2147483647；0 是明确指定的种子，不是缺省值。 */
 const MAX_SEED = 2147483647;
-/** 计费用量事实统一使用六档大写清晰度；上游按模型可能写小写或其它等价写法。 */
-const RESOLUTIONS = ["480P", "720P", "768P", "1080P", "2K", "4K"];
+/** 计费用量事实统一使用七档大写清晰度；上游按模型可能写小写或其它等价写法。 */
+const RESOLUTIONS = ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"];
 
 /** 仅接收已确认的入口字段及平台别名，未知字段直接报错而不是静默丢弃。 */
 const REQUEST_FIELDS = new Set([
@@ -318,6 +320,7 @@ function parseSeed(value, field) {
 
 function parseRatio(value, field) {
   const text = trimmed(value);
+  if (text.toLowerCase() === "adaptive") return "16:9";
   if (!/^[1-9][0-9]{0,3}:[1-9][0-9]{0,3}$/.test(text)) fail(field + " must be a ratio like 16:9");
   return text;
 }
@@ -369,10 +372,11 @@ function sizeResolution(size) {
   if (shortEdge >= 740) return "768p";
   if (shortEdge >= 640) return "720p";
   if (shortEdge >= 400) return "480p";
+  if (shortEdge >= 320) return "360p";
   return "";
 }
 
-/** 把上游清晰度写法归一到统一六档大写计费枚举；无法识别时返回空串（不写用量事实）。 */
+/** 把上游清晰度写法归一到统一七档大写计费枚举；无法识别时返回空串（不写用量事实）。 */
 function resolutionFact(value) {
   const text = trimmed(value).toUpperCase();
   if (RESOLUTIONS.indexOf(text) >= 0) return text;
@@ -382,6 +386,7 @@ function resolutionFact(value) {
   if (text === "768") return "768P";
   if (text === "720" || text === "HD") return "720P";
   if (text === "480" || text === "SD") return "480P";
+  if (text === "360") return "360P";
   return "";
 }
 
@@ -465,7 +470,7 @@ function normalizeRequest(request) {
     const metadataFields = Object.keys(metadata);
     for (let index = 0; index < metadataFields.length; index += 1) {
       const field = metadataFields[index];
-      if (field === "content" || field === "resolution" || field === "ratio" || field === "aspect_ratio") continue;
+      if (field === "content" || field === "resolution" || field === "ratio" || field === "aspect_ratio" || field === "omni_reference_task_type") continue;
       if (METADATA_CONTROL_FIELDS.has(field)) fail("metadata must not override " + field);
       rest[field] = clone(metadata[field]);
     }

@@ -47,8 +47,9 @@ const VIDEO_USAGE_SCHEMA = {
     description: { en: "Input audio unit price", zh: "输入音频单价" },
   },
   resolution: {
-    enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+    enum: ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"],
     enumLabels: {
+      "360P": { en: "360P", zh: "360P" },
       "480P": { en: "480P", zh: "480P" },
       "720P": { en: "720P", zh: "720P" },
       "768P": { en: "768P", zh: "768P" },
@@ -61,8 +62,9 @@ const VIDEO_USAGE_SCHEMA = {
 };
 
 const H3_RESOLUTIONS = ["480p", "720p", "768p", "1080p", "2k", "4k"];
-const UNIFIED_RESOLUTIONS = ["480P", "720P", "768P", "1080P", "2K", "4K"];
+const UNIFIED_RESOLUTIONS = ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"];
 const VIDEO_USAGE_EXAMPLES = [
+  { label: "360P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0, resolution: "360P" } },
   { label: "480P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0, resolution: "480P" } },
   { label: "720P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0, resolution: "720P" } },
   { label: "768P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0, resolution: "768P" } },
@@ -80,7 +82,7 @@ export const meta = {
     en: "NSKeven unified video generation gateway",
     zh: "NSKeven 统一视频生成网关",
   },
-  version: "1.1.1",
+  version: "1.1.2",
   author: { name: "lysimportant/forknewapi" },
   website: "https://docs.nskeven.uk/",
   baseUrl: "https://newapi.nskeven.uk",
@@ -568,6 +570,7 @@ function normalizeRequest(request, model) {
   if (aspect !== undefined && aspect !== null) {
     if (typeof aspect !== "string") fail("aspect_ratio must be a string");
     aspect = aspect.trim();
+    if (aspect.toLowerCase() === "adaptive") aspect = "16:9";
     if (ASPECT_RATIOS.indexOf(aspect) < 0) fail("aspect_ratio must be one of " + ASPECT_RATIOS.join(", "));
   } else {
     aspect = "";

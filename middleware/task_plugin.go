@@ -569,8 +569,10 @@ func RouteTaskPluginEndpoint() gin.HandlerFunc {
 func lookupTaskPluginEndpoint(generation *pluginruntime.RoutingGeneration, method, path, modelName string) (pluginruntime.PinnedEndpoint, bool) {
 	lookupModel, pinModel, mappedModel := modelName, modelName, ""
 	channelPluginKey := ""
+	hasStatic := false
 	if declared, ok := generation.CanonicalModel(modelName); ok {
 		lookupModel, pinModel = declared, declared
+		hasStatic = true
 	} else if target, ok := model.ResolveTaskModelAlias(generation, modelName); ok {
 		if target.Declared == "" && !target.ChannelScoped {
 			return pluginruntime.PinnedEndpoint{}, false
@@ -589,6 +591,46 @@ func lookupTaskPluginEndpoint(generation *pluginruntime.RoutingGeneration, metho
 		binding.Model = pinModel
 		candidates = []pluginruntime.ProtocolBinding{binding}
 	}
+	channelScoped := channelPluginKey != ""
+	extraChannelKeys := model.ChannelScopedTaskPluginKeys(generation, modelName)
+	if len(extraChannelKeys) > 0 {
+		existing := make(map[string]bool, len(candidates))
+		for _, candidate := range candidates {
+			if candidate.Plugin != nil {
+				existing[candidate.Plugin.Meta.Key] = true
+			}
+		}
+		addedChannel := false
+		for _, key := range extraChannelKeys {
+			if existing[key] {
+				continue
+			}
+			binding, found := generation.LookupPluginEndpoint(method, path, key)
+			if !found || binding.Plugin == nil {
+				continue
+			}
+			binding.Model = modelName
+			candidates = append(candidates, binding)
+			existing[key] = true
+			addedChannel = true
+		}
+		if len(candidates) > 1 {
+			slices.SortFunc(candidates, func(a, b pluginruntime.ProtocolBinding) int {
+				switch {
+				case a.Plugin.Meta.Key < b.Plugin.Meta.Key:
+					return -1
+				case a.Plugin.Meta.Key > b.Plugin.Meta.Key:
+					return 1
+				default:
+					return 0
+				}
+			})
+		}
+		if addedChannel && !hasStatic && mappedModel == "" {
+			pinModel = modelName
+			channelScoped = true
+		}
+	}
 	if len(candidates) == 0 {
 		return pluginruntime.PinnedEndpoint{}, false
 	}
@@ -596,7 +638,7 @@ func lookupTaskPluginEndpoint(generation *pluginruntime.RoutingGeneration, metho
 	return pluginruntime.PinnedEndpoint{
 		Generation: generation, Plugin: binding.Plugin, Protocol: binding.Protocol,
 		Operation: binding.Operation, Model: pinModel, MappedModel: mappedModel, Candidates: candidates,
-		ChannelScoped: channelPluginKey != "",
+		ChannelScoped: channelScoped,
 	}, true
 }
 

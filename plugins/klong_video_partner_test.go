@@ -159,7 +159,7 @@ func TestKlongChannelBillingFallback(t *testing.T) {
 func TestKlongPartnerPluginUnifiedSchemaAndBilling(t *testing.T) {
 	plugin := loadKlongPartnerPlugin(t)
 	require.Len(t, plugin.Meta.UsageSchema, 7)
-	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
+	assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
 	assert.Equal(t, "条", plugin.Meta.UsageSchema["count"].UnitLabel["zh"])
 	assert.Equal(t, "张", plugin.Meta.UsageSchema["input_images"].UnitLabel["zh"])
 	assert.Equal(t, "段", plugin.Meta.UsageSchema["input_videos"].UnitLabel["zh"])
@@ -167,7 +167,7 @@ func TestKlongPartnerPluginUnifiedSchemaAndBilling(t *testing.T) {
 	assert.Equal(t, "段", plugin.Meta.UsageSchema["input_audios"].UnitLabel["zh"])
 	assert.Empty(t, plugin.Meta.UsageProfiles)
 
-	require.Len(t, plugin.Meta.UsageExamples, 6)
+	require.Len(t, plugin.Meta.UsageExamples, 7)
 	for _, example := range plugin.Meta.UsageExamples {
 		assert.Len(t, example.Facts, len(plugin.Meta.UsageSchema))
 	}
@@ -330,12 +330,12 @@ func TestKlongPartnerV112NewModelsAndFields(t *testing.T) {
 			wantRes: "2K", wantSec: 60, wantBodyField: "resolution", wantFieldValue: "2k",
 		},
 		{
-			name:  "gemini-omni-1.2-flash 360p maps to 480P billing",
+			name:  "gemini-omni-1.2-flash 360p maps to 360P billing",
 			model: "gemini-omni-1.2-flash",
 			body: map[string]any{
 				"model": "gemini-omni-1.2-flash", "prompt": "audio sync", "seconds": 5, "resolution": "360p",
 			},
-			wantRes: "480P", wantSec: 5, wantBodyField: "resolution", wantFieldValue: "360p",
+			wantRes: "360P", wantSec: 5, wantBodyField: "resolution", wantFieldValue: "360p",
 		},
 		{
 			name:  "video upscale with input_video",

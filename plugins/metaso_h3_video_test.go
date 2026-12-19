@@ -42,7 +42,7 @@ func TestMetasoH3VideoContracts(t *testing.T) {
 	assert.Equal(t, "second", plugin.Meta.UsageSchema["input_video_seconds"].Unit)
 	assert.Equal(t, []string{"Minimax-H3"}, plugin.Meta.Models)
 	assert.Equal(t, []jsplugin.ProtocolClaim{{Name: "openai_video"}}, plugin.Meta.Protocols)
-	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
+	assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
 	binding, found := registry.Generation().LookupEndpoint("POST", "/v1/videos", "Minimax-H3")
 	require.True(t, found)
 	assert.Same(t, plugin, binding.Plugin)

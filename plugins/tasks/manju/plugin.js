@@ -1,6 +1,6 @@
 // Manju video request format: https://manju.my/docs/#m-seedance-2-5
 const RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
-const RESOLUTIONS = ["480P", "720P", "768P", "1080P", "2K", "4K"];
+const RESOLUTIONS = ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"];
 const IMAGE_BYTES = 15 * 1024 * 1024;
 const FIRST_FRAME_FIELDS = ["first_frame", "first_frame_url", "firstFrame", "start_frame", "image"];
 const LAST_FRAME_FIELDS = ["last_frame", "last_frame_url", "lastFrame", "end_frame"];
@@ -42,6 +42,7 @@ export const meta = {
     resolution: {
       enum: RESOLUTIONS,
       enumLabels: {
+        "360P": { en: "360P", zh: "360P" },
         "480P": { en: "480P", zh: "480P" }, "720P": { en: "720P", zh: "720P" },
         "768P": { en: "768P", zh: "768P" }, "1080P": { en: "1080P", zh: "1080P" },
         "2K": { en: "2K", zh: "2K" }, "4K": { en: "4K", zh: "4K" },
@@ -53,7 +54,7 @@ export const meta = {
     input_audios: { type: "number", unit: "count", unitLabel: { en: "audio", zh: "段" }, description: { en: "Input audio unit price", zh: "输入音频单价" } },
     input_video_seconds: { type: "number", unit: "second", description: { en: "Input video unit price", zh: "输入视频单价" } },
   },
-  // These are pricing tiers, not a claim that the generation endpoint accepts all six.
+  // These are pricing tiers, not a claim that the generation endpoint accepts all seven.
   usageExamples: RESOLUTIONS.map((resolution) => ({
     label: resolution,
     facts: { count: 1, seconds: 5, resolution, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0 },

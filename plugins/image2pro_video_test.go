@@ -55,7 +55,7 @@ func TestImage2ProVideoPluginContract(t *testing.T) {
 	assert.Empty(t, plugin.Meta.ModelDiscovery.ModelTypes)
 	assert.Equal(t, "Video generation unit price", plugin.Meta.UsageSchema["count"].Description["en"])
 	assert.Equal(t, "second", plugin.Meta.UsageSchema["seconds"].Unit)
-	assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
+	assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
 	assert.Equal(t, "Input image unit price", plugin.Meta.UsageSchema["input_images"].Description["en"])
 	assert.Equal(t, "count", plugin.Meta.UsageSchema["input_audios"].Unit)
 	assert.Empty(t, plugin.Meta.UsageProfiles)

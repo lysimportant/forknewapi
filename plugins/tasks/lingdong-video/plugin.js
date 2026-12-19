@@ -30,7 +30,7 @@ export const meta = {
     en: "Lingdong unified video generation API",
     zh: "灵动统一视频生成接口",
   },
-  version: "1.0.1",
+  version: "1.0.2",
   author: { name: "lysimportant/forknewapi" },
   website: "https://www.lingdongapi.com/docs/api/",
   baseUrl: "https://www.lingdongapi.com",
@@ -77,8 +77,9 @@ export const meta = {
       description: { en: "Input video unit price", zh: "输入视频单价" },
     },
     resolution: {
-      enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+      enum: ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"],
       enumLabels: {
+        "360P": { en: "360P", zh: "360P" },
         "480P": { en: "480P", zh: "480P" },
         "720P": { en: "720P", zh: "720P" },
         "768P": { en: "768P", zh: "768P" },
@@ -90,6 +91,7 @@ export const meta = {
     },
   },
   usageExamples: [
+    { label: "360P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "360P" } },
     { label: "480P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "480P" } },
     { label: "720P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "720P" } },
     { label: "768P · 5s", facts: { count: 1, seconds: 5, input_images: 0, input_videos: 0, input_audios: 0, input_video_seconds: 0, resolution: "768P" } },
@@ -104,7 +106,7 @@ const MIN_SECONDS = 1;
 const MAX_SECONDS = 3600;
 /** 参考素材数量的安全上限，避免异常请求把计费事实放大到无意义的量级。 */
 const MAX_INPUT_MEDIA = 128;
-const RESOLUTIONS = ["480P", "720P", "768P", "1080P", "2K", "4K"];
+const RESOLUTIONS = ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"];
 
 /** 仅接收已确认的入口字段及平台别名，未知字段直接报错而不是静默丢弃。 */
 const REQUEST_FIELDS = new Set([
@@ -299,6 +301,7 @@ function parseSeconds(value, field) {
 
 function parseRatio(value, field) {
   const text = trimmed(value);
+  if (text.toLowerCase() === "adaptive") return "16:9";
   if (!/^[1-9][0-9]{0,3}:[1-9][0-9]{0,3}$/.test(text)) fail(field + " must be a ratio like 16:9");
   return text;
 }
@@ -357,10 +360,11 @@ function sizeResolution(size) {
   if (shortEdge >= 768) return "768p";
   if (shortEdge >= 640) return "720p";
   if (shortEdge >= 400) return "480p";
+  if (shortEdge >= 320) return "360p";
   return "";
 }
 
-/** 把上游清晰度写法归一到统一六档大写计费枚举；无法识别时返回空串（不写用量事实）。 */
+/** 把上游清晰度写法归一到统一七档大写计费枚举；无法识别时返回空串（不写用量事实）。 */
 function resolutionFact(value) {
   const text = trimmed(value).toUpperCase();
   if (RESOLUTIONS.indexOf(text) >= 0) return text;
@@ -370,6 +374,7 @@ function resolutionFact(value) {
   if (text === "768") return "768P";
   if (text === "720" || text === "HD") return "720P";
   if (text === "480" || text === "SD") return "480P";
+  if (text === "360") return "360P";
   return "";
 }
 
@@ -451,9 +456,16 @@ function normalizeRequest(request, model) {
     const metadataFields = Object.keys(metadata);
     for (let index = 0; index < metadataFields.length; index += 1) {
       const field = metadataFields[index];
-      if (field === "content" || field === "resolution" || field === "ratio" || field === "aspect_ratio" || field === "watermark")
+      if (field === "content" || field === "resolution" || field === "ratio" || field === "aspect_ratio" || field === "watermark" || field === "omni_reference_task_type")
         continue;
       fail("unsupported metadata field: " + field);
+    }
+    if (
+      metadata.omni_reference_task_type !== undefined &&
+      metadata.omni_reference_task_type !== null &&
+      metadata.omni_reference_task_type !== "reference"
+    ) {
+      fail("metadata.omni_reference_task_type=" + String(metadata.omni_reference_task_type) + " is not supported by Lingdong");
     }
     mergeMetadataScalar(source, metadata, "resolution");
     mergeMetadataScalar(source, metadata, "ratio");

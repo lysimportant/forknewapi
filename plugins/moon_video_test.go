@@ -462,7 +462,7 @@ func TestMoonLatestVideoContracts(t *testing.T) {
 		assert.Equal(t, "count", schema["count"].Unit)
 		assert.Equal(t, "number", schema["seconds"].Type)
 		assert.Equal(t, "second", schema["seconds"].Unit)
-		assert.Equal(t, []string{"480P", "720P", "768P", "1080P", "2K", "4K"}, schema["resolution"].Enum)
+		assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, schema["resolution"].Enum)
 	})
 	t.Run("Grok规范请求保留幂等且禁止提交重试", func(t *testing.T) {
 		for _, tc := range []struct {

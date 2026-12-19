@@ -17,8 +17,8 @@ var (
 		`u\(\s*(['"])video_input(['"])\s*\)\s*(==|!=)\s*(['"])(video|none)(['"])|` +
 			`(['"])(video|none)(['"])\s*(==|!=)\s*u\(\s*(['"])video_input(['"])\s*\)`,
 	)
-	legacyResCmpRightRE = regexp.MustCompile(`(u\(\s*(['"])resolution(['"])\s*\)\s*(?:==|!=)\s*)(['"])(480p|720p|768p|1080p|1088p|1440p|2k|4k|unspecified)(['"])`)
-	legacyResCmpLeftRE  = regexp.MustCompile(`(['"])(480p|720p|768p|1080p|1088p|1440p|2k|4k|unspecified)(['"])(\s*(?:==|!=)\s*u\(\s*(['"])resolution(['"])\s*\))`)
+	legacyResCmpRightRE = regexp.MustCompile(`(u\(\s*(['"])resolution(['"])\s*\)\s*(?:==|!=)\s*)(['"])(360p|480p|720p|768p|1080p|1088p|1440p|2k|4k|unspecified)(['"])`)
+	legacyResCmpLeftRE  = regexp.MustCompile(`(['"])(360p|480p|720p|768p|1080p|1088p|1440p|2k|4k|unspecified)(['"])(\s*(?:==|!=)\s*u\(\s*(['"])resolution(['"])\s*\))`)
 )
 
 // IsUnifiedVideoUsageSchema reports whether schema matches the 7-field unified video usage contract.
@@ -45,6 +45,8 @@ func IsUnifiedVideoUsageSchema(schema map[string]jsplugin.UsageFieldSchema) bool
 
 func normalizeLegacyResolutionLiteral(raw string) string {
 	switch strings.ToLower(raw) {
+	case "360p":
+		return "360P"
 	case "480p":
 		return "480P"
 	case "720p", "unspecified":

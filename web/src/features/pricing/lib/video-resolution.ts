@@ -120,7 +120,7 @@ export function getPrimaryVideoResolutions(
     const edge = resolutionShortEdge(value)
     return edge === 1080 || (edge === 720 && !has768)
   })
-  const selected = new Set([...new Set([...required, ...base])].slice(0, 6))
+  const selected = new Set([...new Set([...required, ...base])].slice(0, 7))
   return resolutions.filter((value) => selected.has(value))
 }
 
@@ -142,7 +142,7 @@ export function isVideoPricingModel(model: Partial<PricingModel>): boolean {
     model.supported_endpoint_types?.some((endpoint) =>
       /video/i.test(endpoint)
     ) ||
-    /^(grok.*video|sora|veo|kling|jimeng|vidu|hailuo|minimax(?:-hailuo|[-_]h3)|[tis]2v-01|wan[\d.-]|doubao-seedance|seedance)/i.test(
+    /^(grok.*video|sora|veo|gemini-omni|kling|jimeng|vidu|hailuo|minimax(?:-hailuo|[-_]h3)|[tis]2v-01|wan[\d.-]|doubao-seedance|seedance)/i.test(
       model.model_name ?? ''
     )
   )

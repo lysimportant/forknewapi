@@ -17,7 +17,7 @@ const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
 const MAX_TOTAL_UPLOAD_BYTES = 200 * 1024 * 1024;
 const MAX_INPUT_MEDIA = 128;
 const MAX_SECONDS = 3600; // pluginkit.MaxUsageSeconds
-const BILLING_RESOLUTIONS = ["480P", "720P", "768P", "1080P", "2K", "4K"];
+const BILLING_RESOLUTIONS = ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"];
 
 const MODEL_SPECS = {
   "grok-imagine-video-1.5": {
@@ -255,6 +255,7 @@ function billingResolution(raw) {
   const key = typeof raw === "string" ? raw.trim().toLowerCase() : "";
   switch (key) {
     case "360p":
+      return "360P";
     case "480p":
       return "480P";
     case "720p":
@@ -309,6 +310,7 @@ export const meta = {
     resolution: {
       enum: BILLING_RESOLUTIONS,
       enumLabels: {
+        "360P": {en: "360P", zh: "360P"},
         "480P": {en: "480P", zh: "480P"},
         "720P": {en: "720P", zh: "720P"},
         "768P": {en: "768P", zh: "768P"},
@@ -343,6 +345,7 @@ export const meta = {
     },
   },
   usageExamples: [
+    {label: "360P · 5s", facts: {count: 1, seconds: 5, resolution: "360P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0}},
     {label: "480P · 5s", facts: {count: 1, seconds: 5, resolution: "480P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0}},
     {label: "720P · 5s", facts: {count: 1, seconds: 5, resolution: "720P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0}},
     {label: "768P · 5s", facts: {count: 1, seconds: 5, resolution: "768P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0}},
@@ -420,6 +423,8 @@ function deriveResolutionFromSize(rawSize, spec) {
   if (shortEdge >= 1000 && spec.resolutions.includes("1080p")) return "1080p";
   if (shortEdge >= 750 && spec.resolutions.includes("768p")) return "768p";
   if (shortEdge >= 700 && spec.resolutions.includes("720p")) return "720p";
+  if (shortEdge >= 400 && spec.resolutions.includes("480p")) return "480p";
+  if (shortEdge >= 320 && spec.resolutions.includes("360p")) return "360p";
   return spec.defaultResolution;
 }
 

@@ -28,8 +28,9 @@ export const meta = {
       description: { en: "Video generation unit price", zh: "视频生成单价" },
     },
     resolution: {
-      enum: ["480P", "720P", "768P", "1080P", "2K", "4K"],
+      enum: ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"],
       enumLabels: {
+        "360P": { en: "360P", zh: "360P" },
         "480P": { en: "480P", zh: "480P" },
         "720P": { en: "720P", zh: "720P" },
         "768P": { en: "768P", zh: "768P" },
@@ -64,6 +65,7 @@ export const meta = {
     },
   },
   usageExamples: [
+    { label: "360P · 6s", facts: { count: 1, seconds: 6, resolution: "360P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
     { label: "768P · 6s", facts: { count: 1, seconds: 6, resolution: "768P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
     { label: "1080P · 6s", facts: { count: 1, seconds: 6, resolution: "1080P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
     { label: "2K · 6s", facts: { count: 1, seconds: 6, resolution: "2K", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
@@ -300,7 +302,7 @@ function resolutionFact(req, model) {
     if (!meta.usageSchema.resolution.enum.includes(value)) {
       const dimensions = /^(\d{1,4})X(\d{1,4})$/.exec(value);
       const shortSide = dimensions ? Math.min(Number(dimensions[1]), Number(dimensions[2])) : 0;
-      actual = { 480: "480P", 720: "720P", 768: "768P", 1080: "1080P", 1440: "2K", 2160: "4K" }[shortSide];
+      actual = { 360: "360P", 480: "480P", 720: "720P", 768: "768P", 1080: "1080P", 1440: "2K", 2160: "4K" }[shortSide];
     }
     if (!actual) throw new Error("invalid " + key);
     if (!expected) expected = actual;

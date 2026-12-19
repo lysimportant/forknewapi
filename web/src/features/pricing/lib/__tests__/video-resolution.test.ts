@@ -155,6 +155,16 @@ describe('供应商原生清晰度展示', () => {
         output_modalities: ['video'],
       })
     ).toBe(true)
+    expect(isVideoPricingModel({ model_name: 'gemini-omni-1.2-flash' })).toBe(
+      true
+    )
+    expect(
+      getPrimaryVideoResolutions({
+        resolution: {
+          enum: ['360P', '480P', '720P', '768P', '1080P', '2K', '4K'],
+        },
+      })
+    ).toEqual(['360P', '480P', '720P', '768P', '1080P', '2K', '4K'])
     expect(isVideoPricingModel({ model_name: 'MiniMax-H3' })).toBe(true)
     expect(isVideoPricingModel({ model_name: 'MiniMax-Hailuo-2.3' })).toBe(true)
     expect(isVideoPricingModel({ model_name: 'T2V-01' })).toBe(true)
