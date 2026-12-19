@@ -682,6 +682,10 @@ func canvasInputMediaProfile(name string, profile canvasProfile, candidates []ca
 			// 灵动统一视频接口接收 metadata.content 形状的参考素材；站点模型目录公开上限最高为
 			// 30 图 / 10 视频 / 10 音频，具体仍由上游按模型校验。
 			input = canvasVideoInputProfile{adapter: "seedance-video", images: 30, videos: 10, audios: 10, total: 50}
+		} else if candidate.Plugin.Meta.Key == "xiaoxiao-video" {
+			// 笑笑中转统一视频接口接收 metadata.content 形状的参考素材；站点公开上限最高为
+			// 50 图 / 10 视频 / 10 音频（合计 70），具体仍由上游按模型校验。
+			input = canvasVideoInputProfile{adapter: "seedance-video", images: 50, videos: 10, audios: 10, total: 70}
 		} else if name == "MiniMax-H3" {
 			if candidate.Plugin.Meta.Key != "hailuo" || !slices.Contains([]string{"MiniMax-H3", "h3"}, candidate.UpstreamModel) {
 				return canvasVideoInputProfile{}, false
