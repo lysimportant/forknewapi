@@ -13,12 +13,18 @@ func BuildTaskPluginView(task *model.Task) (dto.TaskView, error) {
 	if createdAt == 0 {
 		createdAt = task.SubmitTime
 	}
+	failReason := task.FailReason
+	if task.Status == model.TaskStatusFailure {
+		failReason = ResolveTaskFailReason(task.FailReason, task.Data)
+	} else if task.Status != model.TaskStatusSuccess && failReason != "" {
+		failReason = SanitizePublicErrorText(failReason)
+	}
 	view := dto.TaskView{
 		TaskID:     task.TaskID,
 		Platform:   string(task.Platform),
 		Status:     string(task.Status),
 		Progress:   task.Progress,
-		FailReason: task.FailReason,
+		FailReason: failReason,
 		CreatedAt:  createdAt,
 		UpdatedAt:  task.UpdatedAt,
 		FinishedAt: task.FinishTime,

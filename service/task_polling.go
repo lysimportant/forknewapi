@@ -425,7 +425,16 @@ func pollTaskBatch(ctx context.Context, adaptor BatchTaskPollingAdaptor, channel
 			task.PrivateData.PluginState = responseItem.TaskInfo.PluginState
 		}
 		task.Status = lo.If(parsedStatus != "", parsedStatus).Else(task.Status)
-		task.FailReason = lo.If(responseItem.TaskInfo.Reason != "", responseItem.TaskInfo.Reason).Else(task.FailReason)
+		candidateReason := lo.If(responseItem.TaskInfo.Reason != "", responseItem.TaskInfo.Reason).Else(task.FailReason)
+		var itemDataBytes []byte
+		if responseItem.Data != nil {
+			if encoded, marshalErr := common.Marshal(responseItem.Data); marshalErr == nil {
+				itemDataBytes = encoded
+			}
+		} else {
+			itemDataBytes = task.Data
+		}
+		task.FailReason = ResolveTaskFailReason(candidateReason, itemDataBytes)
 		task.SubmitTime = lo.If(responseItem.SubmitTime != 0, responseItem.SubmitTime).Else(task.SubmitTime)
 		task.StartTime = lo.If(responseItem.StartTime != 0, responseItem.StartTime).Else(task.StartTime)
 		task.FinishTime = lo.If(responseItem.FinishTime != 0, responseItem.FinishTime).Else(task.FinishTime)
@@ -684,7 +693,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		if task.FinishTime == 0 {
 			task.FinishTime = now
 		}
-		task.FailReason = taskResult.Reason
+		task.FailReason = ResolveTaskFailReason(taskResult.Reason, responseBody)
 		logger.LogInfo(ctx, common.LogText("Task %s failed: %s", task.TaskID, task.FailReason))
 		taskResult.Progress = taskcommon.ProgressComplete
 		shouldFinalizeBilling = true
@@ -725,6 +734,16 @@ func finalizeTerminalTask(ctx context.Context, adaptor TaskPollingAdaptor, task 
 	billingSettled := settleTaskBillingOnComplete(ctx, adaptor, task, taskResult)
 	if task.Status == model.TaskStatusSuccess {
 		backfillTaskConsumeLogGeneratedMedia(ctx, task)
+	}
+	if task.Status == model.TaskStatusFailure {
+		task.FailReason = ResolveTaskFailReason(task.FailReason, task.Data)
+		if task.FailReason != "" && task.PrivateData.Execution != nil {
+			if requestID := strings.TrimSpace(task.PrivateData.Execution.RequestID); requestID != "" {
+				if err := model.UpdateConsumeLogFailReason(task.UserId, requestID, task.FailReason); err != nil {
+					logger.LogWarn(ctx, common.LogText("failed to backfill fail_reason on consume log (task=%s): %s", task.TaskID, err.Error()))
+				}
+			}
+		}
 	}
 	if task.Status == model.TaskStatusFailure && !billingSettled && (task.Quota != 0 || common.CanvasBridgeEnabled()) {
 		RefundTaskQuota(ctx, task, task.FailReason)

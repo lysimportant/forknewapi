@@ -772,11 +772,13 @@ function progressValue(value) {
 
 function sanitizeReason(value, ctx) {
   let reason = typeof value === "string" ? value.trim() : "";
-  if (!reason) reason = "Video generation failed";
   const apiKey = trimmed(ctx && ctx.apiKey);
   if (apiKey) reason = reason.split(apiKey).join("[redacted]");
+  reason = reason.replace(/https?:\/\/[^\s"'<>)\]}，。；！？、]+/gi, " ");
   reason = reason.replace(/Bearer\s+\S+/gi, "[redacted]");
   reason = reason.replace(/\bsk-[A-Za-z0-9_-]{4,}/g, "[redacted]");
+  reason = reason.replace(/\s{2,}/g, " ").replace(/^[\s:：,;；，、\-—]+|[\s:：,;；，、\-—]+$/g, "").trim();
+  if (!reason) reason = "Video generation failed";
   return reason.slice(0, 500);
 }
 

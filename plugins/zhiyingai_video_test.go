@@ -529,6 +529,39 @@ func TestZhiyingVideo(t *testing.T) {
 		assert.Equal(t, "FAILURE", failed["status"])
 		assert.NotEmpty(t, failed["reason"])
 
+		detailedFail := zhiyingCall(t, plugin, "parseTaskResult", ctx, map[string]any{
+			"status": "failed",
+			"error": map[string]any{
+				"code":    "output_policy_rejected",
+				"message": "生成结果未通过内容审核 https://internal.example.com/detail?x=1，请调整提示词后重试",
+			},
+		})
+		assert.Equal(t, "FAILURE", detailedFail["status"])
+		assert.Equal(t, "生成结果未通过内容审核，请调整提示词后重试", detailedFail["reason"])
+		assert.NotContains(t, detailedFail["reason"], "https://")
+
+		_, submitErr := plugin.Engine.Call(t.Context(), "parseSubmitResponse", ctx, map[string]any{
+			"statusCode": 400,
+			"body": map[string]any{
+				"error": map[string]any{"message": "参考视频格式不支持 http://docs.example.com/spec"},
+			},
+		})
+		require.Error(t, submitErr)
+		assert.Contains(t, submitErr.Error(), "参考视频格式不支持")
+		assert.NotContains(t, submitErr.Error(), "http://")
+
+		rendered, renderErr := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "render"}, ctx, map[string]any{
+			"status":      "FAILURE",
+			"fail_reason": "生成结果未通过内容审核 https://secret.example.com/a",
+		})
+		require.NoError(t, renderErr)
+		var renderedMap map[string]any
+		require.NoError(t, common.UnmarshalJsonStr(mustJSON(t, rendered), &renderedMap))
+		renderedErr, ok := renderedMap["error"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "生成结果未通过内容审核", renderedErr["message"])
+		assert.NotContains(t, renderedErr["message"], "https://")
+
 		delivered := map[string]any{"status": "succeeded", "result_url": resultURL, "duration": 12, "resolution": "1080p"}
 		result := zhiyingCall(t, plugin, "parseTaskResult", ctx, delivered)
 		require.Equal(t, "SUCCESS", result["status"])

@@ -347,6 +347,7 @@ export interface LogOtherData {
   task_id?: string
   result_discarded?: boolean
   generated_media?: GeneratedMediaItem[]
+  fail_reason?: string
   billing_source?: string
   group?: string
   stream_status?: {

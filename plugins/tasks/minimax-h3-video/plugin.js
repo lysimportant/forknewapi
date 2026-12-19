@@ -407,7 +407,21 @@ export function parseTaskResult(_ctx, body) {
   const status = body.error ? "FAILURE" : statuses[body.status];
   if (!status) return { status: "UNKNOWN", reason: "unrecognized video status" };
   const result = { status };
-  if (status === "FAILURE") result.reason = "upstream video generation failed";
+  if (status === "FAILURE") {
+    const raw =
+      (body.error && (typeof body.error === "string" ? body.error : body.error.message || body.error.code)) ||
+      body.fail_reason ||
+      body.message ||
+      body.reason ||
+      "";
+    const cleaned = String(raw)
+      .replace(/https?:\/\/[^\s"'<>)\]}，。；！？、]+/gi, " ")
+      .replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
+      .replace(/\bsk-[A-Za-z0-9_-]{4,}/g, "[redacted]")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+    result.reason = cleaned || "upstream video generation failed";
+  }
   if (status === "SUCCESS") result.progress = "100%";
   else if (typeof body.progress === "number" && Number.isFinite(body.progress) && body.progress >= 0 && body.progress < 100)
     result.progress = body.progress + "%";
@@ -505,7 +519,13 @@ export const protocols = {
       const state = { status, progress: task.progress || "" };
       if (status === "SUCCESS")
         return { events: previousState && previousState.status === status ? [] : [{ type: "output", data: videoOutput(ctx) }], state, done: true };
-      if (status === "FAILURE") return { events: [{ type: "error", code: "video_generation_failed", message: "Video generation failed" }], state, done: true };
+      if (status === "FAILURE") {
+        const cleaned = String((task && task.fail_reason) || "")
+          .replace(/https?:\/\/[^\s"'<>)\]}，。；！？、]+/gi, " ")
+          .replace(/\s{2,}/g, " ")
+          .trim();
+        return { events: [{ type: "error", code: "video_generation_failed", message: cleaned || "Video generation failed" }], state, done: true };
+      }
       return {
         events:
           previousState && previousState.status === status && previousState.progress === state.progress

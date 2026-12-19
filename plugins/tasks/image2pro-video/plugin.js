@@ -540,9 +540,12 @@ function normalizeRequest(request, model, publicTaskId) {
 }
 
 function sanitizeReason(value, apiKey) {
-  let reason = trimmed(value) || "upstream video generation failed";
+  let reason = trimmed(value);
   if (apiKey) reason = reason.split(String(apiKey)).join("[redacted]");
-  return reason.replace(/Bearer\s+\S+|\bsk-[A-Za-z0-9_-]+/gi, "[redacted]");
+  reason = reason.replace(/https?:\/\/[^\s"'<>)\]}，。；！？、]+/gi, " ");
+  reason = reason.replace(/Bearer\s+\S+|\bsk-[A-Za-z0-9_-]+/gi, "[redacted]");
+  reason = reason.replace(/\s{2,}/g, " ").replace(/^[\s:：,;；，、\-—]+|[\s:：,;；，、\-—]+$/g, "").trim();
+  return reason || "upstream video generation failed";
 }
 
 function taskId(value, ctx) {
@@ -743,7 +746,12 @@ export const protocols = {
       const model = properties.upstream_model_name || (task.data && task.data.model) || properties.origin_model_name;
       const duration = completedDuration(task.data, model);
       if (duration !== undefined) output.duration = duration;
-      if (task.status === "FAILURE") output.error = { code: "video_generation_failed", message: "Video generation failed" };
+      if (task.status === "FAILURE") {
+        output.error = {
+          code: "video_generation_failed",
+          message: sanitizeReason(task.fail_reason || (task.data && (task.data.fail_reason || task.data.message || (task.data.error && task.data.error.message))), ""),
+        };
+      }
       return output;
     },
   },

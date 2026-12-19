@@ -453,6 +453,41 @@ func UpdateConsumeLogGeneratedMedia(userId int, requestId string, media any) err
 	return LOG_DB.Model(&Log{}).Where("id = ?", log.Id).Update("other", string(encoded)).Error
 }
 
+// UpdateConsumeLogFailReason backfills a sanitized fail_reason onto the
+// consume log created for an asynchronous task when the task fails.
+func UpdateConsumeLogFailReason(userId int, requestId string, failReason string) error {
+	trimmedReqID := strings.TrimSpace(requestId)
+	trimmedReason := strings.TrimSpace(failReason)
+	if userId <= 0 || trimmedReqID == "" || trimmedReason == "" || LOG_DB == nil || common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return nil
+	}
+	var log Log
+	err := LOG_DB.Where("user_id = ? AND request_id = ? AND type = ?", userId, trimmedReqID, LogTypeConsume).
+		Order("id desc").
+		First(&log).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		return err
+	}
+	var otherMap map[string]any
+	if strings.TrimSpace(log.Other) != "" {
+		if unmarshalErr := common.Unmarshal([]byte(log.Other), &otherMap); unmarshalErr != nil {
+			otherMap = nil
+		}
+	}
+	if otherMap == nil {
+		otherMap = make(map[string]any)
+	}
+	otherMap["fail_reason"] = trimmedReason
+	encoded, err := common.Marshal(otherMap)
+	if err != nil {
+		return err
+	}
+	return LOG_DB.Model(&Log{}).Where("id = ?", log.Id).Update("other", string(encoded)).Error
+}
+
 type RecordTaskBillingLogParams struct {
 	UserId    int
 	LogType   int

@@ -135,3 +135,18 @@ func TestTaskLogDTOKeepsFailureReasonAndDoesNotMarkPluginTaskLegacy(t *testing.T
 	assert.Empty(t, pluginView.ResultURL)
 	assert.Empty(t, pluginView.FailReason)
 }
+
+func TestTaskLogDTOEnrichesGenericFailureAndStripsURLs(t *testing.T) {
+	task := &model.Task{
+		TaskID:     "task_failed_generic_reason",
+		Platform:   "zhiyingai-video",
+		Action:     constant.TaskActionTextToVideo,
+		Status:     model.TaskStatusFailure,
+		FailReason: "Upstream video generation failed",
+		Data:       []byte(`{"status":"failed","error":{"code":"output_policy_rejected","message":"生成结果未通过内容审核 https://internal.example.com/detail?x=1，请调整提示词后重试"}}`),
+	}
+	view := tasksToDto([]*model.Task{task}, false, common.RoleCommonUser)[0]
+	assert.Equal(t, "生成结果未通过内容审核，请调整提示词后重试", view.FailReason)
+	assert.NotContains(t, view.FailReason, "https://")
+	assert.NotContains(t, view.FailReason, "internal.example.com")
+}

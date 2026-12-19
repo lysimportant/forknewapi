@@ -851,6 +851,35 @@ export function DetailsDialog(props: DetailsDialogProps) {
         </DetailSection>
       )}
 
+      {/* Backfilled task failure reason on consume logs */}
+      {!isRefund && other?.fail_reason && (
+        <DetailSection
+          icon={<AlertTriangle className='size-3.5' aria-hidden='true' />}
+          label={t('Fail Reason')}
+          variant='danger'
+        >
+          <div className='flex items-start justify-between gap-2'>
+            <p className='min-w-0 text-xs leading-relaxed break-all whitespace-pre-wrap sm:wrap-break-word'>
+              {translateServerText(t, other.fail_reason)}
+            </p>
+            <Button
+              variant='ghost'
+              size='sm'
+              className='h-5 w-5 shrink-0 p-0'
+              onClick={() => copyToClipboard(other.fail_reason ?? '')}
+              title={t('Copy to clipboard')}
+              aria-label={t('Copy to clipboard')}
+            >
+              {copiedText === other.fail_reason ? (
+                <Check className='size-3 text-green-600' />
+              ) : (
+                <Copy className='size-3' />
+              )}
+            </Button>
+          </div>
+        </DetailSection>
+      )}
+
       {/* Violation fee info */}
       {isViolation && other && (
         <DetailSection

@@ -807,7 +807,9 @@ function sanitizeReason(value, ctx) {
   if (text) {
     const apiKey = trimmed(ctx && ctx.apiKey);
     if (apiKey) text = text.split(apiKey).join("[redacted]");
+    text = text.replace(/https?:\/\/[^\s"'<>)\]}，。；！？、]+/gi, " ");
     text = text.replace(/Bearer\s+\S+/gi, "Bearer [redacted]").replace(/\bsk-[A-Za-z0-9_-]+/g, "sk-[redacted]");
+    text = text.replace(/\s{2,}/g, " ").replace(/^[\s:：,;；，、\-—]+|[\s:：,;；，、\-—]+$/g, "").trim();
   }
   if (text.length > 500) text = text.slice(0, 500);
   return text || "Video generation failed";

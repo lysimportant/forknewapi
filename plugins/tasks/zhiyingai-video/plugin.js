@@ -373,10 +373,33 @@ function resultURL(body) {
   return typeof body.result_url === "string" && body.result_url.length <= 8192 && HTTPS_URL.test(body.result_url) ? body.result_url : "";
 }
 
+function stripPublicURLsAndSecrets(value) {
+  let text = typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : "";
+  if (!text) return "";
+  text = text.replace(/https?:\/\/[^\s"'<>)\]}，。；！？、]+/gi, " ");
+  text = text.replace(/Bearer\s+\S+/gi, "Bearer [redacted]").replace(/\bsk-[A-Za-z0-9_-]{4,}/g, "[redacted]");
+  text = text.replace(/\(\s*\)|\[\s*\]|（\s*）/g, "").replace(/\s{2,}/g, " ").replace(/\s+([,.;:!?，。；！？、])/g, "$1").replace(/^[\s:：,;；，、\-—]+|[\s:：,;；，、\-—]+$/g, "").trim();
+  return text.slice(0, 400);
+}
+
+function extractUpstreamError(body, fallback) {
+  if (isObject(body)) {
+    const err = body.error;
+    const raw = isObject(err)
+      ? err.message || err.msg || err.detail || err.code
+      : typeof err === "string"
+        ? err
+        : body.fail_reason || body.failReason || body.error_message || body.reason || body.message || body.msg;
+    const cleaned = stripPublicURLsAndSecrets(raw);
+    if (cleaned) return cleaned;
+  }
+  return fallback;
+}
+
 export function parseTaskResult(_ctx, body) {
   if (!isObject(body) || (body.object !== undefined && body.object !== "video")) return { status: "UNKNOWN" };
-  if (body.status === "failed") return { status: "FAILURE", reason: "Upstream video generation failed" };
-  if (body.status === "canceled") return { status: "FAILURE", reason: "Upstream video generation was canceled" };
+  if (body.status === "failed") return { status: "FAILURE", reason: extractUpstreamError(body, "Upstream video generation failed") };
+  if (body.status === "canceled") return { status: "FAILURE", reason: extractUpstreamError(body, "Upstream video generation was canceled") };
   if (body.delivery_status === "retrieving" || body.delivery_status === "delayed") return { status: "IN_PROGRESS" };
   switch (body.status) {
     case "created":
@@ -396,7 +419,7 @@ export function parseTaskResult(_ctx, body) {
 export function parseSubmitResponse(ctx, response) {
   const body = response && response.body;
   if (!response || !Number.isInteger(response.statusCode) || response.statusCode < 200 || response.statusCode >= 300 || !isObject(body) || body.error)
-    throw new Error("upstream rejected video creation");
+    throw new Error(extractUpstreamError(body, "upstream rejected video creation"));
   if (typeof body.id !== "string" || !TASK_ID.test(body.id) || (body.object !== undefined && body.object !== "video"))
     throw new Error("upstream video creation response did not return a valid task ID");
   const parsed = { taskId: body.id };
@@ -499,7 +522,12 @@ export const protocols = {
     render: function (_ctx, task) {
       const output = { object: "video" };
       if (Number.isInteger(task.data?.duration) && task.data.duration > 0 && task.data.duration <= HOST_MAX_TASK_DURATION_SECONDS) output.seconds = String(task.data.duration);
-      if (task.status === "FAILURE") output.error = { code: "video_generation_failed", message: "Upstream video generation did not complete" };
+      if (task.status === "FAILURE") {
+        output.error = {
+          code: "video_generation_failed",
+          message: stripPublicURLsAndSecrets(task.fail_reason) || extractUpstreamError(task.data, "Upstream video generation did not complete"),
+        };
+      }
       return output;
     },
   },

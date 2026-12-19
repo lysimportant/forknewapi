@@ -958,7 +958,15 @@ export const protocols = {
       const statuses = { NOT_START: "queued", SUBMITTED: "queued", QUEUED: "queued", IN_PROGRESS: "in_progress", SUCCESS: "completed", FAILURE: "failed" };
       const output = { id: task.task_id, object: "video", model: (task.properties || {}).origin_model_name || "", status: statuses[task.status] || "unknown" };
       if (task.status === "SUCCESS" && isHTTPURL((task.data || {}).url)) output.url = task.data.url;
-      if (task.status === "FAILURE") output.error = { code: "video_generation_failed", message: "GlobalStore video generation failed" };
+      if (task.status === "FAILURE") {
+        const rawReason = String(task.fail_reason || (task.data && (task.data.fail_reason || task.data.message || (task.data.error && task.data.error.message))) || "")
+          .replace(/https?:\/\/[^\s"'<>)\]}，。；！？、]+/gi, " ")
+          .replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
+          .replace(/\bsk-[A-Za-z0-9_-]{4,}/g, "[redacted]")
+          .replace(/\s{2,}/g, " ")
+          .trim();
+        output.error = { code: "video_generation_failed", message: rawReason || "GlobalStore video generation failed" };
+      }
       return output;
     },
   },

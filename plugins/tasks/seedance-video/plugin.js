@@ -392,7 +392,9 @@ export function parseTaskResult(ctx, body) {
       [body.error_code, body.error_detail].filter((value) => typeof value === "string" || typeof value === "number").join(": ") ||
       "upstream video generation failed";
     if (ctx && ctx.apiKey) reason = reason.split(ctx.apiKey).join("[redacted]");
-    reason = reason.replace(/Bearer\s+\S+|\bsk-[A-Za-z0-9_-]+/gi, "[redacted]");
+    reason = reason.replace(/https?:\/\/[^\s"'<>)\]}，。；！？、]+/gi, " ");
+    reason = reason.replace(/Bearer\s+\S+|\bsk-[A-Za-z0-9_-]+/gi, "[redacted]").replace(/\s{2,}/g, " ").trim();
+    if (!reason) reason = "upstream video generation failed";
     return { status: "FAILURE", reason };
   }
   return { status: "UNKNOWN", reason: "unrecognized upstream video task status" };

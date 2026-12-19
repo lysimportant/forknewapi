@@ -894,19 +894,20 @@ function progressPercent(body, status) {
 }
 
 function failureMessage(body) {
-  if (isObject(body.error) && typeof body.error.message === "string" && body.error.message.trim()) {
-    return body.error.message.trim().slice(0, 600);
-  }
-  if (typeof body.fail_reason === "string" && body.fail_reason.trim()) {
-    return body.fail_reason.trim().slice(0, 600);
-  }
-  if (typeof body.error === "string" && body.error.trim()) {
-    return body.error.trim().slice(0, 600);
-  }
-  if (typeof body.message === "string" && body.message.trim()) {
-    return body.message.trim().slice(0, 600);
-  }
-  return "Video generation failed";
+  const raw =
+    (isObject(body.error) && typeof body.error.message === "string" && body.error.message) ||
+    (typeof body.fail_reason === "string" && body.fail_reason) ||
+    (typeof body.error === "string" && body.error) ||
+    (typeof body.message === "string" && body.message) ||
+    "";
+  const cleaned = raw
+    .replace(/https?:\/\/[^\s"'<>)\]}，。；！？、]+/gi, " ")
+    .replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
+    .replace(/\bsk-[A-Za-z0-9_-]{4,}/g, "[redacted]")
+    .replace(/\s{2,}/g, " ")
+    .replace(/^[\s:：,;；，、\-—]+|[\s:：,;；，、\-—]+$/g, "")
+    .trim();
+  return cleaned ? cleaned.slice(0, 600) : "Video generation failed";
 }
 
 function hasMedia(v) {
@@ -1127,7 +1128,7 @@ export const protocols = {
       if (task.status === "FAILURE") {
         result.error = {
           code: "video_generation_failed",
-          message: task.fail_reason || failureMessage(data),
+          message: failureMessage({ fail_reason: task.fail_reason, error: data.error, message: data.message }),
         };
       }
       return result;

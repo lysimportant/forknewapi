@@ -850,7 +850,7 @@ func executeTaskSubmissionWith(
 			task.FinishTime = time.Now().Unix()
 		}
 		if immediate.Status == model.TaskStatusFailure {
-			task.FailReason = immediate.Reason
+			task.FailReason = service.ResolveTaskFailReason(immediate.Reason, result.TaskData)
 		}
 		if immediate.Url != "" {
 			task.PrivateData.ResultURL = immediate.Url
@@ -972,7 +972,7 @@ func markPendingSubmissionRejected(task *model.Task, taskErr *taskdto.TaskError,
 	task.FinishTime = time.Now().Unix()
 	task.FailReason = stage
 	if taskErr != nil {
-		task.FailReason = taskErr.Code + ": " + taskErr.Message
+		task.FailReason = service.SanitizePublicErrorText(taskErr.Code + ": " + taskErr.Message)
 	}
 	task.Quota = 0
 	task.PrivateData.Submission.Status = model.TaskSubmissionFailed

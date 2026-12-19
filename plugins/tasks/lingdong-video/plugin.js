@@ -636,7 +636,9 @@ function sanitizeReason(value, ctx) {
   if (text) {
     const apiKey = trimmed(ctx && ctx.apiKey);
     if (apiKey) text = text.split(apiKey).join("[redacted]");
+    text = text.replace(/https?:\/\/[^\s"'<>)\]}，。；！？、]+/gi, " ");
     text = text.replace(/Bearer\s+\S+/gi, "Bearer [redacted]").replace(/sk-[A-Za-z0-9_-]+/g, "sk-[redacted]");
+    text = text.replace(/\s{2,}/g, " ").replace(/^[\s:：,;；，、\-—]+|[\s:：,;；，、\-—]+$/g, "").trim();
   }
   if (text.length > 500) text = text.slice(0, 500);
   return text || "Video generation failed";
@@ -824,7 +826,12 @@ export const protocols = {
         model: (task && task.properties && task.properties.origin_model_name) || meta.key,
         status: status,
       };
-      if (status === "failed") output.error = { code: "video_generation_failed", message: "Video generation failed" };
+      if (status === "failed") {
+        output.error = {
+          code: "video_generation_failed",
+          message: sanitizeReason((task && task.fail_reason) || (isObject(task && task.data) && failureReason(task.data, {})), {}),
+        };
+      }
       return output;
     },
   },
