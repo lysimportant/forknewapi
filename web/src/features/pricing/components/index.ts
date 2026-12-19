@@ -29,4 +29,4 @@ export {
   ModelDetailsDrawer,
 } from './model-details'
 export { PricingTable } from './pricing-table'
-export { ManjuCanvasLeftBanner, ManjuCanvasRightBanner } from './manju-canvas-banners'
+export { ManjuCanvasBanner } from './manju-canvas-banners'

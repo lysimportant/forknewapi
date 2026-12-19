@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -273,6 +274,10 @@ func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.T
 	clientHeaders := map[string]string{}
 	if len(descriptor.ContentPath) == 0 {
 		clientHeaders = taskArtifactClientHeaders(c.Request.Header)
+		if req.Header.Get("Accept-Encoding") == "" {
+			// Avoid implicit gzip negotiation that can strip Content-Length or break byte-range seeks.
+			req.Header.Set("Accept-Encoding", "identity")
+		}
 	}
 	for name, value := range clientHeaders {
 		req.Header.Set(name, value)
@@ -337,6 +342,9 @@ func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.T
 		for name, value := range clientHeaders {
 			externalReq.Header.Set(name, value)
 		}
+		if len(descriptor.ContentPath) == 0 && externalReq.Header.Get("Accept-Encoding") == "" {
+			externalReq.Header.Set("Accept-Encoding", "identity")
+		}
 		externalClient = taskMediaRedirectClient(externalClient, proxy, c, clientHeaders, true, nil, redirectHops, nil)
 		externalWithoutBodyTimeout := *externalClient
 		externalWithoutBodyTimeout.Timeout = 0
@@ -359,7 +367,7 @@ func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.T
 		if c.Request.Method == http.MethodHead || resp.StatusCode == http.StatusNotModified {
 			return nil
 		}
-		if _, err := io.Copy(c.Writer, resp.Body); err != nil {
+		if err := streamTaskMediaBody(c.Request.Context(), c.Writer, resp.Body); err != nil {
 			logger.LogError(c.Request.Context(), common.LogText("Failed to stream task media: %v", err))
 		}
 		return nil
@@ -729,11 +737,65 @@ func copyTaskMediaResponseHeaders(destination, source http.Header) {
 	}
 }
 
+const (
+	taskMediaSandboxCSP      = "sandbox; default-src 'none'"
+	taskMediaSafePlaybackCSP = "default-src 'none'; media-src 'self'; img-src 'self'; style-src 'unsafe-inline'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+)
+
+func isSafeInlineTaskMediaType(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(strings.TrimSpace(contentType))
+	if err != nil {
+		return false
+	}
+	mediaType = strings.ToLower(mediaType)
+	if strings.HasPrefix(mediaType, "video/") || strings.HasPrefix(mediaType, "audio/") {
+		return true
+	}
+	switch mediaType {
+	case "image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif", "image/avif", "image/bmp", "image/x-icon", "image/vnd.microsoft.icon":
+		return true
+	default:
+		return false
+	}
+}
+
 func setTaskMediaResponseSecurityHeaders(header http.Header) {
 	header.Set("Cache-Control", "private, no-store")
-	header.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	header.Set("X-Accel-Buffering", "no")
+	if isSafeInlineTaskMediaType(header.Get("Content-Type")) {
+		// Native browser MediaDocument/ImageDocument playback needs media-src/img-src 'self'
+		// without sandbox; scripts, plugins, forms, and sniffing remain disabled.
+		header.Set("Content-Security-Policy", taskMediaSafePlaybackCSP)
+	} else {
+		header.Set("Content-Security-Policy", taskMediaSandboxCSP)
+	}
 	header.Set("Referrer-Policy", "no-referrer")
 	header.Set("X-Content-Type-Options", "nosniff")
+}
+
+// streamTaskMediaBody forwards upstream media in 64KB chunks and flushes after
+// each write so browsers receive initial frames and range slices immediately.
+// Client cancellations (e.g. range probing) stop quietly without error logging.
+func streamTaskMediaBody(ctx context.Context, dst gin.ResponseWriter, src io.Reader) error {
+	buf := make([]byte, 64*1024)
+	for {
+		n, readErr := src.Read(buf)
+		if n > 0 {
+			if _, writeErr := dst.Write(buf[:n]); writeErr != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
+				return writeErr
+			}
+			dst.Flush()
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) || ctx.Err() != nil {
+				return nil
+			}
+			return readErr
+		}
+	}
 }
 
 func writeTaskMediaProxyError(c *gin.Context, err error) {

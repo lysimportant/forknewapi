@@ -267,9 +267,10 @@ describe.each(['card', 'table'])('%s Seedance visibility', (view) => {
       await renderPricing(catalog(status), view)
       expect(screen.queryByText(seedanceName)).toBeNull()
       expect(screen.getByText('normal-model')).toBeVisible()
+      const main = screen.getByRole('main')
       expect(
-        screen.getByText('This site currently has 1 models enabled')
-      ).toBeVisible()
+        within(main).getByText('model').previousElementSibling
+      ).toHaveTextContent('1')
       expect(
         within(screen.getByTitle('All Vendors')).getByText('1')
       ).toBeVisible()
@@ -292,8 +293,8 @@ describe.each(['card', 'table'])('%s Seedance visibility', (view) => {
       )
       expect(await screen.findByText(seedanceName)).toBeVisible()
       expect(
-        screen.getByText('This site currently has 2 models enabled')
-      ).toBeVisible()
+        within(main).getByText('models').previousElementSibling
+      ).toHaveTextContent('2')
     }
   )
 })
@@ -310,8 +311,9 @@ it.each([
     await renderPricing(availability)
     expect(await screen.findByText(seedanceName)).toBeVisible()
     expect(
-      screen.getByText('This site currently has 2 models enabled')
-    ).toBeVisible()
+      within(screen.getByRole('main')).getByText('models')
+        .previousElementSibling
+    ).toHaveTextContent('2')
     expect(
       within(screen.getByTitle('All Vendors')).getByText('2')
     ).toBeVisible()
@@ -333,8 +335,8 @@ it('keeps Seedance visible as unknown when the catalog query fails', async () =>
   await reload(upstream)
   expect(await screen.findByText(seedanceName)).toBeVisible()
   expect(
-    screen.getByText('This site currently has 2 models enabled')
-  ).toBeVisible()
+    within(screen.getByRole('main')).getByText('models').previousElementSibling
+  ).toHaveTextContent('2')
   expect(
     screen.getByRole('button', { name: /Seedance-only vendor/ })
   ).toBeVisible()

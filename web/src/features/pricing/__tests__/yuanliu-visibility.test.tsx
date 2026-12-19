@@ -177,9 +177,6 @@ describe.each(['card', 'table'])('%s Yuan visibility', (view) => {
     expect(screen.queryByText(yuanName)).toBeNull()
     expect(screen.queryByText(disabledName)).toBeNull()
     expect(screen.getByText(seedanceName)).toBeVisible()
-    expect(
-      screen.getByText('This site currently has 2 models enabled')
-    ).toBeVisible()
     const allVendors = screen.getByTitle('All Vendors')
     expect(allVendors).toBeVisible()
     expect(within(allVendors).getByText('2')).toBeVisible()
@@ -201,9 +198,10 @@ describe.each(['card', 'table'])('%s Yuan visibility', (view) => {
       view
     )
     expect(screen.queryByText(yuanName)).toBeNull()
+    const main = screen.getByRole('main')
     expect(
-      screen.getByText('This site currently has 0 models enabled')
-    ).toBeVisible()
+      within(main).getByText('models').previousElementSibling
+    ).toHaveTextContent('0')
     const user = userEvent.setup()
     upstream = { [yuanName]: entry('available') }
     await user.click(
@@ -213,8 +211,8 @@ describe.each(['card', 'table'])('%s Yuan visibility', (view) => {
     )
     expect(await screen.findByText(yuanName)).toBeVisible()
     expect(
-      screen.getByText('This site currently has 1 models enabled')
-    ).toBeVisible()
+      within(main).getByText('model').previousElementSibling
+    ).toHaveTextContent('1')
   })
 })
 

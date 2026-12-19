@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
+import { Sparkles } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -254,11 +255,25 @@ export function PublicHeader(props: PublicHeaderProps) {
                       tabIndex={link.disabled ? -1 : undefined}
                       onClick={(event) => handleNavLinkClick(event, link)}
                       className={cn(
-                        'text-muted-foreground hover:text-foreground min-w-0 truncate rounded-lg px-3 py-1.5 text-sm font-medium transition-colors duration-200',
+                        link.highlight
+                          ? 'nav-manju-highlight min-w-0 shrink-0 rounded-full px-3 py-1 text-sm font-semibold'
+                          : 'text-muted-foreground hover:text-foreground min-w-0 truncate rounded-lg px-3 py-1.5 text-sm font-medium transition-colors duration-200',
                         link.disabled && 'pointer-events-none opacity-50'
                       )}
                     >
-                      {t(link.title)}
+                      {link.highlight ? (
+                        <>
+                          <Sparkles
+                            aria-hidden
+                            className='size-3.5 shrink-0 text-sky-500 dark:text-sky-300'
+                          />
+                          <span className='nav-manju-gradient-text font-semibold whitespace-nowrap'>
+                            {t(link.title)}
+                          </span>
+                        </>
+                      ) : (
+                        t(link.title)
+                      )}
                     </a>
                   )
                 }
@@ -386,10 +401,26 @@ export function PublicHeader(props: PublicHeaderProps) {
                     aria-disabled={link.disabled}
                     tabIndex={link.disabled ? -1 : undefined}
                     onClick={(event) => handleNavLinkClick(event, link, true)}
-                    className={linkClassName}
+                    className={cn(
+                      linkClassName,
+                      link.highlight &&
+                        'nav-manju-highlight w-fit rounded-full px-4 py-2'
+                    )}
                     style={transitionStyle}
                   >
-                    {t(link.title)}
+                    {link.highlight ? (
+                      <>
+                        <Sparkles
+                          aria-hidden
+                          className='size-4 shrink-0 text-sky-500 dark:text-sky-300'
+                        />
+                        <span className='nav-manju-gradient-text font-semibold'>
+                          {t(link.title)}
+                        </span>
+                      </>
+                    ) : (
+                      t(link.title)
+                    )}
                   </a>
                 )
               }

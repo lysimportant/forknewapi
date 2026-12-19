@@ -512,10 +512,11 @@ func TestProjectedTaskArtifactValidationRejectsAmbiguousIdentity(t *testing.T) {
 
 func TestProxyTaskMediaForwardsRangeAndFiltersResponseHeaders(t *testing.T) {
 	task := setupGenericTaskTest(t)
-	var receivedRange, receivedAuthorization string
+	var receivedRange, receivedAuthorization, receivedAcceptEncoding string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		receivedRange = r.Header.Get("Range")
 		receivedAuthorization = r.Header.Get("Authorization")
+		receivedAcceptEncoding = r.Header.Get("Accept-Encoding")
 		w.Header().Set("Content-Type", "video/mp4")
 		w.Header().Set("Content-Range", "bytes 0-3/10")
 		w.Header().Set("Accept-Ranges", "bytes")
@@ -546,15 +547,48 @@ func TestProxyTaskMediaForwardsRangeAndFiltersResponseHeaders(t *testing.T) {
 	assert.Equal(t, "data", recorder.Body.String())
 	assert.Equal(t, "bytes=0-3", receivedRange)
 	assert.Equal(t, "Bearer provider-secret", receivedAuthorization)
+	assert.Equal(t, "identity", receivedAcceptEncoding)
 	assert.Equal(t, "bytes 0-3/10", recorder.Header().Get("Content-Range"))
 	assert.Equal(t, "bytes", recorder.Header().Get("Accept-Ranges"))
 	assert.Equal(t, "private, no-store", recorder.Header().Get("Cache-Control"))
-	assert.Equal(t, "sandbox; default-src 'none'", recorder.Header().Get("Content-Security-Policy"))
+	assert.Equal(t, "no", recorder.Header().Get("X-Accel-Buffering"))
+	assert.Equal(t, taskMediaSafePlaybackCSP, recorder.Header().Get("Content-Security-Policy"))
 	assert.Equal(t, "no-referrer", recorder.Header().Get("Referrer-Policy"))
 	assert.Equal(t, "nosniff", recorder.Header().Get("X-Content-Type-Options"))
 	assert.Empty(t, recorder.Header().Get("Set-Cookie"))
 	assert.Empty(t, recorder.Header().Get("WWW-Authenticate"))
 	assert.Empty(t, recorder.Header().Get("X-Provider-Secret"))
+}
+
+func TestSetTaskMediaResponseSecurityHeadersByContentType(t *testing.T) {
+	cases := []struct {
+		name        string
+		contentType string
+		expectedCSP string
+	}{
+		{name: "mp4 video", contentType: "video/mp4", expectedCSP: taskMediaSafePlaybackCSP},
+		{name: "mp4 with codec", contentType: "video/mp4; codecs=avc1", expectedCSP: taskMediaSafePlaybackCSP},
+		{name: "mpeg audio", contentType: "audio/mpeg", expectedCSP: taskMediaSafePlaybackCSP},
+		{name: "png image", contentType: "image/png", expectedCSP: taskMediaSafePlaybackCSP},
+		{name: "html stays sandboxed", contentType: "text/html; charset=utf-8", expectedCSP: taskMediaSandboxCSP},
+		{name: "svg stays sandboxed", contentType: "image/svg+xml", expectedCSP: taskMediaSandboxCSP},
+		{name: "octet stream stays sandboxed", contentType: "application/octet-stream", expectedCSP: taskMediaSandboxCSP},
+		{name: "empty type stays sandboxed", contentType: "", expectedCSP: taskMediaSandboxCSP},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			header := make(http.Header)
+			if tc.contentType != "" {
+				header.Set("Content-Type", tc.contentType)
+			}
+			setTaskMediaResponseSecurityHeaders(header)
+			assert.Equal(t, tc.expectedCSP, header.Get("Content-Security-Policy"))
+			assert.Equal(t, "private, no-store", header.Get("Cache-Control"))
+			assert.Equal(t, "no", header.Get("X-Accel-Buffering"))
+			assert.Equal(t, "no-referrer", header.Get("Referrer-Policy"))
+			assert.Equal(t, "nosniff", header.Get("X-Content-Type-Options"))
+		})
+	}
 }
 
 func TestProxyTaskMediaPassesThroughUnsatisfiedRange(t *testing.T) {

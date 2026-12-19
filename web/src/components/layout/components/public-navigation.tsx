@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
+import { Sparkles } from 'lucide-react'
 
 import { useTopNavLinks } from '@/hooks/use-top-nav-links'
 import { cn } from '@/lib/utils'
@@ -51,28 +52,42 @@ export function PublicNavigation({
 
   return (
     <nav className={cn('hidden items-center gap-1 md:flex', className)}>
-      {links.map((link, index) => {
+      {links.map((link) => {
         // Handle external links
         if (link.external) {
           return (
             <a
-              key={index}
+              key={`${link.href}:${link.title}`}
               href={link.href}
               target='_blank'
               rel='noopener noreferrer'
               className={cn(
-                'text-muted-foreground hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground inline-flex h-9 w-max items-center justify-center rounded-md bg-transparent px-4 py-2 text-sm font-medium transition-colors focus:outline-none',
+                link.highlight
+                  ? 'nav-manju-highlight h-9 w-max shrink-0 rounded-full px-3.5 py-1.5 text-sm font-semibold focus:outline-none'
+                  : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground inline-flex h-9 w-max items-center justify-center rounded-md bg-transparent px-4 py-2 text-sm font-medium transition-colors focus:outline-none',
                 link.disabled && 'pointer-events-none opacity-50'
               )}
             >
-              {link.title}
+              {link.highlight ? (
+                <>
+                  <Sparkles
+                    aria-hidden
+                    className='size-3.5 shrink-0 text-sky-500 dark:text-sky-300'
+                  />
+                  <span className='nav-manju-gradient-text font-semibold whitespace-nowrap'>
+                    {link.title}
+                  </span>
+                </>
+              ) : (
+                link.title
+              )}
             </a>
           )
         }
         // Handle internal links
         return (
           <Link
-            key={index}
+            key={`${link.href}:${link.title}`}
             to={link.href}
             className={cn(
               'text-muted-foreground hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground inline-flex h-9 w-max items-center justify-center rounded-md bg-transparent px-4 py-2 text-sm font-medium transition-colors focus:outline-none',

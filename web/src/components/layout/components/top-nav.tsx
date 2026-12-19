@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
-import { Menu } from 'lucide-react'
+import { Menu, Sparkles } from 'lucide-react'
 import { useMemo } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -29,7 +29,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 
-import { type TopNavLink } from '../types'
+import type { TopNavLink } from '../types'
 
 type TopNavProps = React.HTMLAttributes<HTMLElement> & {
   links: TopNavLink[]
@@ -47,6 +47,7 @@ export function TopNav({ className, links, ...props }: TopNavProps) {
         isActive: false,
         disabled: false,
         external: false,
+        highlight: false,
         ...link,
       })),
     [links]
@@ -64,7 +65,7 @@ export function TopNav({ className, links, ...props }: TopNavProps) {
           </DropdownMenuTrigger>
           <DropdownMenuContent side='bottom' align='start'>
             {normalizedLinks.map(
-              ({ title, href, isActive, disabled, external }) => (
+              ({ title, href, isActive, disabled, external, highlight }) => (
                 <DropdownMenuItem
                   key={`${title}-${href}`}
                   render={
@@ -73,9 +74,25 @@ export function TopNav({ className, links, ...props }: TopNavProps) {
                         href={href}
                         target='_blank'
                         rel='noopener noreferrer'
-                        className={!isActive ? 'text-muted-foreground' : ''}
+                        className={cn(
+                          !isActive && !highlight && 'text-muted-foreground',
+                          highlight &&
+                            'nav-manju-highlight rounded-full px-2.5 py-1'
+                        )}
                       >
-                        {title}
+                        {highlight ? (
+                          <>
+                            <Sparkles
+                              aria-hidden
+                              className='size-3.5 shrink-0 text-sky-500 dark:text-sky-300'
+                            />
+                            <span className='nav-manju-gradient-text font-semibold'>
+                              {title}
+                            </span>
+                          </>
+                        ) : (
+                          title
+                        )}
                       </a>
                     ) : (
                       <Link
@@ -87,7 +104,7 @@ export function TopNav({ className, links, ...props }: TopNavProps) {
                       </Link>
                     )
                   }
-                ></DropdownMenuItem>
+                />
               )
             )}
           </DropdownMenuContent>
@@ -102,27 +119,44 @@ export function TopNav({ className, links, ...props }: TopNavProps) {
         )}
         {...props}
       >
-        {normalizedLinks.map(({ title, href, isActive, disabled, external }) =>
-          external ? (
-            <a
-              key={`${title}-${href}`}
-              href={href}
-              target='_blank'
-              rel='noopener noreferrer'
-              className={`hover:text-primary text-sm font-medium transition-colors ${isActive ? '' : 'text-muted-foreground'}`}
-            >
-              {title}
-            </a>
-          ) : (
-            <Link
-              key={`${title}-${href}`}
-              to={href}
-              disabled={disabled}
-              className={`hover:text-primary text-sm font-medium transition-colors ${isActive ? '' : 'text-muted-foreground'}`}
-            >
-              {title}
-            </Link>
-          )
+        {normalizedLinks.map(
+          ({ title, href, isActive, disabled, external, highlight }) =>
+            external ? (
+              <a
+                key={`${title}-${href}`}
+                href={href}
+                target='_blank'
+                rel='noopener noreferrer'
+                className={cn(
+                  highlight
+                    ? 'nav-manju-highlight shrink-0 rounded-full px-3 py-1 text-sm font-semibold'
+                    : `hover:text-primary text-sm font-medium transition-colors ${isActive ? '' : 'text-muted-foreground'}`
+                )}
+              >
+                {highlight ? (
+                  <>
+                    <Sparkles
+                      aria-hidden
+                      className='size-3.5 shrink-0 text-sky-500 dark:text-sky-300'
+                    />
+                    <span className='nav-manju-gradient-text font-semibold whitespace-nowrap'>
+                      {title}
+                    </span>
+                  </>
+                ) : (
+                  title
+                )}
+              </a>
+            ) : (
+              <Link
+                key={`${title}-${href}`}
+                to={href}
+                disabled={disabled}
+                className={`hover:text-primary text-sm font-medium transition-colors ${isActive ? '' : 'text-muted-foreground'}`}
+              >
+                {title}
+              </Link>
+            )
         )}
       </nav>
     </>

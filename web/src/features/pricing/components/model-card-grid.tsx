@@ -110,7 +110,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
   }
 
   const renderCards = (models: PricingModel[]) => (
-    <div className='grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2 xl:grid-cols-3'>
+    <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 min-[1400px]:grid-cols-5'>
       {models.map((model) => (
         <ModelCard
           key={model.id ?? model.model_name}

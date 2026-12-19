@@ -30,6 +30,7 @@ export type TopNavLink = {
   disabled?: boolean
   requiresAuth?: boolean
   external?: boolean
+  highlight?: boolean
 }
 
 /**
@@ -103,6 +104,7 @@ export function useTopNavLinks(): TopNavLink[] {
     title: t('Manju Canvas'),
     href: MANJU_CANVAS_URL,
     external: true,
+    highlight: true,
   })
 
   return links

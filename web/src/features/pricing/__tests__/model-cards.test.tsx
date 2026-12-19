@@ -904,7 +904,7 @@ describe('model cards', () => {
     ).toBeNull()
   })
 
-  it('switches the card grid to three columns at the xl breakpoint instead of 2xl', () => {
+  it('switches the card grid to four columns at xl and five columns at 1400px', () => {
     queryClient.setQueryData(['perf-metrics-summary', 24, ['example-model']], {
       success: true,
       data: { models: [] },
@@ -917,7 +917,7 @@ describe('model cards', () => {
     const grid = screen
       .getByRole('heading', { name: 'example-model' })
       .closest('.grid')
-    expect(grid).toHaveClass('xl:grid-cols-3')
+    expect(grid).toHaveClass('xl:grid-cols-4', 'min-[1400px]:grid-cols-5')
     expect(grid).not.toHaveClass('2xl:grid-cols-3')
     expect(grid).not.toHaveClass('min-[1440px]:grid-cols-3')
   })
@@ -1082,5 +1082,23 @@ describe('model cards', () => {
     expect(spans).toHaveLength(1)
     expect(spans[0]).toHaveClass('bg-amber-500')
     vi.useRealTimers()
+  })
+
+  it('uses a five-column desktop grid and removes middle vertical gap push on card pricing', () => {
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ModelCardGrid
+          models={[
+            pricingModel({ id: 1, model_name: 'card-a' }),
+            pricingModel({ id: 2, model_name: 'card-b' }),
+          ]}
+          onModelClick={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+    const pricingGroups = screen.getAllByRole('group', { name: 'Pricing' })
+    expect(pricingGroups[0]).not.toHaveClass('mt-auto')
+    const grid = pricingGroups[0].closest('[data-slot="card"]')?.parentElement
+    expect(grid).toHaveClass('min-[1400px]:grid-cols-5')
   })
 })

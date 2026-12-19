@@ -24,6 +24,7 @@ import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { cn } from '@/lib/utils'
 
 import { getTaskArtifacts } from '../api'
 import type { GeneratedMediaItem } from '../types'
@@ -41,14 +42,34 @@ function isPreviewableMediaUrl(raw: string): boolean {
   return isSafeHttpUrl(raw) && !AUTH_GATED_VIDEO_PROXY_PATTERN.test(raw.trim())
 }
 
-function MediaItemCard(props: { item: GeneratedMediaItem; index: number }) {
+function MediaItemCard(props: {
+  item: GeneratedMediaItem
+  index: number
+  isSingle: boolean
+}) {
   const { t } = useTranslation()
-  const { item, index } = props
   const [copied, setCopied] = useState(false)
+  const isVideo = props.item.type === 'video'
+  const isAudio = props.item.type === 'audio'
+
+  let mediaFrameClassName =
+    'bg-muted/30 flex h-44 w-full items-center justify-center overflow-hidden p-1.5'
+  if (isVideo) {
+    mediaFrameClassName = cn(
+      'flex aspect-video w-full items-center justify-center overflow-hidden bg-black',
+      props.isSingle ? 'max-h-[420px] min-h-64' : 'min-h-48'
+    )
+  } else if (isAudio) {
+    mediaFrameClassName =
+      'bg-muted/30 flex min-h-20 w-full items-center justify-center overflow-hidden px-3 py-4'
+  } else if (props.isSingle && props.item.type === 'image') {
+    mediaFrameClassName =
+      'bg-muted/30 flex max-h-[420px] min-h-64 w-full items-center justify-center overflow-hidden p-2'
+  }
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(item.url)
+      await navigator.clipboard.writeText(props.item.url)
       setCopied(true)
       toast.success(t('Copied'))
       window.setTimeout(() => setCopied(false), 1500)
@@ -57,53 +78,64 @@ function MediaItemCard(props: { item: GeneratedMediaItem; index: number }) {
     }
   }
 
+  let previewContent = (
+    <a
+      href={props.item.url}
+      target='_blank'
+      rel='noopener noreferrer'
+      className='text-primary text-xs underline'
+    >
+      {t('Open in new tab')}
+    </a>
+  )
+  if (props.item.type === 'image') {
+    previewContent = (
+      <a
+        href={props.item.url}
+        target='_blank'
+        rel='noopener noreferrer'
+        className='flex h-full w-full items-center justify-center'
+        title={t('Open in new tab')}
+      >
+        <img
+          src={props.item.url}
+          alt={`${t('Image')} ${props.index + 1}`}
+          loading='lazy'
+          className={cn(
+            'max-w-full rounded object-contain transition-transform hover:scale-[1.02]',
+            props.isSingle ? 'max-h-[404px]' : 'max-h-full'
+          )}
+        />
+      </a>
+    )
+  } else if (isVideo) {
+    previewContent = (
+      <video
+        src={props.item.url}
+        controls
+        playsInline
+        preload='metadata'
+        className='h-full w-full bg-black object-contain'
+      />
+    )
+  } else if (isAudio) {
+    previewContent = (
+      <audio src={props.item.url} controls className='w-full px-2' />
+    )
+  }
+
   return (
     <div className='bg-background/70 flex min-w-0 flex-col overflow-hidden rounded-lg border'>
-      <div className='bg-muted/30 flex h-40 w-full items-center justify-center overflow-hidden p-1.5'>
-        {item.type === 'image' ? (
-          <a
-            href={item.url}
-            target='_blank'
-            rel='noopener noreferrer'
-            className='flex h-full w-full items-center justify-center'
-            title={t('Open in new tab')}
-          >
-            <img
-              src={item.url}
-              alt={`${t('Image')} ${index + 1}`}
-              loading='lazy'
-              className='max-h-full max-w-full rounded object-contain transition-transform hover:scale-[1.02]'
-            />
-          </a>
-        ) : item.type === 'video' ? (
-          <video
-            src={item.url}
-            controls
-            preload='metadata'
-            className='max-h-full max-w-full rounded bg-black object-contain'
-          />
-        ) : item.type === 'audio' ? (
-          <audio src={item.url} controls className='w-full px-2' />
-        ) : (
-          <a
-            href={item.url}
-            target='_blank'
-            rel='noopener noreferrer'
-            className='text-primary text-xs underline'
-          >
-            {t('Open in new tab')}
-          </a>
-        )}
-      </div>
+      <div className={mediaFrameClassName}>{previewContent}</div>
       <div className='flex items-center gap-1 border-t px-2 py-1.5'>
         <a
-          href={item.url}
+          href={props.item.url}
           target='_blank'
           rel='noopener noreferrer'
           className='text-muted-foreground hover:text-foreground min-w-0 flex-1 truncate font-mono text-[11px] hover:underline'
-          title={item.url}
+          title={props.item.url}
         >
-          {item.url}
+          {props.item.url}
         </a>
         <Button
           type='button'
@@ -113,7 +145,7 @@ function MediaItemCard(props: { item: GeneratedMediaItem; index: number }) {
           title={t('Open in new tab')}
           aria-label={t('Open in new tab')}
           onClick={() =>
-            window.open(item.url, '_blank', 'noopener,noreferrer')
+            window.open(props.item.url, '_blank', 'noopener,noreferrer')
           }
         >
           <ExternalLink className='size-3.5' aria-hidden='true' />
@@ -159,7 +191,7 @@ export function LogGeneratedMedia(props: {
 
   const artifactsQuery = useQuery({
     queryKey: ['usage-logs', 'detail-task-artifacts', props.taskId],
-    queryFn: () => getTaskArtifacts(props.taskId!),
+    queryFn: () => getTaskArtifacts(props.taskId ?? ''),
     enabled: shouldFetchArtifacts,
     retry: false,
     staleTime: 30_000,
@@ -203,15 +235,22 @@ export function LogGeneratedMedia(props: {
         iconTone='info'
         label={t('Generated Media')}
       >
-        <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-2'>
-          <Skeleton className='h-44 w-full rounded-lg' />
-          <Skeleton className='h-44 w-full rounded-lg' />
-        </div>
+        <Skeleton className='aspect-video max-h-72 w-full rounded-lg' />
       </DetailSection>
     )
   }
 
   if (items.length === 0) return null
+
+  const hasVideo = items.some((item) => item.type === 'video')
+  let gridClassName = 'grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3'
+  if (items.length === 1) {
+    gridClassName = 'grid grid-cols-1 gap-3'
+  } else if (items.length === 2 || hasVideo) {
+    gridClassName = 'grid grid-cols-1 gap-3 sm:grid-cols-2'
+  }
+
+  const itemKeyCounts = new Map<string, number>()
 
   return (
     <DetailSection
@@ -219,10 +258,21 @@ export function LogGeneratedMedia(props: {
       iconTone='info'
       label={`${t('Generated Media')} (${items.length})`}
     >
-      <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3'>
-        {items.map((item, index) => (
-          <MediaItemCard key={`${item.url}-${index}`} item={item} index={index} />
-        ))}
+      <div className={gridClassName}>
+        {items.map((item, index) => {
+          const baseKey = `${item.type}:${item.url}`
+          const occurrence = (itemKeyCounts.get(baseKey) ?? 0) + 1
+          itemKeyCounts.set(baseKey, occurrence)
+          const itemKey = occurrence === 1 ? baseKey : `${baseKey}#${occurrence}`
+          return (
+            <MediaItemCard
+              key={itemKey}
+              item={item}
+              index={index}
+              isSingle={items.length === 1}
+            />
+          )
+        })}
       </div>
     </DetailSection>
   )

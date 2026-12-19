@@ -440,4 +440,12 @@ describe('pricing controls', () => {
     await user.keyboard('{Escape}')
     expect(await screen.findByRole('button', { name: /Filter/ })).toHaveFocus()
   })
+
+  it('renders sidebar filter options one per row with full-width buttons', () => {
+    const props = toolbarProps()
+    render(<PricingSidebar {...props} groups={['default', 'premium']} />)
+    const defaultButton = screen.getByRole('button', { name: /^default/ })
+    expect(defaultButton).toHaveClass('w-full')
+    expect(defaultButton.parentElement).toHaveClass('flex-col')
+  })
 })
