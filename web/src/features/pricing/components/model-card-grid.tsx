@@ -16,16 +16,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { useQueries } from '@tanstack/react-query'
 import { ThumbsUp } from 'lucide-react'
 import { memo, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { getPerfMetricsSummary } from '@/features/performance-metrics/api'
+import type { PerfSummaryAllData } from '@/features/performance-metrics/types'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
-import { DEFAULT_TOKEN_UNIT } from '../constants'
+import { DEFAULT_PRICING_PAGE_SIZE, DEFAULT_TOKEN_UNIT } from '../constants'
 import { useInfiniteModels } from '../hooks/use-infinite-models'
 import { getVideoPluginSections } from '../lib/video-plugin-sections'
 import type {
@@ -37,6 +38,15 @@ import type {
 import { ModelCard } from './model-card'
 import { ModelListFooter } from './model-list-footer'
 import type { ModelPerfBadgeData } from './model-perf-badge'
+
+const PERF_SUMMARY_HOURS = 24
+const MAX_RECENT_MODELS = 50
+
+function combinePerfBatches(
+  results: { data: [string, ModelPerfBadgeData][] | undefined }[]
+) {
+  return results.map((result) => result.data)
+}
 
 export interface ModelCardGridProps {
   models: PricingModel[]
@@ -70,47 +80,90 @@ export const ModelCardGrid = memo(function ModelCardGrid(
     [modelList.visibleModels, props.groupByVideoPlugin, props.selectedGroup]
   )
 
-  const recentModels = modelList.visibleModels.map(
-    (model) => model.model_name || ''
-  )
-  const perfQuery = useQuery({
-    queryKey: ['perf-metrics-summary', 24, recentModels],
-    queryFn: async () =>
-      requireServerSuccess(await getPerfMetricsSummary(24, recentModels)),
-    enabled: recentModels.length > 0,
-    staleTime: 60 * 1000,
-    retry: false,
-  })
+  const perfQueries = useMemo(() => {
+    const batches: string[][] = []
+    const seen = new Set<string>()
+    const visibleModels = modelList.visibleModels
+    for (
+      let page = 0;
+      page < visibleModels.length;
+      page += DEFAULT_PRICING_PAGE_SIZE
+    ) {
+      const pageNames: string[] = []
+      for (const model of visibleModels.slice(
+        page,
+        page + DEFAULT_PRICING_PAGE_SIZE
+      )) {
+        const name = model.model_name
+        if (!name?.trim() || seen.has(name)) continue
+        seen.add(name)
+        pageNames.push(name)
+      }
+      for (
+        let start = 0;
+        start < pageNames.length;
+        start += MAX_RECENT_MODELS
+      ) {
+        batches.push(pageNames.slice(start, start + MAX_RECENT_MODELS))
+      }
+    }
 
-  const perfMap = useMemo(() => {
-    const map = new Map<string, ModelPerfBadgeData>()
-    for (const model of perfQuery.data?.data?.models ?? []) {
-      map.set(model.model_name, {
-        ...model,
-        window_start: perfQuery.data?.data.window_start,
-        window_end: perfQuery.data?.data.window_end,
-      })
-    }
-    for (const [name, series] of Object.entries(
-      perfQuery.data?.data?.recent_success_series ?? {}
-    )) {
-      map.set(name, {
-        avg_latency_ms: Number.NaN,
-        avg_tps: Number.NaN,
-        success_rate: Number.NaN,
-        ...map.get(name),
-        recent_success_series: series,
-      })
-    }
-    return map
-  }, [perfQuery.data])
+    return batches.map((names) => {
+      const requested = new Set(names)
+      return {
+        queryKey: ['perf-metrics-summary', PERF_SUMMARY_HOURS, names],
+        queryFn: async () =>
+          requireServerSuccess(
+            await getPerfMetricsSummary(PERF_SUMMARY_HOURS, names)
+          ),
+        staleTime: 60 * 1000,
+        retry: false,
+        select: (response: PerfSummaryAllData) => {
+          const data = response.data
+          const metricsWindow = {
+            window_start: data?.window_start,
+            window_end: data?.window_end,
+          }
+          const metrics = new Map<string, ModelPerfBadgeData>()
+          // The endpoint can return summaries for models outside this batch.
+          for (const model of data?.models ?? []) {
+            if (requested.has(model.model_name)) {
+              metrics.set(model.model_name, { ...model, ...metricsWindow })
+            }
+          }
+          for (const [name, series] of Object.entries(
+            data?.recent_success_series ?? {}
+          )) {
+            if (!requested.has(name)) continue
+            metrics.set(name, {
+              avg_latency_ms: Number.NaN,
+              avg_tps: Number.NaN,
+              success_rate: Number.NaN,
+              ...metricsWindow,
+              ...metrics.get(name),
+              recent_success_series: series,
+            })
+          }
+          return [...metrics]
+        },
+      }
+    })
+  }, [modelList.visibleModels])
+  const perfBatches = useQueries({
+    queries: perfQueries,
+    combine: combinePerfBatches,
+  })
+  const perfMap = useMemo(
+    () => new Map(perfBatches.flatMap((batch) => batch ?? [])),
+    [perfBatches]
+  )
 
   if (props.models.length === 0) {
     return null
   }
 
   const renderCards = (models: PricingModel[]) => (
-    <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 min-[1400px]:grid-cols-5'>
+    <div className='grid grid-cols-1 gap-2.5 min-[1400px]:grid-cols-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'>
       {models.map((model) => (
         <ModelCard
           key={model.id ?? model.model_name}
@@ -130,7 +183,9 @@ export const ModelCardGrid = memo(function ModelCardGrid(
           }
           perf={perfMap.get(model.model_name || '')}
           isAdmin={props.isAdmin}
-          isTogglingRecommend={props.togglingRecommendModel === model.model_name}
+          isTogglingRecommend={
+            props.togglingRecommendModel === model.model_name
+          }
           onToggleRecommend={props.onToggleRecommend}
           onClick={props.onModelClick}
         />

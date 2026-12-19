@@ -129,6 +129,7 @@
 
 - **React Query**：数据获取用 `useQuery`，变更用 `useMutation`；为每个查询配置唯一 `queryKey`（建议数组形式、层级一致）；在 `onSuccess` 中对相关 query 做 `invalidateQueries`，可配合乐观更新。服务端错误统一通过 `handleServerError` 处理（详见 [3.9 错误处理](#39-错误处理)）。
 - **Axios**：使用项目统一的 `api` 实例（含 `baseURL`、`headers`、`withCredentials: true`）；GET 默认请求去重，特殊请求可通过配置关闭；认证刷新与请求重试在拦截器中处理；普通错误提示由 Query/Mutation 的最终失败回调或直接调用方负责。
+- 模型广场按新增可见页分批请求 `/api/perf-metrics/summary`，每批 `recent_model` 遵守服务端 `MaxRecentModels` 上限（当前为 50）。响应的全量汇总可能包含该批未请求的模型，合并时按原始模型名仅采用其所属批次的汇总和历史。单批失败时保留其他批次已显示的指标和历史。
 
 ### 3.7 表单
 

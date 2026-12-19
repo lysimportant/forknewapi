@@ -63,6 +63,16 @@ function pricingModel(overrides: Partial<PricingModel> = {}): PricingModel {
   }
 }
 
+function getCardMetrics(modelName: string): HTMLElement {
+  const card = screen
+    .getByRole('heading', { name: modelName })
+    .closest<HTMLElement>('[data-slot="card"]')
+  if (!card) throw new Error(`Expected a card for ${modelName}`)
+  return within(card).getByLabelText(
+    'Performance metrics for the last 24 hours'
+  )
+}
+
 let queryClient: QueryClient
 const originalStorage = useSystemConfigStore.persist.getOptions().storage
 beforeEach(() => {
@@ -992,6 +1002,123 @@ describe('model cards', () => {
     expect(
       screen.queryByRole('button', { name: 'Load more models' })
     ).toBeNull()
+  })
+
+  it('loads metrics only for newly shown models past the server limit and retains earlier card history', async () => {
+    const first = {
+      model_name: 'model-1',
+      avg_latency_ms: 1200,
+      avg_tps: 42,
+      success_rate: 99.8,
+    }
+    const middle = { ...first, model_name: 'model-21', success_rate: 92 }
+    const last = { ...first, model_name: 'model-51', success_rate: 87 }
+    const responses = [
+      {
+        models: [first, { ...last, success_rate: 10 }],
+        recent_success_series: {
+          'model-1': [{ ts: 3600, success_rate: 100 }],
+        },
+      },
+      { models: [{ ...first, success_rate: 20 }, middle] },
+      { models: [{ ...first, success_rate: 30 }, last] },
+    ]
+    const batches: string[][] = []
+    const request = vi
+      .spyOn(api, 'get')
+      .mockImplementation(async (_, config) => {
+        const params = config?.params as { recent_model?: string[] } | undefined
+        const names = params?.recent_model
+        if (!names) throw new Error('Missing recent_model in metrics request')
+        batches.push(names)
+        if (names.length > 50) throw new Error('Invalid parameters')
+        return { data: { success: true, data: responses[batches.length - 1] } }
+      })
+    const models = Array.from({ length: 51 }, (_, index) =>
+      pricingModel({ id: index + 1, model_name: `model-${index + 1}` })
+    )
+    const user = userEvent.setup()
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ModelCardGrid models={models} onModelClick={vi.fn()} />
+      </QueryClientProvider>
+    )
+    await within(getCardMetrics('model-1')).findByText('99.80%')
+
+    await user.click(screen.getByRole('button', { name: 'Load more models' }))
+    await within(getCardMetrics('model-21')).findByText('92.00%')
+    await user.click(screen.getByRole('button', { name: 'Load more models' }))
+    expect(screen.getByRole('heading', { name: 'model-51' })).toBeVisible()
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(3))
+
+    for (const batch of batches) {
+      expect(batch.length).toBeLessThanOrEqual(50)
+    }
+    expect(batches).toEqual(
+      [models.slice(0, 20), models.slice(20, 40), models.slice(40)].map(
+        (batch) => batch.map((model) => model.model_name)
+      )
+    )
+    expect(
+      await within(getCardMetrics('model-51')).findByText('87.00%')
+    ).toBeVisible()
+    expect(within(getCardMetrics('model-21')).getByText('92.00%')).toBeVisible()
+    const firstMetrics = within(getCardMetrics('model-1'))
+    expect(firstMetrics.getByText('99.80%')).toBeVisible()
+    expect(
+      firstMetrics.getByRole('img', { name: 'Success rate' }).children[0]
+    ).toHaveClass('bg-emerald-500')
+  })
+
+  it('keeps earlier card metrics and history when the metrics for newly shown models fail', async () => {
+    const request = vi
+      .spyOn(api, 'get')
+      .mockResolvedValueOnce({
+        data: {
+          success: true,
+          data: {
+            models: [
+              {
+                model_name: 'model-1',
+                avg_latency_ms: 1200,
+                avg_tps: 42,
+                success_rate: 99.8,
+              },
+            ],
+            recent_success_series: {
+              'model-1': [{ ts: 3600, success_rate: 100 }],
+            },
+          },
+        },
+      })
+      .mockRejectedValueOnce(new Error('metrics unavailable'))
+    const models = Array.from({ length: 21 }, (_, index) =>
+      pricingModel({ id: index + 1, model_name: `model-${index + 1}` })
+    )
+    const user = userEvent.setup()
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ModelCardGrid models={models} onModelClick={vi.fn()} />
+      </QueryClientProvider>
+    )
+    const firstMetrics = within(getCardMetrics('model-1'))
+    await firstMetrics.findByText('99.80%')
+
+    await user.click(screen.getByRole('button', { name: 'Load more models' }))
+    await waitFor(() => {
+      expect(request).toHaveBeenCalledTimes(2)
+      expect(queryClient.isFetching()).toBe(0)
+    })
+
+    expect(firstMetrics.getByText('99.80%')).toBeVisible()
+    expect(
+      firstMetrics.getByRole('img', { name: 'Success rate' }).children[0]
+    ).toHaveClass('bg-emerald-500')
+    expect(
+      within(getCardMetrics('model-21')).getByRole('img', {
+        name: 'No performance data available',
+      })
+    ).toBeVisible()
   })
 
   it('switches the card grid to four columns at xl and five columns at 1400px', () => {
