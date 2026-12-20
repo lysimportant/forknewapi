@@ -199,6 +199,53 @@ func TestZhiyingVideo(t *testing.T) {
 		assert.Equal(t, "720P", zhiyingCall(t, plugin, "extractUsage", sd26Ctx)["resolution"])
 	})
 
+	t.Run("seedance-2.6-line3 contract", func(t *testing.T) {
+		ctx := zhiyingSubmitContext(t, plugin, "seedance-2.6-line3", map[string]any{
+			"model":            "seedance-2.6-line3",
+			"prompt":           zhiyingPrompt,
+			"resolution":       "720p",
+			"duration":         30,
+			"aspect_ratio":     "16:9",
+			"generate_audio":   true,
+			"reference_images": []string{"https://example.com/ref.png"},
+			"reference_audios": []string{"https://example.com/bgm.mp3"},
+		})
+		submit := zhiyingCall(t, plugin, "buildSubmitRequest", ctx)
+		assert.Equal(t, plugin.Meta.BaseURL+"/v1/seedance26-line3/generations", submit["url"])
+		payload := submit["body"].(map[string]any)
+		assert.Equal(t, "seedance-2.6-line3", payload["model"])
+		assert.Equal(t, float64(30), payload["duration"])
+		assert.Equal(t, "720p", payload["resolution"])
+		assert.Equal(t, true, payload["generate_audio"])
+		assert.Equal(t, []any{"https://example.com/ref.png"}, payload["reference_images"])
+		assert.Equal(t, []any{"https://example.com/bgm.mp3"}, payload["reference_audios"])
+
+		query := zhiyingCall(t, plugin, "buildQueryRequest", map[string]any{
+			"apiKey": zhiyingFixtureKey, "upstreamModel": "seedance-2.6-line3", "taskId": "task_123",
+		})
+		assert.Equal(t, plugin.Meta.BaseURL+"/v1/seedance26-line3/generations/task_123", query["url"])
+
+		_, videoErr := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
+			"model": "seedance-2.6-line3", "upstreamModel": "seedance-2.6-line3",
+			"body": map[string]any{"kind": "json", "value": map[string]any{
+				"model":            "seedance-2.6-line3",
+				"prompt":           zhiyingPrompt,
+				"reference_videos": []string{"https://example.com/ref.mp4"},
+			}},
+		})
+		require.Error(t, videoErr)
+
+		_, audioErr := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
+			"model": "seedance-2.6-line3", "upstreamModel": "seedance-2.6-line3",
+			"body": map[string]any{"kind": "json", "value": map[string]any{
+				"model":          "seedance-2.6-line3",
+				"prompt":         zhiyingPrompt,
+				"generate_audio": false,
+			}},
+		})
+		require.Error(t, audioErr)
+	})
+
 	models := []struct {
 		model             string
 		path              string
@@ -221,6 +268,7 @@ func TestZhiyingVideo(t *testing.T) {
 		{"happywan-deal", "/v1/happywan-deal/generations", 5, "720P"},
 		{"seedance-2.6-line1", "/v1/seedance26-line1/generations", 5, "720P"},
 		{"seedance-2.6-line2", "/v1/seedance26-line2/generations", 5, "720P"},
+		{"seedance-2.6-line3", "/v1/seedance26-line3/generations", 30, "720P"},
 		{"kling-4.5", "/v1/kling-45/generations", 5, "480P"},
 	}
 	for _, tc := range models {

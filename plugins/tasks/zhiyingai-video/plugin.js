@@ -115,6 +115,15 @@ const MODELS = {
     httpsRefs: true,
     generateAudio: "true_only",
   },
+  "seedance-2.6-line3": {
+    segment: "seedance26-line3",
+    duration: [4, 30, 30],
+    resolutions: ["720P"],
+    refs: [10, 0, 5, 15],
+    promptMax: 15000,
+    httpsRefs: true,
+    generateAudio: "true_only",
+  },
   "kling-4.5": {
     segment: "kling-45",
     duration: [3, 45, 5],
