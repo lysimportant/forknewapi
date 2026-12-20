@@ -189,7 +189,10 @@ function selectedModel(ctx) {
 }
 
 function modelSpec(name) {
-  return Object.prototype.hasOwnProperty.call(MODELS, name) ? MODELS[name] : genericVideo;
+  if (Object.prototype.hasOwnProperty.call(MODELS, name)) return MODELS[name];
+  const sd26Line = typeof name === "string" ? /^seedance-2\.6-(line-?\d+)$/i.exec(name.trim()) : null;
+  if (sd26Line) return { ...genericVideo, segment: "seedance26-" + sd26Line[1].toLowerCase() };
+  return genericVideo;
 }
 
 function billingResolution(value) {

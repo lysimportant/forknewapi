@@ -244,6 +244,25 @@ func TestZhiyingVideo(t *testing.T) {
 			}},
 		})
 		require.Error(t, audioErr)
+
+		// Predictable future numbered seedance-2.6 lines route automatically without hardcoding.
+		futureCtx := zhiyingSubmitContext(t, plugin, "seedance-2.6-line4", map[string]any{
+			"model":  "seedance-2.6-line4",
+			"prompt": zhiyingPrompt,
+		})
+		futureSubmit := zhiyingCall(t, plugin, "buildSubmitRequest", futureCtx)
+		assert.Equal(t, plugin.Meta.BaseURL+"/v1/seedance26-line4/generations", futureSubmit["url"])
+		futureQuery := zhiyingCall(t, plugin, "buildQueryRequest", map[string]any{
+			"apiKey": zhiyingFixtureKey, "upstreamModel": "seedance-2.6-line4", "taskId": "task_456",
+		})
+		assert.Equal(t, plugin.Meta.BaseURL+"/v1/seedance26-line4/generations/task_456", futureQuery["url"])
+
+		unknownCtx := zhiyingSubmitContext(t, plugin, "unadapted-model", map[string]any{
+			"model":  "unadapted-model",
+			"prompt": zhiyingPrompt,
+		})
+		unknownSubmit := zhiyingCall(t, plugin, "buildSubmitRequest", unknownCtx)
+		assert.Equal(t, plugin.Meta.BaseURL+"/v1/generations", unknownSubmit["url"])
 	})
 
 	models := []struct {
