@@ -7,6 +7,9 @@ const MEDIA_ALIAS_GROUPS = [
   ["videos", "referenceVideos"],
   ["audios", "referenceAudios"],
 ];
+const FIRST_FRAME_FIELDS = ["first_frame", "first_frame_url", "first_frame_image", "firstFrame", "start_frame", "start_frame_url"];
+const LAST_FRAME_FIELDS = ["last_frame", "last_frame_url", "last_frame_image", "lastFrame", "end_frame", "end_frame_url"];
+const BARE_IMAGE_FIELDS = ["image", "image_url", "input_reference"];
 const ALL_MEDIA_JSON_FIELDS = new Set([...MEDIA_FIELDS, ...MEDIA_ALIAS_GROUPS.flat(), "metadata"]);
 const FILE_ID = /^file_[A-Za-z0-9_-]{16,100}$/;
 const HTTPS_URL = /^https:\/\/[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::443)?(?:[/?][^\s\\#]*)?$/i;
@@ -95,6 +98,14 @@ const MODELS = {
     httpsRefs: true,
     rejectAudioOnly: true,
   },
+  "seedance-2.0-mini-discount": {
+    segment: "seedance20-mini-discount",
+    duration: [4, 15, 15],
+    resolutions: ["720P"],
+    refs: [9, 0, 0, 9],
+    promptMax: 15000,
+    httpsRefs: true,
+  },
   "seedance-2.6-line1": {
     segment: "seedance26-line1",
     duration: [4, 30, 5],
@@ -102,6 +113,16 @@ const MODELS = {
     refs: [30, 10, 10, 50],
     promptMin: 10,
     promptMax: 20000,
+    httpsRefs: true,
+    generateAudio: "true_only",
+  },
+  "seedance-2.6-line1-full": {
+    segment: "seedance26-line1-full",
+    duration: [4, 30, 30],
+    resolutions: ["720P", "1080P", "2K", "4K"],
+    refs: [30, 10, 10, 30],
+    referenceVideoSecondsMax: 30,
+    promptMax: 45000,
     httpsRefs: true,
     generateAudio: "true_only",
   },
@@ -124,6 +145,19 @@ const MODELS = {
     httpsRefs: true,
     generateAudio: "true_only",
   },
+  "happywan-prime": {
+    ...happywan,
+    segment: "happywan-prime",
+    duration: [2, 45, 45],
+    ratios: ["adaptive", ...STANDARD_RATIOS],
+    referenceVideoSecondsMax: 30,
+    promptMax: 25000,
+    httpsRefs: true,
+    generateAudio: true,
+    directMode: false,
+    referenceModes: ["reference", "frames"],
+    framesAsOrderedRefs: true,
+  },
   "kling-4.5": {
     segment: "kling-45",
     duration: [3, 45, 5],
@@ -134,6 +168,18 @@ const MODELS = {
     promptMax: 20000,
     httpsRefs: true,
   },
+  "kling-4.5-1080p": {
+    segment: "kling-45-1080p",
+    duration: [3, 45, 45],
+    resolutions: ["1080P"],
+    defaultResolution: "1080P",
+    ratios: ["16:9", "9:16"],
+    refs: [2, 0, 0, 2],
+    promptMax: 45000,
+    httpsRefs: true,
+    framesAsOrderedRefs: true,
+    imagesAreFrames: true,
+  },
 };
 
 export const meta = {
@@ -141,7 +187,7 @@ export const meta = {
   key: "zhiyingai-video",
   name: "智赢 AI 视频",
   description: { en: "Zhiying AI video generation from text or reference media", zh: "智赢 AI 文本和参考素材视频生成" },
-  version: "1.4.0",
+  version: "1.5.0",
   author: { name: "new-api contributors" },
   baseUrl: "https://zhiyingai.org",
   models: [],
@@ -190,7 +236,7 @@ function selectedModel(ctx) {
 
 function modelSpec(name) {
   if (Object.prototype.hasOwnProperty.call(MODELS, name)) return MODELS[name];
-  const sd26Line = typeof name === "string" ? /^seedance-2\.6-(line-?\d+)$/i.exec(name.trim()) : null;
+  const sd26Line = typeof name === "string" ? /^seedance-2\.6-(line-?\d+(?:-[a-z0-9]+)*)$/i.exec(name.trim()) : null;
   if (sd26Line) return { ...genericVideo, segment: "seedance26-" + sd26Line[1].toLowerCase() };
   return genericVideo;
 }
@@ -220,7 +266,14 @@ function validDuration(value, spec) {
   return Number.isInteger(value) && value >= spec.duration[0] && value <= spec.duration[1] && (!spec.seconds || spec.seconds.includes(value));
 }
 
-function normalizeRequest(req, name) {
+function normalizeMediaRef(rawRef, spec, fieldName) {
+  const ref = typeof rawRef === "string" ? rawRef : isObject(rawRef) && typeof rawRef.url === "string" ? rawRef.url : null;
+  if (typeof ref !== "string" || (!FILE_ID.test(ref) && !(spec.httpsRefs && ref.length <= 8192 && HTTPS_URL.test(ref))))
+    throw new Error(fieldName + " must contain valid references for the selected model");
+  return ref;
+}
+
+function normalizeRequestWithFacts(req, name) {
   if (!isObject(req)) throw new Error("video request must be a JSON object");
   if (req.metadata !== undefined && !isObject(req.metadata)) throw new Error("metadata must be an object");
   const metadata = req.metadata || {};
@@ -262,7 +315,7 @@ function normalizeRequest(req, name) {
     throw new Error("ratio conflicts with aspect_ratio");
   let resolvedRatio = explicitRatio === undefined ? explicitRatioAlias : explicitRatio;
   if (typeof resolvedRatio === "string" && resolvedRatio.trim().toLowerCase() === "adaptive") {
-    resolvedRatio = ratios.includes("auto") ? "auto" : sizeRatio || "16:9";
+    resolvedRatio = ratios.includes("adaptive") ? "adaptive" : ratios.includes("auto") ? "auto" : sizeRatio || "16:9";
   }
   const ratio = resolvedRatio === undefined ? sizeRatio || "16:9" : resolvedRatio;
   if (!ratios.includes(ratio)) throw new Error("aspect_ratio is not supported by the selected model");
@@ -274,80 +327,122 @@ function normalizeRequest(req, name) {
   if (req.duration !== undefined && req.seconds !== undefined && String(req.duration) !== String(req.seconds))
     throw new Error("seconds conflicts with duration");
   if (value("n") !== undefined && value("n") !== 1 && value("n") !== "1") throw new Error("only one output video is supported");
-  for (const field of [
-    "image",
-    "image_url",
-    "input_reference",
-    "first_frame",
-    "first_frame_url",
-    "first_frame_image",
-    "firstFrame",
-    "last_frame",
-    "last_frame_url",
-    "last_frame_image",
-    "lastFrame",
-    "start_frame",
-    "start_frame_url",
-    "end_frame",
-    "end_frame_url",
-  ]) {
-    if (value(field) !== undefined) throw new Error("frame inputs are not supported; use reference_images for reference media");
-  }
 
-  const body = { model: name, prompt, resolution: tier.toLowerCase(), duration, aspect_ratio: ratio };
+  const hasBareImage = BARE_IMAGE_FIELDS.some((field) => value(field) !== undefined);
+  const firstFrameValues = FIRST_FRAME_FIELDS.map((field) => value(field)).filter((v) => v !== undefined);
+  const lastFrameValues = LAST_FRAME_FIELDS.map((field) => value(field)).filter((v) => v !== undefined);
   const contentRefs = { reference_images: [], reference_videos: [], reference_audios: [] };
+  const contentFirstFrames = [];
+  const contentLastFrames = [];
   if (Array.isArray(metadata.content)) {
     for (const item of metadata.content) {
       if (!isObject(item)) continue;
-      if (item.role === "first_frame" || item.role === "last_frame")
+      if (item.role === "first_frame" && isObject(item.image_url)) contentFirstFrames.push(item.image_url.url);
+      else if (item.role === "last_frame" && isObject(item.image_url)) contentLastFrames.push(item.image_url.url);
+      else if (item.role === "first_frame" || item.role === "last_frame")
         throw new Error("frame inputs are not supported; use reference_images for reference media");
-      if (item.type === "image_url" && isObject(item.image_url)) contentRefs.reference_images.push(item.image_url.url);
+      else if (item.type === "image_url" && isObject(item.image_url)) contentRefs.reference_images.push(item.image_url.url);
       else if (item.type === "video_url" && isObject(item.video_url)) contentRefs.reference_videos.push(item.video_url.url);
       else if (item.type === "audio_url" && isObject(item.audio_url)) contentRefs.reference_audios.push(item.audio_url.url);
     }
   }
-  let total = 0;
-  for (let i = 0; i < MEDIA_FIELDS.length; i++) {
-    const field = MEDIA_FIELDS[i];
-    const directRefs = value(field);
-    const aliasValues = MEDIA_ALIAS_GROUPS[i].map((alias) => value(alias)).filter((v) => v !== undefined);
-    const hasContentRefs = contentRefs[field].length > 0;
-    const providedCount = (directRefs !== undefined ? 1 : 0) + aliasValues.length + (hasContentRefs ? 1 : 0);
-    if (providedCount > 1)
-      throw new Error(field + " cannot be combined with aliases or metadata.content media");
-    const refs = directRefs !== undefined ? directRefs : aliasValues.length ? aliasValues[0] : hasContentRefs ? contentRefs[field] : undefined;
-    if (refs === undefined) continue;
-    if (!Array.isArray(refs) || refs.length > spec.refs[i]) throw new Error(field + " exceeds the selected model's limit or is not an array");
-    const normalizedRefs = [];
-    for (const rawRef of refs) {
-      const ref = typeof rawRef === "string" ? rawRef : isObject(rawRef) && typeof rawRef.url === "string" ? rawRef.url : null;
-      if (typeof ref !== "string" || (!FILE_ID.test(ref) && !(spec.httpsRefs && ref.length <= 8192 && HTTPS_URL.test(ref))))
-        throw new Error(field + " must contain valid references for the selected model");
-      normalizedRefs.push(ref);
-    }
-    if (new Set(normalizedRefs).size !== normalizedRefs.length) throw new Error(field + " must not contain duplicate references");
-    total += normalizedRefs.length;
-    if (normalizedRefs.length) body[field] = normalizedRefs;
+  const hasFrameInput =
+    hasBareImage || firstFrameValues.length > 0 || lastFrameValues.length > 0 || contentFirstFrames.length > 0 || contentLastFrames.length > 0;
+  if (hasFrameInput && !spec.framesAsOrderedRefs) {
+    throw new Error("frame inputs are not supported; use reference_images for reference media");
   }
-  if (spec.refs[3] !== undefined && total > spec.refs[3]) throw new Error("total reference media exceeds the selected model's limit");
-  if (spec.rejectAudioOnly && body.reference_audios && !body.reference_images && !body.reference_videos)
-    throw new Error("reference audio requires a reference image or video for the selected model");
+  if (hasBareImage) {
+    throw new Error("frame inputs are not supported; use first_frame/last_frame or reference_images");
+  }
+  if (firstFrameValues.length + contentFirstFrames.length > 1 || lastFrameValues.length + contentLastFrames.length > 1) {
+    throw new Error("at most one first_frame and one last_frame are supported");
+  }
+  const rawFirstFrame = firstFrameValues.length ? firstFrameValues[0] : contentFirstFrames[0];
+  const rawLastFrame = lastFrameValues.length ? lastFrameValues[0] : contentLastFrames[0];
+  if (rawLastFrame !== undefined && rawFirstFrame === undefined) {
+    throw new Error("last_frame requires first_frame");
+  }
+
+  const body = { model: name, prompt, resolution: tier.toLowerCase(), duration, aspect_ratio: ratio };
+  const usingExplicitFrames = rawFirstFrame !== undefined;
+  let billableInputImages = 0;
+
+  if (usingExplicitFrames) {
+    const hasAnyRefField = MEDIA_FIELDS.some((field, idx) => {
+      if (value(field) !== undefined) return true;
+      if (MEDIA_ALIAS_GROUPS[idx].some((alias) => value(alias) !== undefined)) return true;
+      return contentRefs[field].length > 0;
+    });
+    if (hasAnyRefField) throw new Error("frame inputs cannot be combined with reference media");
+    const frames = [normalizeMediaRef(rawFirstFrame, spec, "first_frame")];
+    if (rawLastFrame !== undefined) frames.push(normalizeMediaRef(rawLastFrame, spec, "last_frame"));
+    if (new Set(frames).size !== frames.length) throw new Error("frame inputs must not contain duplicate references");
+    body.reference_images = frames;
+  } else {
+    let total = 0;
+    for (let i = 0; i < MEDIA_FIELDS.length; i++) {
+      const field = MEDIA_FIELDS[i];
+      const directRefs = value(field);
+      const aliasValues = MEDIA_ALIAS_GROUPS[i].map((alias) => value(alias)).filter((v) => v !== undefined);
+      const hasContentRefs = contentRefs[field].length > 0;
+      const providedCount = (directRefs !== undefined ? 1 : 0) + aliasValues.length + (hasContentRefs ? 1 : 0);
+      if (providedCount > 1)
+        throw new Error(field + " cannot be combined with aliases or metadata.content media");
+      const refs = directRefs !== undefined ? directRefs : aliasValues.length ? aliasValues[0] : hasContentRefs ? contentRefs[field] : undefined;
+      if (refs === undefined) continue;
+      if (!Array.isArray(refs) || refs.length > spec.refs[i]) throw new Error(field + " exceeds the selected model's limit or is not an array");
+      const normalizedRefs = refs.map((rawRef) => normalizeMediaRef(rawRef, spec, field));
+      if (new Set(normalizedRefs).size !== normalizedRefs.length) throw new Error(field + " must not contain duplicate references");
+      total += normalizedRefs.length;
+      if (normalizedRefs.length) body[field] = normalizedRefs;
+    }
+    if (spec.refs[3] !== undefined && total > spec.refs[3]) throw new Error("total reference media exceeds the selected model's limit");
+    if (spec.rejectAudioOnly && body.reference_audios && !body.reference_images && !body.reference_videos)
+      throw new Error("reference audio requires a reference image or video for the selected model");
+    billableInputImages = (body.reference_images || []).length;
+  }
+
   const generateAudio = value("generate_audio");
   if (generateAudio !== undefined) {
     if (!spec.generateAudio || typeof generateAudio !== "boolean") throw new Error("generate_audio must be a boolean supported by the selected model");
     if (spec.generateAudio === "true_only" && generateAudio !== true) throw new Error("generate_audio cannot be disabled for the selected model");
     body.generate_audio = generateAudio;
   }
-  for (const [field, allowed] of [
-    ["reference_mode", "multi_reference"],
-    ["reference_image_processing", "direct"],
-  ]) {
-    const setting = value(field);
-    if (setting === undefined) continue;
-    if (!spec.directMode || setting !== allowed) throw new Error(field + " is not supported by the selected model");
-    body[field] = setting;
+
+  const requestedRefMode = value("reference_mode");
+  if (spec.referenceModes) {
+    if (requestedRefMode !== undefined) {
+      if (!spec.referenceModes.includes(requestedRefMode)) throw new Error("reference_mode is not supported by the selected model");
+      if (usingExplicitFrames && requestedRefMode !== "frames")
+        throw new Error("first_frame/last_frame inputs conflict with reference_mode");
+      body.reference_mode = requestedRefMode;
+    } else if (usingExplicitFrames && spec.referenceModes.includes("frames")) {
+      body.reference_mode = "frames";
+    }
+    if (body.reference_mode === "frames") {
+      if (body.reference_videos || body.reference_audios)
+        throw new Error("frames mode cannot be combined with reference_videos or reference_audios");
+      if ((body.reference_images || []).length > 2)
+        throw new Error("frames mode accepts at most 2 images");
+      billableInputImages = 0;
+    }
+  } else if (requestedRefMode !== undefined) {
+    if (!spec.directMode || requestedRefMode !== "multi_reference") throw new Error("reference_mode is not supported by the selected model");
+    body.reference_mode = requestedRefMode;
   }
-  return body;
+
+  const imgProcessing = value("reference_image_processing");
+  if (imgProcessing !== undefined) {
+    if (!spec.directMode || imgProcessing !== "direct") throw new Error("reference_image_processing is not supported by the selected model");
+    body.reference_image_processing = imgProcessing;
+  }
+
+  if (spec.imagesAreFrames) billableInputImages = 0;
+  return { body, billableInputImages };
+}
+
+function normalizeRequest(req, name) {
+  return normalizeRequestWithFacts(req, name).body;
 }
 
 function generationEndpoint(ctx, name) {
@@ -432,9 +527,10 @@ export function parseSubmitResponse(ctx, response) {
   const body = response && response.body;
   if (!response || !Number.isInteger(response.statusCode) || response.statusCode < 200 || response.statusCode >= 300 || !isObject(body) || body.error)
     throw new Error(extractUpstreamError(body, "upstream rejected video creation"));
-  if (typeof body.id !== "string" || !TASK_ID.test(body.id) || (body.object !== undefined && body.object !== "video"))
+  const taskId = typeof body.id === "string" ? body.id : typeof body.task_id === "string" ? body.task_id : "";
+  if (!taskId || !TASK_ID.test(taskId) || (body.object !== undefined && body.object !== "video"))
     throw new Error("upstream video creation response did not return a valid task ID");
-  const parsed = { taskId: body.id };
+  const parsed = { taskId };
   // The dedicated submit operations only promise an accepted task ID.
   if (body.status === undefined) return parsed;
   const result = parseTaskResult(ctx, body);
@@ -452,14 +548,15 @@ export function parseSubmitResponse(ctx, response) {
 
 export function extractUsage(ctx) {
   if (ctx.usagePurpose === "billing_ratios") return {};
-  const body = normalizeRequest(ctx.requestBody, selectedModel(ctx));
+  const { body, billableInputImages } = normalizeRequestWithFacts(ctx.requestBody, selectedModel(ctx));
   // References are opaque file IDs or URLs; Canvas validates container, size and media duration.
   // Do not bill self-reported reference seconds or reuse the output duration as input duration.
+  // First/last frame inputs (and frame-only models) must never be billed as input_images.
   return {
     count: 1,
     seconds: body.duration,
     resolution: billingResolution(body.resolution),
-    input_images: (body.reference_images || []).length,
+    input_images: billableInputImages,
     input_videos: (body.reference_videos || []).length,
     input_audios: (body.reference_audios || []).length,
     input_video_seconds: 0,
