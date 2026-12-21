@@ -479,6 +479,37 @@ func TestCanvasMetasoH3ReferenceProfile(t *testing.T) {
 	assert.Len(t, request.InputMedia, 10)
 }
 
+// TestCanvasAilinggVideoInputMediaProfile 验证慧心AI通道路由插件向 Canvas 发布多媒体参考能力与 seedance-video 合同。
+func TestCanvasAilinggVideoInputMediaProfile(t *testing.T) {
+	db := setupCanvasBridgeDB(t, "sqlite")
+	channel := canvasFixtureChannel(t, db, "default", "Seedance 2.6 特惠版", "Happy Wan")
+	require.NoError(t, db.Model(channel).Updates(map[string]any{
+		"type":    constant.ChannelTypeTaskPlugin,
+		"setting": `{"task_plugin_key":"ailingg-video"}`,
+	}).Error)
+	model.InitChannelCache()
+	withTieredBillingConfig(t,
+		map[string]string{"Seedance 2.6 特惠版": "tiered_expr", "Happy Wan": "tiered_expr"},
+		map[string]string{"Seedance 2.6 特惠版": `u("seconds") * 0.2`, "Happy Wan": `u("seconds") * 0.2`},
+	)
+	generation := jsplugin.DefaultRegistry.Generation()
+	plugin, found := generation.Get("ailingg-video")
+	require.True(t, found)
+	profile := canvasProfile{MediaType: "video", Contract: "newapi-video-v1", Path: "/v1/videos"}
+	for _, modelName := range []string{"Seedance 2.6 特惠版", "Happy Wan"} {
+		candidate := canvasCandidate{
+			Channel:       &model.Channel{Id: channel.Id, Type: constant.ChannelTypeTaskPlugin},
+			Plugin:        plugin,
+			Generation:    generation,
+			UpstreamModel: modelName,
+		}
+		input, supported := canvasInputMediaProfile(modelName, profile, []canvasCandidate{candidate})
+		require.True(t, supported, modelName)
+		assert.Equal(t, canvasVideoInputProfile{adapter: "seedance-video", images: 50, videos: 10, audios: 10, total: 70}, input, modelName)
+		assert.Equal(t, []string{"text", "image", "video", "audio"}, canvasInputMediaTypes(modelName, profile, []canvasCandidate{candidate}), modelName)
+	}
+}
+
 // TestCanvasModelPricingVersionTracksAdvancedCustomEndpoints 验证高级自定义路由改变目录合同时会刷新价格版本。
 func TestCanvasModelPricingVersionTracksAdvancedCustomEndpoints(t *testing.T) {
 	candidate := canvasCandidate{

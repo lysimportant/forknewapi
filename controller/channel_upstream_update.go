@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -326,6 +327,81 @@ func parseOpenAIModelCatalog(body []byte) ([]taskPluginCatalogModel, error) {
 	}
 	if len(models) == 0 {
 		return nil, fmt.Errorf("OpenAI Models response contains no valid model IDs")
+	}
+	return models, nil
+}
+
+// parseAilinggModelCatalog 解析慧心 AI（ailingg.store）GET /api/v1/models 的包装目录，
+// 保留精确大小写与原始顺序；重名模型按文档约定使用数值 model_id 区分。
+func parseAilinggModelCatalog(body []byte) ([]taskPluginCatalogModel, error) {
+	var result struct {
+		Code    *int   `json:"code"`
+		Message string `json:"message"`
+		Success *bool  `json:"success"`
+		Data    *[]struct {
+			ModelID  *int64 `json:"model_id"`
+			Model    string `json:"model"`
+			ID       string `json:"id"`
+			Type     *int   `json:"type"`
+			TypeName string `json:"type_name"`
+		} `json:"data"`
+	}
+	if err := common.Unmarshal(body, &result); err != nil {
+		return nil, fmt.Errorf("invalid Ailingg Models response: %w", err)
+	}
+	if (result.Code != nil && *result.Code != http.StatusOK) || (result.Success != nil && !*result.Success) {
+		msg := strings.TrimSpace(result.Message)
+		if msg == "" {
+			msg = "upstream returned an error"
+		}
+		if result.Code != nil {
+			return nil, fmt.Errorf("Ailingg Models request failed (code %d): %s", *result.Code, msg)
+		}
+		return nil, fmt.Errorf("Ailingg Models request failed: %s", msg)
+	}
+	if result.Data == nil {
+		return nil, fmt.Errorf("invalid Ailingg Models response: data is required")
+	}
+	models := make([]taskPluginCatalogModel, 0, len(*result.Data))
+	seen := make(map[string]int, len(*result.Data))
+	for _, item := range *result.Data {
+		numericID := ""
+		if item.ModelID != nil && *item.ModelID > 0 {
+			numericID = strconv.FormatInt(*item.ModelID, 10)
+		}
+		id := strings.TrimSpace(item.Model)
+		if id == "" {
+			id = strings.TrimSpace(item.ID)
+		}
+		if id == "" {
+			id = numericID
+		}
+		if id == "" {
+			continue
+		}
+		if _, exists := seen[id]; exists && numericID != "" {
+			if _, numericExists := seen[numericID]; !numericExists {
+				id = numericID
+			}
+		}
+		modelType := ""
+		typeName := strings.TrimSpace(item.TypeName)
+		if (item.Type != nil && *item.Type == 3) || typeName == "视频" {
+			modelType = "video"
+		} else if (item.Type != nil && *item.Type == 2) || typeName == "图片" {
+			modelType = "image"
+		}
+		if index, ok := seen[id]; ok {
+			if models[index].Type == "" {
+				models[index].Type = modelType
+			}
+			continue
+		}
+		seen[id] = len(models)
+		models = append(models, taskPluginCatalogModel{ID: id, Type: modelType})
+	}
+	if len(models) == 0 {
+		return nil, fmt.Errorf("Ailingg Models response contains no valid model IDs")
 	}
 	return models, nil
 }
@@ -1058,6 +1134,14 @@ func fetchTaskPluginModelCatalog(channel *model.Channel) (catalog channelUpstrea
 			ids = normalizeModelNames(lo.Map(catalogModels, func(item taskPluginCatalogModel, _ int) string {
 				return item.ID
 			}))
+		case "ailingg":
+			catalogModels, err = parseAilinggModelCatalog(body)
+			if err != nil {
+				return catalog, err
+			}
+			ids = normalizeModelNames(lo.Map(catalogModels, func(item taskPluginCatalogModel, _ int) string {
+				return item.ID
+			}))
 		case "gemini":
 			var result struct {
 				Models []struct {
@@ -1136,7 +1220,7 @@ func fetchTaskPluginModelCatalog(channel *model.Channel) (catalog channelUpstrea
 			}
 			aliases := plugin.Meta.ModelAliases
 			if plugin.Meta.ModelRouting == "channel" {
-				if discovery.Protocol == "openai" {
+				if discovery.Protocol == "openai" || discovery.Protocol == "ailingg" {
 					aliasModels := catalogModels
 					if discovery.ModelTypes != nil {
 						aliasModels, _ = filterTaskPluginModelCatalog(catalogModels, discovery)

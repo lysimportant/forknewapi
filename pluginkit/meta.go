@@ -1417,8 +1417,8 @@ func normalizeV1Meta(meta *Meta) error {
 		meta.BaseURL = normalized
 	}
 	if discovery := meta.ModelDiscovery; discovery != nil {
-		if discovery.Protocol != "openai" && discovery.Protocol != "gemini" && discovery.Protocol != "bailian" && discovery.Protocol != "globalstore" {
-			return fmt.Errorf("plugin meta modelDiscovery protocol must be openai, gemini, bailian or globalstore")
+		if discovery.Protocol != "openai" && discovery.Protocol != "gemini" && discovery.Protocol != "bailian" && discovery.Protocol != "globalstore" && discovery.Protocol != "ailingg" {
+			return fmt.Errorf("plugin meta modelDiscovery protocol must be openai, gemini, bailian, globalstore or ailingg")
 		}
 		if !modelDiscoveryPathPattern.MatchString(discovery.Path) || strings.Contains(discovery.Path, "//") || len(discovery.Path) > 512 {
 			return fmt.Errorf("plugin meta modelDiscovery path must be a local absolute path without query or fragment")

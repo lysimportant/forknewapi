@@ -2180,3 +2180,39 @@ func TestGlobalStoreModelDiscoveryRejectsEmptyMalformedAndIncompleteCatalogs(t *
 		})
 	}
 }
+
+func TestAilinggModelDiscoveryParsesEnvelopeMediaTypesAndDuplicates(t *testing.T) {
+	body := []byte(`{
+		"code": 200,
+		"message": "操作成功",
+		"data": [
+			{"model_id": 108, "model": "Seedance 2.6 特惠版", "type": 3, "type_name": "视频"},
+			{"model_id": 109, "model": "Seedance 2.6 特惠版", "type": 3, "type_name": "视频"},
+			{"model_id": 201, "model": "Future-MiXeD-v9", "type": 3, "type_name": "视频"},
+			{"model_id": 13, "model": "Banana Pro", "type": 2, "type_name": "图片"}
+		]
+	}`)
+	models, err := parseAilinggModelCatalog(body)
+	require.NoError(t, err)
+	assert.Equal(t, []taskPluginCatalogModel{
+		{ID: "Seedance 2.6 特惠版", Type: "video"},
+		{ID: "109", Type: "video"},
+		{ID: "Future-MiXeD-v9", Type: "video"},
+		{ID: "Banana Pro", Type: "image"},
+	}, models)
+
+	for _, bad := range []struct {
+		name      string
+		body      string
+		wantError string
+	}{
+		{"envelope error code", `{"code":401,"message":"密钥无效","data":[]}`, "401"},
+		{"missing data", `{"code":200,"message":"ok"}`, "data is required"},
+		{"empty catalog", `{"code":200,"data":[]}`, "no valid model IDs"},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			_, err := parseAilinggModelCatalog([]byte(bad.body))
+			require.ErrorContains(t, err, bad.wantError)
+		})
+	}
+}
