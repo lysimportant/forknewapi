@@ -30,14 +30,14 @@ export const VIDEO_CREATE_PARAMS: ParamRow[] = [
     type: 'string',
     required: true,
     descriptionKey:
-      'Exact model ID enabled on this site (see Model Square or GET /v1/models), e.g. kling-4.5, seedance-2.5-official',
+      'Exact model ID enabled on this site (see Model Square or GET /v1/models), e.g. seedance-2.6-line1-full, kling-4.5-1080p, happywan-prime.',
   },
   {
     name: 'prompt',
     type: 'string',
     required: true,
     descriptionKey:
-      'Video generation prompt. When passing reference images, refer to them in order with @图1, @图2, etc.',
+      'Video generation prompt. When passing reference media, refer to them in order such as @图1, @视频1, or @音频1 (model dependent).',
   },
   {
     name: 'duration / seconds',
@@ -51,14 +51,21 @@ export const VIDEO_CREATE_PARAMS: ParamRow[] = [
     type: 'string',
     required: false,
     descriptionKey:
-      'Output resolution tier such as 480p, 720p, 1080p, 2k, 4k (or WxH). Supported tiers depend on the selected model.',
+      'Output resolution tier such as 480p, 720p, 1080p, 2k, 4k (or WxH like 1920x1080). Do not pass both size and resolution together; supported tiers depend on the model.',
   },
   {
     name: 'aspect_ratio / ratio',
     type: 'string',
     required: false,
     descriptionKey:
-      'Output aspect ratio such as 16:9, 9:16, 1:1, 4:3, 3:4, 21:9, or auto.',
+      'Output aspect ratio such as 16:9, 9:16, 1:1, 4:3, 3:4, 21:9, auto, or adaptive.',
+  },
+  {
+    name: 'first_frame / last_frame',
+    type: 'string',
+    required: false,
+    descriptionKey:
+      'Public HTTPS image URL for first-frame / last-frame generation on supported models (such as kling-4.5-1080p, happywan-prime). Omni-reference-only models reject frame fields and require reference_images.',
   },
   {
     name: 'reference_images',
@@ -81,6 +88,20 @@ export const VIDEO_CREATE_PARAMS: ParamRow[] = [
     descriptionKey:
       'Public HTTPS audio URLs for models that support audio references.',
   },
+  {
+    name: 'generate_audio',
+    type: 'boolean',
+    required: false,
+    descriptionKey:
+      'Whether to generate synchronized audio (true or false) on models that support audio output (such as Seedance 2.5/2.6 and HappyWan).',
+  },
+  {
+    name: 'seed',
+    type: 'integer',
+    required: false,
+    descriptionKey:
+      'Optional random seed for reproducible results on models that support seeding.',
+  },
 ]
 
 export const IMAGE_CREATE_PARAMS: ParamRow[] = [
@@ -98,24 +119,25 @@ export const IMAGE_CREATE_PARAMS: ParamRow[] = [
     descriptionKey: 'Text description of the image to generate or edit.',
   },
   {
-    name: 'size',
+    name: 'size / resolution',
     type: 'string',
     required: false,
     descriptionKey:
-      'Output dimensions or resolution tier such as 1024x1024, 1K, 2K, or 4K (model dependent).',
+      'Output dimensions (e.g. 1024x1024) or resolution tier (1K, 2K, 4K, 8K depending on model). Do not pass both size and resolution together.',
   },
   {
-    name: 'aspect_ratio',
+    name: 'aspect_ratio / ratio',
     type: 'string',
     required: false,
     descriptionKey:
-      'Aspect ratio such as 1:1, 16:9, 9:16, 4:3, or 3:4 (for models that accept aspect ratio).',
+      'Aspect ratio such as 1:1, 16:9, 9:16, 4:3, 3:4, or 21:9 (for models that accept aspect ratio).',
   },
   {
     name: 'n',
     type: 'integer',
     required: false,
-    descriptionKey: 'Number of images to generate, defaults to 1.',
+    descriptionKey:
+      'Number of images to generate, defaults to 1. Midjourney and some async image plugins only support n=1.',
   },
   {
     name: 'quality',
@@ -128,7 +150,8 @@ export const IMAGE_CREATE_PARAMS: ParamRow[] = [
     name: 'response_format',
     type: 'string',
     required: false,
-    descriptionKey: 'Return format: url (default) or b64_json.',
+    descriptionKey:
+      'Return format: url (default) or b64_json. Some custom image plugins only return url.',
   },
   {
     name: 'image / reference_images',
@@ -136,6 +159,13 @@ export const IMAGE_CREATE_PARAMS: ParamRow[] = [
     required: false,
     descriptionKey:
       'Public HTTPS image URL(s) for image-to-image or reference editing; for multipart uploads use POST /v1/images/edits.',
+  },
+  {
+    name: 'task_id / index / action',
+    type: 'string / integer',
+    required: false,
+    descriptionKey:
+      'Midjourney follow-up action parameters on midjourney-image channels: origin task_id, image index (1-4), and action (UPSCALE or VARIATION).',
   },
 ]
 
@@ -155,14 +185,37 @@ export function buildVideoCreateCurlExample(baseUrl: string): string {
   -H "Authorization: Bearer sk-your-api-key" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "model": "kling-4.5",
-    "prompt": "@图1 一只小猫在窗边晒太阳，镜头缓慢推近",
+    "model": "seedance-2.6-line1-full",
+    "prompt": "@图1 中的角色参考 @视频1 的动作节奏，搭配 @音频1 的环境氛围，镜头缓慢推近",
+    "duration": 10,
+    "resolution": "1080p",
+    "aspect_ratio": "16:9",
+    "generate_audio": true,
+    "reference_images": [
+      "https://example.com/character.jpg"
+    ],
+    "reference_videos": [
+      "https://example.com/motion.mp4"
+    ],
+    "reference_audios": [
+      "https://example.com/bgm.mp3"
+    ]
+  }'`
+}
+
+export function buildVideoFramesCurlExample(baseUrl: string): string {
+  const root = normalizeBaseUrl(baseUrl)
+  return `curl -X POST "${root}/v1/videos" \\
+  -H "Authorization: Bearer sk-your-api-key" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "kling-4.5-1080p",
+    "prompt": "镜头从首帧清晨窗景平滑过渡到尾帧黄昏室内，光影自然流转",
     "duration": 5,
     "resolution": "1080p",
     "aspect_ratio": "16:9",
-    "reference_images": [
-      "https://example.com/cat.jpg"
-    ]
+    "first_frame": "https://example.com/first.jpg",
+    "last_frame": "https://example.com/last.jpg"
   }'`
 }
 
@@ -178,6 +231,37 @@ curl -L -X GET "${root}/v1/videos/{task_id}/content" \\
   -o output.mp4`
 }
 
+export function buildVideoResponseExample(): string {
+  return `// status 状态流转: queued -> in_progress -> completed | failed
+// 任务完成后请通过 GET /v1/videos/{task_id}/content 下载 MP4，响应体不直接暴露上游地址
+
+// 已完成 (status: "completed")
+{
+  "id": "task_01JXYZ...",
+  "object": "video",
+  "model": "seedance-2.6-line1-full",
+  "status": "completed",
+  "progress": 100,
+  "created_at": 1766200000,
+  "completed_at": 1766200120,
+  "seconds": "10"
+}
+
+// 失败 (status: "failed")
+{
+  "id": "task_01JXYZ...",
+  "object": "video",
+  "model": "seedance-2.6-line1-full",
+  "status": "failed",
+  "progress": 100,
+  "created_at": 1766200000,
+  "error": {
+    "code": "video_generation_failed",
+    "message": "Upstream video generation failed"
+  }
+}`
+}
+
 export function buildImageGenerateCurlExample(baseUrl: string): string {
   const root = normalizeBaseUrl(baseUrl)
   return `curl -X POST "${root}/v1/images/generations" \\
@@ -189,6 +273,25 @@ export function buildImageGenerateCurlExample(baseUrl: string): string {
     "size": "1024x1024",
     "n": 1,
     "response_format": "url"
+  }'`
+}
+
+export function buildImageReferenceCurlExample(baseUrl: string): string {
+  const root = normalizeBaseUrl(baseUrl)
+  return `# 高清参考图出图（Klong Image / GlobalStore 等支持 1K/2K/4K）
+# 若使用 Midjourney 渠道，可在 prompt 末尾追加参数，如: --ar 16:9 --s 100
+curl -X POST "${root}/v1/images/generations" \\
+  -H "Authorization: Bearer sk-your-api-key" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "bananapro",
+    "prompt": "保持参考图角色形象一致，更换为晚霞海边背景，电影光影",
+    "resolution": "2K",
+    "aspect_ratio": "16:9",
+    "n": 1,
+    "reference_images": [
+      "https://example.com/character.png"
+    ]
   }'`
 }
 

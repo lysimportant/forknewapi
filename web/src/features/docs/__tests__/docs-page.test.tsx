@@ -38,9 +38,7 @@ function createWrapper() {
     defaultOptions: { queries: { retry: false } },
   })
   return function Wrapper({ children }: { children: ReactNode }) {
-    return (
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
-    )
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>
   }
 }
 
@@ -113,12 +111,26 @@ describe('Integration Docs navigation and page', () => {
       await screen.findByRole('heading', { name: 'Integration Docs' })
     ).toBeInTheDocument()
     expect(screen.getAllByText('/v1/videos').length).toBeGreaterThan(0)
+    expect(screen.getByText('first_frame / last_frame')).toBeInTheDocument()
     expect(screen.getByText('reference_images')).toBeInTheDocument()
+    expect(screen.getByText('generate_audio')).toBeInTheDocument()
+    expect(screen.getByText('seed')).toBeInTheDocument()
+    expect(
+      screen.getAllByText(/seedance-2\.6-line1-full/).length
+    ).toBeGreaterThan(0)
+    expect(screen.getAllByText(/kling-4\.5-1080p/).length).toBeGreaterThan(0)
+    expect(screen.getByText(/in_progress/)).toBeInTheDocument()
+    expect(screen.getAllByText(/completed/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/failed/).length).toBeGreaterThan(0)
 
     await user.click(screen.getByRole('tab', { name: 'Image Generation' }))
     expect(
       (await screen.findAllByText('/v1/images/generations')).length
     ).toBeGreaterThan(0)
     expect(screen.getAllByText('/v1/images/edits').length).toBeGreaterThan(0)
+    expect(screen.getByText('Image Plugin Notes')).toBeInTheDocument()
+    expect(screen.getByText('size / resolution')).toBeInTheDocument()
+    expect(screen.getByText('aspect_ratio / ratio')).toBeInTheDocument()
+    expect(screen.getByText('task_id / index / action')).toBeInTheDocument()
   })
 })

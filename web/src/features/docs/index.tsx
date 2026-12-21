@@ -17,7 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
-import { BookOpen, Film, Image as ImageIcon, Info, KeyRound } from 'lucide-react'
+import {
+  BookOpen,
+  Film,
+  Image as ImageIcon,
+  Info,
+  KeyRound,
+} from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -43,9 +49,12 @@ import {
   VIDEO_CREATE_PARAMS,
   buildImageEditCurlExample,
   buildImageGenerateCurlExample,
+  buildImageReferenceCurlExample,
   buildModelsCurlExample,
   buildVideoCreateCurlExample,
+  buildVideoFramesCurlExample,
   buildVideoPollCurlExample,
+  buildVideoResponseExample,
   normalizeBaseUrl,
 } from './lib/examples'
 
@@ -174,7 +183,7 @@ export function DocsPage() {
                 </CardTitle>
                 <CardDescription>
                   {t(
-                    'All video plugins (such as Kling 4.5, Seedance, Wan, Happywan, Hailuo, Vidu, Sora, and more) use the same asynchronous workflow: create a task, poll status, then download the video.'
+                    'All enabled video plugins on this gateway (such as Seedance 2.5/2.6, Kling 4.5, HappyWan, Wan, Grok, and more) share the same asynchronous workflow: create a task, poll status, then download the MP4 video.'
                   )}
                 </CardDescription>
               </CardHeader>
@@ -218,7 +227,7 @@ export function DocsPage() {
                   <AlertTitle>{t('Unified Parameter Notes')}</AlertTitle>
                   <AlertDescription>
                     {t(
-                      'Always pass reference media via reference_images, reference_videos, or reference_audios using public HTTPS URLs. Actual supported durations, resolutions, and reference counts depend on the selected model.'
+                      'Use reference_images, reference_videos, or reference_audios with public HTTPS URLs for omni-reference models, and first_frame / last_frame for start/end-frame models. Supported durations, resolutions, audio toggles, and reference limits depend on the selected model.'
                     )}
                   </AlertDescription>
                 </Alert>
@@ -233,10 +242,17 @@ export function DocsPage() {
             </Card>
 
             <CodeExampleCard
-              title={t('Universal Video Generation Example')}
+              title={t('Omni-Reference Video Generation Example')}
               method='POST'
               endpoint='/v1/videos'
               code={buildVideoCreateCurlExample(baseUrl)}
+            />
+
+            <CodeExampleCard
+              title={t('First / Last Frame Video Example')}
+              method='POST'
+              endpoint='/v1/videos'
+              code={buildVideoFramesCurlExample(baseUrl)}
             />
 
             <CodeExampleCard
@@ -244,6 +260,13 @@ export function DocsPage() {
               method='GET'
               endpoint='/v1/videos/{task_id}'
               code={buildVideoPollCurlExample(baseUrl)}
+            />
+
+            <CodeExampleCard
+              title={t('Task Status & Response Example')}
+              method='JSON'
+              endpoint='/v1/videos/{task_id}'
+              code={buildVideoResponseExample()}
             />
           </TabsContent>
 
@@ -287,6 +310,16 @@ export function DocsPage() {
                   </div>
                 </div>
 
+                <Alert>
+                  <Info className='size-4' aria-hidden='true' />
+                  <AlertTitle>{t('Image Plugin Notes')}</AlertTitle>
+                  <AlertDescription>
+                    {t(
+                      'All custom image plugins on this gateway (such as Klong Image, GlobalStore, and Midjourney) use the standard OpenAI Images endpoints and return results synchronously. Pass Midjourney parameters such as --ar 16:9 directly in prompt, and use n=1 for Midjourney and async image models.'
+                    )}
+                  </AlertDescription>
+                </Alert>
+
                 <div className='space-y-2'>
                   <h2 className='text-base font-semibold'>
                     {t('Request Parameters')}
@@ -301,6 +334,13 @@ export function DocsPage() {
               method='POST'
               endpoint='/v1/images/generations'
               code={buildImageGenerateCurlExample(baseUrl)}
+            />
+
+            <CodeExampleCard
+              title={t('Reference & High-Resolution Image Example')}
+              method='POST'
+              endpoint='/v1/images/generations'
+              code={buildImageReferenceCurlExample(baseUrl)}
             />
 
             <CodeExampleCard
