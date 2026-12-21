@@ -150,15 +150,14 @@ func TestBuiltInVendorPluginsDeclareNativeRoutesAndLegacyChannelTypes(t *testing
 }
 
 // The channel form offers upstream fetch only when discovery is declared.
-// Native channel types have separate routing contracts. Metaso's native
-// MiniMax service has no verified model catalog at its generation base.
+// Native channel types have separate routing contracts.
 func TestChannelTaskPluginDiscoveryContract(t *testing.T) {
 	for _, key := range expectedKeys {
 		t.Run(key, func(t *testing.T) {
 			plugin, ok := jsplugin.DefaultRegistry.Generation().Get(key)
 			require.True(t, ok)
 			meta := plugin.Meta
-			if len(meta.ChannelTypes) > 0 || key == "metaso-h3-video" {
+			if len(meta.ChannelTypes) > 0 {
 				return
 			}
 			require.NotNil(t, meta.ModelDiscovery, "missing upstream discovery")
@@ -172,7 +171,7 @@ func TestChannelTaskPluginDiscoveryContract(t *testing.T) {
 }
 
 func TestChannelModelsPreserveExactUpstreamID(t *testing.T) {
-	for _, key := range []string{"midjourney-image", "klong-image-partner", "grok-video", "minimax-h3-video"} {
+	for _, key := range []string{"midjourney-image", "klong-image-partner", "grok-video", "minimax-h3-video", "metaso-h3-video"} {
 		t.Run(key, func(t *testing.T) {
 			plugin, ok := jsplugin.DefaultRegistry.Generation().Get(key)
 			require.True(t, ok)

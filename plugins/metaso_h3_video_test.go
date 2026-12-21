@@ -10,7 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const metasoBaseURL = "https://b.metaso.cn/api/minimax"
+const (
+	metasoBaseURL       = "https://metaso.cn/api/minimax"
+	metasoLegacyBaseURL = "https://b.metaso.cn/api/minimax"
+)
 
 func loadMetasoPlugin(t *testing.T) *jsplugin.LoadedPlugin {
 	t.Helper()
@@ -22,14 +25,18 @@ func loadMetasoPlugin(t *testing.T) *jsplugin.LoadedPlugin {
 }
 
 func metasoSubmitContext(body map[string]any) map[string]any {
-	return map[string]any{"model": "Minimax-H3", "upstreamModel": "Minimax-H3", "baseUrl": metasoBaseURL, "apiKey": "fixture-only", "requestBody": body}
+	return map[string]any{"model": "Minimax-H3", "upstreamModel": "Minimax-H3", "baseUrl": metasoBaseURL, "apiKey": "fixture-only", "publicTaskId": "task_123", "requestBody": body}
+}
+
+func metasoModelContext(model string, body map[string]any) map[string]any {
+	return map[string]any{"model": model, "upstreamModel": model, "baseUrl": metasoBaseURL, "apiKey": "fixture-only", "publicTaskId": "task_123", "requestBody": body}
 }
 
 func metasoMedia(kind, role, url string) map[string]any {
 	return map[string]any{"type": kind, kind: map[string]any{"url": url}, "role": role}
 }
 
-// TestMetasoH3VideoContracts 使用真实插件宿主核实协议和模型隔离，不访问上游。
+// TestMetasoH3VideoContracts 使用真实插件宿主核实通道路由、模型发现与官方插件隔离，不访问上游。
 func TestMetasoH3VideoContracts(t *testing.T) {
 	source, err := plugins.Source("metaso-h3-video")
 	require.NoError(t, err)
@@ -37,17 +44,21 @@ func TestMetasoH3VideoContracts(t *testing.T) {
 	plugin, err := registry.RegisterFactory(source, jsplugin.Options{})
 	require.NoError(t, err)
 	assert.Equal(t, metasoBaseURL, plugin.Meta.BaseURL)
-	assert.Equal(t, "1.2.0", plugin.Meta.Version)
+	assert.Equal(t, []string{"metaso.cn:443", "b.metaso.cn:443"}, plugin.Meta.AllowedHosts)
+	assert.Equal(t, "2.0.0", plugin.Meta.Version)
+	assert.Equal(t, "channel", plugin.Meta.ModelRouting)
+	assert.Empty(t, plugin.Meta.Models)
+	assert.Equal(t, &jsplugin.ModelDiscovery{Protocol: "openai", Path: "/v1/models"}, plugin.Meta.ModelDiscovery)
 	assert.Equal(t, "number", plugin.Meta.UsageSchema["input_video_seconds"].Type)
 	assert.Equal(t, "second", plugin.Meta.UsageSchema["input_video_seconds"].Unit)
-	assert.Equal(t, []string{"Minimax-H3"}, plugin.Meta.Models)
 	assert.Equal(t, []jsplugin.ProtocolClaim{{Name: "openai_video"}}, plugin.Meta.Protocols)
 	assert.Equal(t, []string{"360P", "480P", "720P", "768P", "1080P", "2K", "4K"}, plugin.Meta.UsageSchema["resolution"].Enum)
-	binding, found := registry.Generation().LookupEndpoint("POST", "/v1/videos", "Minimax-H3")
+
+	binding, found := registry.Generation().LookupPluginEndpoint("POST", "/v1/videos", "metaso-h3-video")
 	require.True(t, found)
 	assert.Same(t, plugin, binding.Plugin)
 	_, found = registry.Generation().LookupEndpoint("POST", "/v1/videos", "MiniMax-H3")
-	assert.False(t, found, "保留秘塔对外模型名，不抢占官方模型")
+	assert.False(t, found, "channel 路由插件不抢占静态官方模型 MiniMax-H3")
 	_, found = registry.Generation().LookupEndpoint("POST", "/v1/responses", "Minimax-H3")
 	assert.False(t, found)
 
@@ -56,9 +67,12 @@ func TestMetasoH3VideoContracts(t *testing.T) {
 	assert.Equal(t, metasoBaseURL+"/v2/video_generation", request["url"])
 	assert.Equal(t, "POST", request["method"])
 	assert.Equal(t, true, request["noRetry"])
-	assert.Equal(t, "Bearer fixture-only", request["headers"].(map[string]any)["Authorization"])
+	headers := request["headers"].(map[string]any)
+	assert.Equal(t, "Bearer fixture-only", headers["Authorization"])
+	assert.Equal(t, "metaso-task_123", headers["Idempotency-Key"])
 	assert.JSONEq(t, `{"model":"MiniMax-H3","content":[{"type":"text","text":"flower"}],"duration":5,"resolution":"480p","ratio":"16:9"}`, metasoJSON(t, request["body"]))
 	assert.Equal(t, "text_to_video", commandAction(t, plugin, body))
+
 	hailuoSource, err := plugins.Source("hailuo")
 	require.NoError(t, err)
 	hailuo, err := registry.RegisterFactory(hailuoSource, jsplugin.Options{})
@@ -68,7 +82,7 @@ func TestMetasoH3VideoContracts(t *testing.T) {
 	assert.Same(t, hailuo, binding.Plugin)
 }
 
-// TestMetasoH3NativeExample 确认文档的 content、角色、比例与 false 原样进入上游请求。
+// TestMetasoH3NativeExample 确认文档的 content、角色、比例、generate_audio、tail_frame、mm_file 与 false 原样进入上游请求。
 func TestMetasoH3NativeExample(t *testing.T) {
 	plugin := loadMetasoPlugin(t)
 	const example = `{"model":"MiniMax-H3","content":[{"type":"text","text":"Pull focus to the people in the background and add more steam to the ramen bowl."},{"type":"image_url","image_url":{"url":"https://cdn.example/ramen.png"},"role":"first_frame"}],"resolution":"2K","duration":5,"ratio":"adaptive","fast_mode":false}`
@@ -78,22 +92,133 @@ func TestMetasoH3NativeExample(t *testing.T) {
 	request := metasoHookObject(t, plugin, "buildSubmitRequest", metasoSubmitContext(body))
 	assert.JSONEq(t, example, metasoJSON(t, request["body"]))
 	assert.JSONEq(t, `{"count":1,"seconds":5,"resolution":"2K","input_images":1,"input_videos":0,"input_video_seconds":0,"input_audios":0}`, metasoJSON(t, metasoHookObject(t, plugin, "extractUsage", metasoSubmitContext(body))))
+
 	body["fast_mode"] = true
+	body["generate_audio"] = false
+	body["generate_tail_frame"] = true
 	request = metasoHookObject(t, plugin, "buildSubmitRequest", metasoSubmitContext(body))
-	assert.Equal(t, true, request["body"].(map[string]any)["fast_mode"])
+	reqBody := request["body"].(map[string]any)
+	assert.Equal(t, true, reqBody["fast_mode"])
+	assert.Equal(t, false, reqBody["generate_audio"])
+	assert.Equal(t, true, reqBody["generate_tail_frame"])
+
 	ctx := metasoSubmitContext(body)
 	ctx["usagePurpose"] = "billing_ratios"
 	assert.Empty(t, metasoHookObject(t, plugin, "extractUsage", ctx))
+
+	// mm_file:// 引用与顶层 first_frame / last_frame
+	mmBody := map[string]any{
+		"prompt":      "city night",
+		"seconds":     6,
+		"resolution":  "1080p",
+		"first_frame": "mm_file://424010985738630",
+		"last_frame":  "https://cdn.example/last.png",
+	}
+	mmReq := metasoHookObject(t, plugin, "buildSubmitRequest", metasoModelContext("MiniMax-H3", mmBody))
+	assert.JSONEq(t, `{"model":"MiniMax-H3","content":[{"type":"text","text":"city night"},{"type":"image_url","image_url":{"url":"mm_file://424010985738630"},"role":"first_frame"},{"type":"image_url","image_url":{"url":"https://cdn.example/last.png"},"role":"last_frame"}],"duration":6,"resolution":"1080p","ratio":"adaptive"}`, metasoJSON(t, mmReq["body"]))
+}
+
+func TestMetasoMultiModelSpecs(t *testing.T) {
+	plugin := loadMetasoPlugin(t)
+
+	// MiniMax-H3 1080p 支持 30 秒，2K 最长 15 秒
+	req30 := metasoHookObject(t, plugin, "buildSubmitRequest", metasoModelContext("MiniMax-H3", map[string]any{
+		"prompt": "epic", "seconds": 30, "resolution": "1080p",
+	}))
+	assert.Equal(t, float64(30), req30["body"].(map[string]any)["duration"])
+	_, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", metasoModelContext("MiniMax-H3", map[string]any{
+		"prompt": "epic", "seconds": 16, "resolution": "2K",
+	}))
+	require.Error(t, err)
+
+	// HappyWan: 480p/720p/1080p, 2-45s, model_parameters(generate_audio, seed, output_format), 单尾帧与纯音频
+	hwReq := metasoHookObject(t, plugin, "buildSubmitRequest", metasoModelContext("happywan", map[string]any{
+		"prompt":         "boat",
+		"duration":       45,
+		"resolution":     "720p",
+		"generate_audio": false,
+		"seed":           42,
+		"output_format":  "mp4",
+		"last_frame":     "https://cdn.example/end.png",
+	}))
+	assert.JSONEq(t, `{"model":"happywan","content":[{"type":"text","text":"boat"},{"type":"image_url","image_url":{"url":"https://cdn.example/end.png"},"role":"last_frame"}],"duration":45,"resolution":"720p","ratio":"adaptive","model_parameters":{"generate_audio":false,"seed":42,"output_format":"mp4"}}`, metasoJSON(t, hwReq["body"]))
+
+	// HappyWan 纯音频默认 16:9
+	hwAudio := metasoHookObject(t, plugin, "buildSubmitRequest", metasoModelContext("happywan", map[string]any{
+		"prompt":           "music video",
+		"duration":         2,
+		"reference_audios": []any{"https://cdn.example/a.mp3"},
+	}))
+	assert.Equal(t, "16:9", hwAudio["body"].(map[string]any)["ratio"])
+	assert.Equal(t, "720p", hwAudio["body"].(map[string]any)["resolution"])
+
+	// HappyWan 拒绝首尾帧 + 参考素材混用、拒绝 fast_mode=true
+	_, err = plugin.Engine.Call(t.Context(), "buildSubmitRequest", metasoModelContext("happywan", map[string]any{
+		"prompt": "mix", "duration": 5, "first_frame": "https://cdn.example/1.png", "reference_images": []any{"https://cdn.example/2.png"},
+	}))
+	require.Error(t, err)
+	_, err = plugin.Engine.Call(t.Context(), "buildSubmitRequest", metasoModelContext("happywan", map[string]any{
+		"prompt": "fast", "duration": 5, "fast_mode": true,
+	}))
+	require.Error(t, err)
+
+	// Seedance 2.0 4k (小写), 4-15s, 拒绝 aigc_watermark=true 和首尾帧混用
+	s20 := metasoHookObject(t, plugin, "buildSubmitRequest", metasoModelContext("seedance-2.0", map[string]any{
+		"prompt": "paper boat", "duration": 15, "resolution": "4K", "aigc_watermark": false,
+	}))
+	assert.Equal(t, "4k", s20["body"].(map[string]any)["resolution"])
+	assert.Equal(t, false, s20["body"].(map[string]any)["aigc_watermark"])
+	_, err = plugin.Engine.Call(t.Context(), "buildSubmitRequest", metasoModelContext("seedance-2.0", map[string]any{
+		"prompt": "wm", "duration": 5, "aigc_watermark": true,
+	}))
+	require.Error(t, err)
+	_, err = plugin.Engine.Call(t.Context(), "buildSubmitRequest", metasoModelContext("seedance-2.0", map[string]any{
+		"prompt": "mix", "duration": 5, "first_frame": "https://cdn.example/1.png", "reference_images": []any{"https://cdn.example/2.png"},
+	}))
+	require.Error(t, err)
+	_, err = plugin.Engine.Call(t.Context(), "buildSubmitRequest", metasoModelContext("seedance-2.0-mini", map[string]any{
+		"prompt": "bad res", "duration": 5, "resolution": "1080p",
+	}))
+	require.Error(t, err)
+
+	// Seedance 2.5: 30s + 30 张参考图
+	imgs30 := make([]any, 30)
+	for i := range imgs30 {
+		imgs30[i] = "https://cdn.example/ref.png"
+	}
+	s25 := metasoHookObject(t, plugin, "buildSubmitRequest", metasoModelContext("seedance-2.5", map[string]any{
+		"prompt": "long", "duration": 30, "resolution": "1080p", "reference_images": imgs30,
+	}))
+	assert.Equal(t, "seedance-2.5", s25["body"].(map[string]any)["model"])
+	assert.Equal(t, float64(30), s25["body"].(map[string]any)["duration"])
+
+	// 动态未知视频模型原样保留大小写透传
+	dyn := metasoHookObject(t, plugin, "buildSubmitRequest", metasoModelContext("Future-MiXeD-v3", map[string]any{
+		"prompt": "future", "duration": 5, "resolution": "1080p",
+	}))
+	assert.Equal(t, "Future-MiXeD-v3", dyn["body"].(map[string]any)["model"])
+
+	// 拒绝图片模型
+	_, err = plugin.Engine.Call(t.Context(), "buildSubmitRequest", metasoModelContext("MiniMax-H3-Image", map[string]any{
+		"prompt": "img", "duration": 5,
+	}))
+	require.Error(t, err)
 }
 
 func TestMetasoH3BaseURLs(t *testing.T) {
 	plugin := loadMetasoPlugin(t)
 	for _, test := range []struct{ base, want string }{
-		{"", metasoBaseURL}, {metasoBaseURL + "/", metasoBaseURL},
-		{metasoBaseURL + "/v2", metasoBaseURL}, {metasoBaseURL + "/v2/video_generation", metasoBaseURL},
-		{"https://metaso.cn/api/openai", metasoBaseURL}, {"https://metaso.cn/api/openai/v1/", metasoBaseURL},
+		{"", metasoBaseURL},
+		{"https://metaso.cn", metasoBaseURL},
+		{metasoBaseURL + "/", metasoBaseURL},
+		{metasoBaseURL + "/v2", metasoBaseURL},
+		{metasoBaseURL + "/v2/video_generation", metasoBaseURL},
+		{metasoLegacyBaseURL, metasoLegacyBaseURL},
+		{"https://metaso.cn/api/openai", metasoBaseURL},
+		{"https://metaso.cn/api/openai/v1/", metasoBaseURL},
 		{"https://metaso.cn/api/openai/v1/videos", metasoBaseURL},
-		{"https://proxy.example/prefix", "https://proxy.example/prefix"}, {"https://proxy.example/prefix/v1/videos", "https://proxy.example/prefix"},
+		{"https://proxy.example/prefix", "https://proxy.example/prefix"},
+		{"https://proxy.example/prefix/v1/videos", "https://proxy.example/prefix"},
 	} {
 		t.Run(test.base, func(t *testing.T) {
 			ctx := metasoSubmitContext(map[string]any{"prompt": "flower", "seconds": 5})
@@ -184,6 +309,8 @@ func TestMetasoH3Validation(t *testing.T) {
 		"duplicate first frame": {"content": []any{metasoMedia("image_url", "first_frame", "https://cdn.example/a.png"), metasoMedia("image_url", "first_frame", "https://cdn.example/b.png")}},
 		"nonpublic image":       {"image": "data:image/png;base64,abc"}, "invalid ratio": {"ratio": "5:7"}, "adaptive without visual": {"ratio": "adaptive"},
 		"ratio conflict": {"ratio": "16:9", "aspect_ratio": "9:16"}, "no text": {"prompt": ""},
+		"frame video mix": {"first_frame": "https://cdn.example/a.png", "reference_videos": []any{"https://cdn.example/v.mp4"}},
+		"callback mm_file": {"callback_url": "mm_file://12345"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			body := map[string]any{"prompt": "flower", "seconds": 5}
@@ -200,7 +327,7 @@ func TestMetasoH3Validation(t *testing.T) {
 		_, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", ctx)
 		require.Error(t, err)
 	}
-	for _, size := range []string{"480p", "768P"} {
+	for _, size := range []string{"480p", "768P", "1080p"} {
 		request := metasoHookObject(t, plugin, "buildSubmitRequest", metasoSubmitContext(map[string]any{"prompt": "flower", "seconds": 30, "size": size}))
 		assert.Equal(t, float64(30), request["body"].(map[string]any)["duration"])
 	}
@@ -263,6 +390,24 @@ func TestMetasoH3SubmitAndQueryResults(t *testing.T) {
 	}
 	_, err = plugin.Engine.Call(t.Context(), "parseTaskResult", map[string]any{}, map[string]any{"task": map[string]any{"status": "succeeded"}})
 	require.Error(t, err, "缺失结果地址不能提前报告成功")
+
+	// render FAILURE 时清洗 URL 与密钥
+	rendered, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "render"}, map[string]any{}, map[string]any{
+		"task_id":     "task_fail",
+		"status":      "FAILURE",
+		"fail_reason": "upstream error https://secret.example/x Bearer my-tok sk-12345678",
+		"properties":  map[string]any{"origin_model_name": "happywan"},
+		"data":        map[string]any{"task": map[string]any{"duration": 10}},
+	})
+	require.NoError(t, err)
+	var out map[string]any
+	require.NoError(t, common.UnmarshalJsonStr(metasoJSON(t, rendered), &out))
+	assert.Equal(t, "10", out["seconds"])
+	errObj := out["error"].(map[string]any)
+	assert.Equal(t, "video_generation_failed", errObj["code"])
+	assert.NotContains(t, errObj["message"], "https://")
+	assert.NotContains(t, errObj["message"], "my-tok")
+	assert.NotContains(t, errObj["message"], "sk-12345678")
 }
 
 func TestMetasoH3ArtifactsAndCompletionUsage(t *testing.T) {
@@ -284,6 +429,12 @@ func TestMetasoH3ArtifactsAndCompletionUsage(t *testing.T) {
 	require.ErrorContains(t, err, "artifact_not_found")
 	usage := metasoHookObject(t, plugin, "extractUsageOnComplete", map[string]any{}, map[string]any{"status": "SUCCESS"}, body)
 	assert.Equal(t, map[string]any{"count": float64(1), "seconds": 5.2, "resolution": "2K", "input_images": float64(0), "input_video_seconds": 7.5}, usage, "输入视频按上游秒数结算，音频时长不计入计费事实")
+
+	// Seedance 4k & HappyWan 45s 结算
+	s20Body := map[string]any{"task": map[string]any{"resolution": "4k", "usage": map[string]any{"output_seconds": 45, "input_image_count": 50}}}
+	s20Usage := metasoHookObject(t, plugin, "extractUsageOnComplete", map[string]any{}, map[string]any{"status": "SUCCESS"}, s20Body)
+	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(45), "resolution": "4K", "input_images": float64(50)}, s20Usage)
+
 	for _, test := range []struct {
 		name         string
 		inputSeconds any
@@ -294,7 +445,7 @@ func TestMetasoH3ArtifactsAndCompletionUsage(t *testing.T) {
 			assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(5), "resolution": "480P"}, facts, "无效输入视频秒数不产生计费事实")
 		})
 	}
-	invalid := map[string]any{"task": map[string]any{"resolution": "unknown", "usage": map[string]any{"output_seconds": -1, "input_image_count": 10}}}
+	invalid := map[string]any{"task": map[string]any{"resolution": "unknown", "usage": map[string]any{"output_seconds": -1, "input_image_count": 51}}}
 	for _, test := range []struct {
 		status string
 		body   any

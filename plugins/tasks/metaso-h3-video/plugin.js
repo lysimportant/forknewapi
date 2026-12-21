@@ -1,19 +1,21 @@
-/** 对外提供 OpenAI 视频入口，上游使用秘塔 MiniMax H3 原生 v2 协议。 */
+/** 对外提供 OpenAI 视频入口，上游使用秘塔原生 v2 统一视频接口（MiniMax-H3 / HappyWan / Seedance 2.0 & 2.5）。 */
 export const meta = {
   apiVersion: 1,
   key: "metaso-h3-video",
   name: "Metaso MiniMax H3 Video",
   icon: "MiniMax.Color",
   description: {
-    en: "Metaso native MiniMax H3 video generation with multimodal references",
-    zh: "秘塔 MiniMax H3 原生视频生成，支持多媒体参考输入",
+    en: "Metaso native v2 video generation (MiniMax-H3, HappyWan, Seedance 2.0/2.5) with multimodal references",
+    zh: "秘塔原生 v2 视频生成（MiniMax-H3、HappyWan、Seedance 2.0/2.5），支持多媒体参考输入",
   },
-  version: "1.2.0",
+  version: "2.0.0",
   author: { name: "lysimportant/forknewapi" },
-  website: "https://b.metaso.cn/minimax-h3",
-  baseUrl: "https://b.metaso.cn/api/minimax",
-  allowedHosts: ["b.metaso.cn:443"],
-  models: ["Minimax-H3"],
+  website: "https://metaso.cn/minimax-h3/api-docs",
+  baseUrl: "https://metaso.cn/api/minimax",
+  allowedHosts: ["metaso.cn:443", "b.metaso.cn:443"],
+  models: [],
+  modelRouting: "channel",
+  modelDiscovery: { protocol: "openai", path: "/v1/models" },
   fetchMode: "per_task",
   requiredCapabilities: ["task-submit-no-retry@1"],
   protocols: ["openai_video"],
@@ -67,31 +69,30 @@ export const meta = {
     },
   },
   usageExamples: [
-    { label: "text · 360P · 5s", facts: { count: 1, seconds: 5, resolution: "360P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
-    { label: "text · 480P · 5s", facts: { count: 1, seconds: 5, resolution: "480P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 } },
-    { label: "multimodal · 768P · 5s", facts: { count: 1, seconds: 5, resolution: "768P", input_images: 1, input_videos: 1, input_video_seconds: 0, input_audios: 1 } },
+    {
+      label: "text · 360P · 5s",
+      facts: { count: 1, seconds: 5, resolution: "360P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 },
+    },
+    {
+      label: "text · 480P · 5s",
+      facts: { count: 1, seconds: 5, resolution: "480P", input_images: 0, input_videos: 0, input_video_seconds: 0, input_audios: 0 },
+    },
+    {
+      label: "multimodal · 768P · 5s",
+      facts: { count: 1, seconds: 5, resolution: "768P", input_images: 1, input_videos: 1, input_video_seconds: 0, input_audios: 1 },
+    },
   ],
 };
 
-const MODEL = "Minimax-H3";
-const UPSTREAM_MODEL = "MiniMax-H3";
-const DEFAULT_SIZE = "480p";
-const MIN_SECONDS = 4;
-const MAX_SECONDS = 30;
-const MAX_INPUT_IMAGES = 9;
-const MAX_INPUT_VIDEOS = 3;
-const MAX_INPUT_AUDIOS = 3;
-// 参考视频时长沿用宿主 relaycommon.MaxTaskDurationSeconds 的上限，防止异常上报值成为新的计费倍率。
+const DEFAULT_MODEL = "MiniMax-H3";
 const MAX_INPUT_VIDEO_SECONDS = 3600;
-const MAX_INPUT_TOTAL = MAX_INPUT_IMAGES + MAX_INPUT_VIDEOS + MAX_INPUT_AUDIOS;
-const SIZES = new Set(["480p", "768p", "1080p", "2k"]);
-const SIZE_TO_UPSTREAM = {
-  "480p": "480p",
-  "768p": "768P",
-  "1080p": "1080p",
-  "2k": "2K",
-};
-const LEGACY_SIZE_ALIASES = {
+const MAX_SETTLE_SECONDS = 45;
+const MIN_SETTLE_SECONDS = 2;
+const MAX_SETTLE_IMAGES = 50;
+const ALL_RESOLUTIONS = new Set(["360p", "480p", "720p", "768p", "1080p", "2k", "4k"]);
+const RATIOS = ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"];
+
+const H3_LEGACY_SIZES = {
   "854x480": "480p",
   "480x854": "480p",
   "1280x720": "768p",
@@ -101,23 +102,209 @@ const LEGACY_SIZE_ALIASES = {
   "1792x1024": "2k",
   "1024x1792": "2k",
 };
-const RATIOS = ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"];
+
+const STANDARD_LEGACY_SIZES = {
+  "854x480": "480p",
+  "480x854": "480p",
+  "832x480": "480p",
+  "480x832": "480p",
+  "1280x720": "720p",
+  "720x1280": "720p",
+  "1920x1080": "1080p",
+  "1080x1920": "1080p",
+};
+
+const MODEL_SPECS = {
+  "minimax-h3": {
+    upstreamModel: "MiniMax-H3",
+    kind: "h3",
+    sizes: ["480p", "768p", "1080p", "2k"],
+    sizeMap: { "480p": "480p", "768p": "768P", "1080p": "1080p", "2k": "2K" },
+    legacySizes: H3_LEGACY_SIZES,
+    defaultSize: "480p",
+    minSeconds: 4,
+    maxSeconds: 30,
+    maxSecondsBySize: { "2k": 15 },
+    maxImages: 9,
+    maxVideos: 3,
+    maxAudios: 3,
+    maxTotal: 15,
+    allowFrameRefImageMix: true,
+    allowFrameMediaMix: false,
+    supportsFastMode: true,
+    supportsContextIR: true,
+    supportsTopLevelAudio: true,
+    supportsModelParameters: false,
+    watermarkFalseOnly: false,
+  },
+  happywan: {
+    upstreamModel: "happywan",
+    kind: "happywan",
+    sizes: ["480p", "720p", "1080p"],
+    sizeMap: { "480p": "480p", "720p": "720p", "1080p": "1080p" },
+    legacySizes: STANDARD_LEGACY_SIZES,
+    defaultSize: "720p",
+    minSeconds: 2,
+    maxSeconds: 45,
+    maxSecondsBySize: {},
+    maxImages: 50,
+    maxVideos: 10,
+    maxAudios: 10,
+    maxTotal: 70,
+    allowFrameRefImageMix: false,
+    allowFrameMediaMix: false,
+    supportsFastMode: false,
+    supportsContextIR: false,
+    supportsTopLevelAudio: false,
+    supportsModelParameters: true,
+    watermarkFalseOnly: false,
+  },
+  "seedance-2.0-mini": {
+    upstreamModel: "seedance-2.0-mini",
+    kind: "seedance",
+    sizes: ["480p", "720p"],
+    sizeMap: { "480p": "480p", "720p": "720p" },
+    legacySizes: STANDARD_LEGACY_SIZES,
+    defaultSize: "720p",
+    minSeconds: 4,
+    maxSeconds: 15,
+    maxSecondsBySize: {},
+    maxImages: 9,
+    maxVideos: 3,
+    maxAudios: 3,
+    maxTotal: 15,
+    allowFrameRefImageMix: false,
+    allowFrameMediaMix: false,
+    supportsFastMode: false,
+    supportsContextIR: false,
+    supportsTopLevelAudio: false,
+    supportsModelParameters: false,
+    watermarkFalseOnly: true,
+  },
+  "seedance-2.0-fast": {
+    upstreamModel: "seedance-2.0-fast",
+    kind: "seedance",
+    sizes: ["480p", "720p"],
+    sizeMap: { "480p": "480p", "720p": "720p" },
+    legacySizes: STANDARD_LEGACY_SIZES,
+    defaultSize: "720p",
+    minSeconds: 4,
+    maxSeconds: 15,
+    maxSecondsBySize: {},
+    maxImages: 9,
+    maxVideos: 3,
+    maxAudios: 3,
+    maxTotal: 15,
+    allowFrameRefImageMix: false,
+    allowFrameMediaMix: false,
+    supportsFastMode: false,
+    supportsContextIR: false,
+    supportsTopLevelAudio: false,
+    supportsModelParameters: false,
+    watermarkFalseOnly: true,
+  },
+  "seedance-2.0": {
+    upstreamModel: "seedance-2.0",
+    kind: "seedance",
+    sizes: ["480p", "720p", "1080p", "4k"],
+    sizeMap: { "480p": "480p", "720p": "720p", "1080p": "1080p", "4k": "4k" },
+    legacySizes: STANDARD_LEGACY_SIZES,
+    defaultSize: "720p",
+    minSeconds: 4,
+    maxSeconds: 15,
+    maxSecondsBySize: {},
+    maxImages: 9,
+    maxVideos: 3,
+    maxAudios: 3,
+    maxTotal: 15,
+    allowFrameRefImageMix: false,
+    allowFrameMediaMix: false,
+    supportsFastMode: false,
+    supportsContextIR: false,
+    supportsTopLevelAudio: false,
+    supportsModelParameters: false,
+    watermarkFalseOnly: true,
+  },
+  "seedance-2.5": {
+    upstreamModel: "seedance-2.5",
+    kind: "seedance",
+    sizes: ["480p", "720p", "1080p"],
+    sizeMap: { "480p": "480p", "720p": "720p", "1080p": "1080p" },
+    legacySizes: STANDARD_LEGACY_SIZES,
+    defaultSize: "720p",
+    minSeconds: 4,
+    maxSeconds: 30,
+    maxSecondsBySize: {},
+    maxImages: 30,
+    maxVideos: 10,
+    maxAudios: 10,
+    maxTotal: 50,
+    allowFrameRefImageMix: false,
+    allowFrameMediaMix: false,
+    supportsFastMode: false,
+    supportsContextIR: false,
+    supportsTopLevelAudio: false,
+    supportsModelParameters: false,
+    watermarkFalseOnly: true,
+  },
+};
 
 /** 去除字符串两端空白；空值统一返回空字符串。 */
 function trimmed(value) {
   return typeof value === "string" ? value.trim() : String(value || "").trim();
 }
 
-/** 迁移旧工厂地址；自定义代理保留主机与路径前缀。 */
+/** 根据渠道模型 ID 解析能力规格；未知未来视频模型保留原始大小写透传给上游。 */
+function resolveModelSpec(rawModel) {
+  const exact = trimmed(rawModel) || DEFAULT_MODEL;
+  const lower = exact.toLowerCase();
+  if (lower === "minimax-h3-image") {
+    throw new Error("MiniMax-H3-Image is an image model and is not supported by metaso-h3-video");
+  }
+  if (Object.prototype.hasOwnProperty.call(MODEL_SPECS, lower)) {
+    return MODEL_SPECS[lower];
+  }
+  return {
+    upstreamModel: exact,
+    kind: "dynamic",
+    sizes: ["480p", "720p", "768p", "1080p", "2k", "4k"],
+    sizeMap: { "480p": "480p", "720p": "720p", "768p": "768P", "1080p": "1080p", "2k": "2K", "4k": "4k" },
+    legacySizes: STANDARD_LEGACY_SIZES,
+    defaultSize: "720p",
+    minSeconds: 2,
+    maxSeconds: 45,
+    maxSecondsBySize: {},
+    maxImages: 50,
+    maxVideos: 10,
+    maxAudios: 10,
+    maxTotal: 70,
+    allowFrameRefImageMix: false,
+    allowFrameMediaMix: false,
+    supportsFastMode: true,
+    supportsContextIR: true,
+    supportsTopLevelAudio: true,
+    supportsModelParameters: false,
+    watermarkFalseOnly: false,
+  };
+}
+
+/** 迁移旧域名与 OpenAI 兼容地址；自定义代理保留主机与路径前缀。 */
 function apiBase(ctx) {
   let base = trimmed(ctx.baseUrl || meta.baseUrl).replace(/\/+$/, "");
   if (!/^https?:\/\/[^\s/?#@]+(?:\/[^\s?#]*)?$/.test(base))
     throw new Error("channel base URL must be an HTTP(S) API base without credentials, query or fragment");
-  if (/^https:\/\/metaso\.cn\/api\/openai(?:\/v1(?:\/videos)?)?$/.test(base)) base = meta.baseUrl;
-  return base.replace(/\/(?:v2(?:\/video_generation)?|v1(?:\/videos)?)$/, "") + "/v2";
+  if (/^https:\/\/metaso\.cn$/i.test(base)) base = meta.baseUrl;
+  if (/^https:\/\/(?:b\.)?metaso\.cn\/api\/openai(?:\/v1(?:\/videos)?)?$/i.test(base)) base = meta.baseUrl;
+  return base.replace(/\/(?:v2(?:\/video_generation)?|v1(?:\/videos)?)$/i, "") + "/v2";
 }
 
-/** 校验公开媒体 URL；媒体类型由字段名保留给上游。 */
+/** 校验公开 HTTP(S) URL。 */
+function publicHTTPURL(value, field) {
+  if (typeof value !== "string" || !/^https?:\/\/[^\s]+$/i.test(value.trim())) throw new Error(field + " must be a public HTTP(S) URL");
+  return value.trim();
+}
+
+/** 校验媒体输入 URL：允许公开 HTTP(S) URL 与当前账号的 mm_file://<file_id>。 */
 function mediaURL(value, field) {
   let url = value;
   if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -125,11 +312,12 @@ function mediaURL(value, field) {
     url = value[urlField] === undefined ? value.url : value[urlField];
     if (url && typeof url === "object" && !Array.isArray(url)) url = url.url;
   }
-  if (typeof url !== "string" || !/^https?:\/\/[^\s]+$/i.test(url.trim())) throw new Error(field + " items must be public HTTP(S) URLs");
-  return url.trim();
+  const text = typeof url === "string" ? url.trim() : "";
+  if (/^https?:\/\/[^\s]+$/i.test(text) || /^mm_file:\/\/[A-Za-z0-9._-]+$/.test(text)) return text;
+  throw new Error(field + " items must be public HTTP(S) URLs or mm_file:// IDs");
 }
 
-/** 读取单值、数组或 JSON 数组中的公开媒体 URL。 */
+/** 读取单值、数组或 JSON 数组中的媒体 URL。 */
 function mediaList(value, field) {
   if (value === undefined || value === null || value === "") return [];
   let source = value;
@@ -146,14 +334,14 @@ function mediaList(value, field) {
   });
 }
 
-/** 解析 JSON、表单或 multipart 请求；秘塔合同不接受文件上传。 */
+/** 解析 JSON、表单或 multipart 请求；秘塔原生合同不接受文件上传。 */
 function decodedBody(body) {
   if (!body || !["json", "form", "multipart"].includes(body.kind)) throw new Error("JSON, form, or multipart body required");
   if (body.kind === "json") {
     if (!body.value || typeof body.value !== "object" || Array.isArray(body.value)) throw new Error("JSON object required");
     return Object.assign({}, body.value);
   }
-  if ((body.files || []).length) throw new Error("Metaso H3 requires a public image URL; file uploads are unsupported");
+  if ((body.files || []).length) throw new Error("Metaso native v2 requires public HTTP(S) URLs or mm_file:// IDs; file uploads are unsupported");
   const request = {};
   for (const key of Object.keys(body.fields || {})) {
     const values = body.fields[key];
@@ -186,11 +374,17 @@ function parameter(request, metadata, key) {
   return request[key] === undefined ? metadata[key] : request[key];
 }
 
+function strictBoolean(value, key) {
+  if (value === "true" || value === "false") value = value === "true";
+  if (typeof value !== "boolean") throw new Error(key + " must be a boolean");
+  return value;
+}
+
 function mediaItem(type, url, role) {
   return { type, [type]: { url: mediaURL(url, type === "video_url" ? "videos" : type === "audio_url" ? "audios" : "images") }, role };
 }
 
-/** 保留原生 content 的角色；兼容旧请求和 Canvas 的多媒体字段。 */
+/** 保留原生 content 的角色；兼容旧请求、首尾帧简写字段与 Canvas 多媒体字段。 */
 function contentInputs(request, metadata) {
   let supplied = parameter(request, metadata, "content");
   if (typeof supplied === "string") {
@@ -223,12 +417,13 @@ function contentInputs(request, metadata) {
   const videos = mediaList(request.videos || request.reference_videos || metadata.reference_video, "videos").concat(mediaList(request.video, "videos"));
   const audios = mediaList(request.audios || request.reference_audios || metadata.reference_audio, "audios").concat(mediaList(request.audio, "audios"));
   const images = mediaList(request.images || request.reference_images, "images");
+  const mode = trimmed(request.mode);
   const referenceMode =
-    trimmed(request.mode) === "omni_reference" ||
-    trimmed(request.mode) === "multi_reference" ||
+    mode === "omni_reference" ||
+    mode === "multi_reference" ||
     request.reference_images !== undefined ||
-    videos.length ||
-    audios.length ||
+    videos.length > 0 ||
+    audios.length > 0 ||
     images.length > 2;
   images.forEach(function (url, index) {
     content.push(mediaItem("image_url", url, referenceMode ? "reference_image" : index === 0 ? "first_frame" : "last_frame"));
@@ -236,8 +431,13 @@ function contentInputs(request, metadata) {
   for (const url of mediaList(request.input_reference, "images").concat(mediaList(request.image, "images")))
     content.push(mediaItem("image_url", url, "first_frame"));
   for (const role of ["first_frame", "last_frame"]) {
-    const url = parameter(request, metadata, role + "_image");
-    if (url !== undefined) content.push(mediaItem("image_url", url, role));
+    const shortVal = parameter(request, metadata, role);
+    const imgVal = parameter(request, metadata, role + "_image");
+    if (shortVal !== undefined && imgVal !== undefined && JSON.stringify(shortVal) !== JSON.stringify(imgVal)) {
+      throw new Error(role + " conflicts with " + role + "_image");
+    }
+    const url = shortVal !== undefined ? shortVal : imgVal;
+    if (url !== undefined && url !== null && url !== "") content.push(mediaItem("image_url", url, role));
   }
   for (const url of videos) content.push(mediaItem("video_url", url, "reference_video"));
   for (const url of audios) content.push(mediaItem("audio_url", url, "reference_audio"));
@@ -258,10 +458,20 @@ function contentInputs(request, metadata) {
   return content;
 }
 
-/** 解析提示词、时长、尺寸和多媒体引用，输出计费事实。 */
+/** 将清晰度标签或旧版像素尺寸归一化为计费档位和上游请求尺寸。 */
+function normalizeSize(value, spec) {
+  const raw = trimmed(value).toLowerCase();
+  const size = spec.sizes.includes(raw) ? raw : spec.legacySizes[raw];
+  if (!size || !spec.sizes.includes(size)) {
+    throw new Error("size must be one of " + spec.sizes.join(", ") + " for " + spec.upstreamModel);
+  }
+  return { size, upstreamSize: spec.sizeMap[size] || size };
+}
+
+/** 解析提示词、时长、尺寸、比例和多媒体引用，输出计费事实。 */
 function normalizeRequest(request, model) {
   if (!request || typeof request !== "object" || Array.isArray(request)) throw new Error("request body must be an object");
-  if (model !== MODEL && model !== UPSTREAM_MODEL) throw new Error("unsupported Metaso H3 model");
+  const spec = resolveModelSpec(model);
   const metadata = requestMetadata(request);
   const content = contentInputs(request, metadata);
   if (request.seconds === undefined && request.duration === undefined) throw new Error("seconds or duration is required");
@@ -269,15 +479,24 @@ function normalizeRequest(request, model) {
     throw new Error("seconds and duration conflict");
   const rawSeconds = request.seconds === undefined ? request.duration : request.seconds;
   const seconds = Number(rawSeconds);
-  if ((typeof rawSeconds !== "number" && typeof rawSeconds !== "string") || !Number.isSafeInteger(seconds) || seconds < MIN_SECONDS || seconds > MAX_SECONDS)
-    throw new Error("seconds must be an integer between 4 and 30");
+  if (
+    (typeof rawSeconds !== "number" && typeof rawSeconds !== "string") ||
+    !Number.isSafeInteger(seconds) ||
+    seconds < spec.minSeconds ||
+    seconds > spec.maxSeconds
+  ) {
+    throw new Error("seconds must be an integer between " + spec.minSeconds + " and " + spec.maxSeconds + " for " + spec.upstreamModel);
+  }
   const resolution = parameter(request, metadata, "resolution");
   const rawSize = request.size === undefined ? resolution : request.size;
   const alternateSize = request.size === undefined ? undefined : resolution;
-  const normalizedSize = normalizeSize(rawSize || DEFAULT_SIZE);
-  if (alternateSize !== undefined && normalizeSize(alternateSize).size !== normalizedSize.size) throw new Error("size and resolution conflict");
+  const normalizedSize = normalizeSize(rawSize || spec.defaultSize, spec);
+  if (alternateSize !== undefined && normalizeSize(alternateSize, spec).size !== normalizedSize.size) throw new Error("size and resolution conflict");
   const size = normalizedSize.size;
-  if ((size === "1080p" || size === "2k") && seconds > 15) throw new Error("1080p and 2K support at most 15 seconds");
+  const sizeMaxSeconds = spec.maxSecondsBySize[size];
+  if (sizeMaxSeconds !== undefined && seconds > sizeMaxSeconds) {
+    throw new Error(size.toUpperCase() + " supports at most " + sizeMaxSeconds + " seconds for " + spec.upstreamModel);
+  }
   const images = content.filter(function (item) {
     return item.type === "image_url";
   });
@@ -287,23 +506,36 @@ function normalizeRequest(request, model) {
   const audios = content.filter(function (item) {
     return item.type === "audio_url";
   });
+  const frameImages = images.filter(function (item) {
+    return item.role === "first_frame" || item.role === "last_frame";
+  });
+  const refImages = images.filter(function (item) {
+    return item.role === "reference_image";
+  });
+  if (frameImages.length > 0) {
+    if (!spec.allowFrameMediaMix && (videos.length > 0 || audios.length > 0)) {
+      throw new Error("first_frame/last_frame cannot be mixed with reference_video or reference_audio");
+    }
+    if (!spec.allowFrameRefImageMix && refImages.length > 0) {
+      throw new Error(spec.upstreamModel + " does not allow mixing first_frame/last_frame with reference_image");
+    }
+  }
   const total = images.length + videos.length + audios.length;
-  if (images.length > MAX_INPUT_IMAGES) throw new Error("multimodal references cannot exceed 9 images");
-  if (videos.length > MAX_INPUT_VIDEOS) throw new Error("multimodal references cannot exceed 3 videos");
-  if (audios.length > MAX_INPUT_AUDIOS) throw new Error("multimodal references cannot exceed 3 audios");
-  if (total > MAX_INPUT_TOTAL) throw new Error("multimodal references cannot exceed 15 items");
+  if (images.length > spec.maxImages) throw new Error("multimodal references cannot exceed " + spec.maxImages + " images for " + spec.upstreamModel);
+  if (videos.length > spec.maxVideos) throw new Error("multimodal references cannot exceed " + spec.maxVideos + " videos for " + spec.upstreamModel);
+  if (audios.length > spec.maxAudios) throw new Error("multimodal references cannot exceed " + spec.maxAudios + " audios for " + spec.upstreamModel);
+  if (total > spec.maxTotal) throw new Error("multimodal references cannot exceed " + spec.maxTotal + " items for " + spec.upstreamModel);
   const explicitRatio = parameter(request, metadata, "ratio");
   const aspectRatio = parameter(request, metadata, "aspect_ratio");
   if (explicitRatio !== undefined && aspectRatio !== undefined && explicitRatio !== aspectRatio) throw new Error("ratio and aspect_ratio conflict");
-  const pixelRatio = LEGACY_SIZE_ALIASES[trimmed(rawSize)]
-    ? Number(trimmed(rawSize).split("x")[0]) > Number(trimmed(rawSize).split("x")[1])
-      ? "16:9"
-      : "9:16"
-    : "";
+  const rawSizeKey = trimmed(rawSize).toLowerCase();
+  const pixelRatio =
+    spec.legacySizes[rawSizeKey] && /^\d+x\d+$/.test(rawSizeKey) ? (Number(rawSizeKey.split("x")[0]) > Number(rawSizeKey.split("x")[1]) ? "16:9" : "9:16") : "";
   const ratio = trimmed(explicitRatio === undefined ? aspectRatio : explicitRatio) || pixelRatio || (images.length || videos.length ? "adaptive" : "16:9");
   if (!RATIOS.includes(ratio)) throw new Error("unsupported ratio");
   if (ratio === "adaptive" && !images.length && !videos.length) throw new Error("ratio adaptive requires an image or video input");
   return {
+    spec,
     content,
     metadata,
     ratio,
@@ -319,37 +551,121 @@ function normalizeRequest(request, model) {
   };
 }
 
-/** 将清晰度标签或旧版像素尺寸归一化为计费档位和秘塔请求尺寸。 */
-function normalizeSize(value) {
-  const raw = trimmed(value).toLowerCase();
-  const size = SIZES.has(raw) ? raw : LEGACY_SIZE_ALIASES[raw];
-  if (!size) throw new Error("size must be one of 480p, 768p, 1080p, or 2k");
-  return { size, upstreamSize: SIZE_TO_UPSTREAM[size] };
+/** 读取并校验 HappyWan model_parameters 对象及顶层简写字段。 */
+function buildModelParameters(request, metadata) {
+  let base = parameter(request, metadata, "model_parameters");
+  if (typeof base === "string") {
+    try {
+      base = JSON.parse(base);
+    } catch {
+      throw new Error("model_parameters must be a JSON object string");
+    }
+  }
+  if (base !== undefined && (!base || typeof base !== "object" || Array.isArray(base))) {
+    throw new Error("model_parameters must be a JSON object");
+  }
+  const params = Object.assign({}, base || {});
+  const audio = parameter(request, metadata, "generate_audio");
+  if (audio !== undefined) {
+    const parsedAudio = strictBoolean(audio, "generate_audio");
+    if (params.generate_audio !== undefined && strictBoolean(params.generate_audio, "model_parameters.generate_audio") !== parsedAudio) {
+      throw new Error("generate_audio conflicts with model_parameters.generate_audio");
+    }
+    params.generate_audio = parsedAudio;
+  } else if (params.generate_audio !== undefined) {
+    params.generate_audio = strictBoolean(params.generate_audio, "model_parameters.generate_audio");
+  }
+  const seed = parameter(request, metadata, "seed");
+  if (seed !== undefined) {
+    const parsedSeed = Number(seed);
+    if (!Number.isSafeInteger(parsedSeed) || parsedSeed < 0 || parsedSeed > 2147483647) {
+      throw new Error("seed must be an integer between 0 and 2147483647");
+    }
+    if (params.seed !== undefined && Number(params.seed) !== parsedSeed) {
+      throw new Error("seed conflicts with model_parameters.seed");
+    }
+    params.seed = parsedSeed;
+  } else if (params.seed !== undefined) {
+    const parsedSeed = Number(params.seed);
+    if (!Number.isSafeInteger(parsedSeed) || parsedSeed < 0 || parsedSeed > 2147483647) {
+      throw new Error("model_parameters.seed must be an integer between 0 and 2147483647");
+    }
+    params.seed = parsedSeed;
+  }
+  const outputFormat = parameter(request, metadata, "output_format");
+  if (outputFormat !== undefined) {
+    const fmt = trimmed(outputFormat).toLowerCase();
+    if (fmt !== "mp4") throw new Error("output_format must be mp4");
+    params.output_format = fmt;
+  } else if (params.output_format !== undefined) {
+    const fmt = trimmed(params.output_format).toLowerCase();
+    if (fmt !== "mp4") throw new Error("model_parameters.output_format must be mp4");
+    params.output_format = fmt;
+  }
+  return Object.keys(params).length > 0 ? params : undefined;
 }
 
-/** 把内部请求转换为秘塔 MiniMax 原生 JSON，保留显式 false。 */
+/** 把内部请求转换为秘塔原生 v2 JSON，保留显式 false 与模型级扩展参数。 */
 function upstreamBody(request, model) {
   const facts = normalizeRequest(request, model);
-  const body = { model: UPSTREAM_MODEL, content: facts.content, resolution: facts.upstreamSize, duration: facts.seconds, ratio: facts.ratio };
-  for (const key of ["fast_mode", "aigc_watermark", "context_ir_enabled"]) {
-    let value = parameter(request, facts.metadata, key);
-    if (value === undefined) continue;
-    if (value === "true" || value === "false") value = value === "true";
-    if (typeof value !== "boolean") throw new Error(key + " must be a boolean");
-    body[key] = value;
+  const spec = facts.spec;
+  const body = {
+    model: spec.upstreamModel,
+    content: facts.content,
+    resolution: facts.upstreamSize,
+    duration: facts.seconds,
+    ratio: facts.ratio,
+  };
+  const fastMode = parameter(request, facts.metadata, "fast_mode");
+  if (fastMode !== undefined) {
+    const val = strictBoolean(fastMode, "fast_mode");
+    if (!spec.supportsFastMode && val) throw new Error("fast_mode is not supported by " + spec.upstreamModel);
+    if (spec.supportsFastMode) body.fast_mode = val;
+  }
+  const contextIR = parameter(request, facts.metadata, "context_ir_enabled");
+  if (contextIR !== undefined) {
+    const val = strictBoolean(contextIR, "context_ir_enabled");
+    if (!spec.supportsContextIR && val) throw new Error("context_ir_enabled is not supported by " + spec.upstreamModel);
+    if (spec.supportsContextIR) body.context_ir_enabled = val;
+  }
+  const tailFrame = parameter(request, facts.metadata, "generate_tail_frame");
+  if (tailFrame !== undefined) {
+    body.generate_tail_frame = strictBoolean(tailFrame, "generate_tail_frame");
+  }
+  const watermark = parameter(request, facts.metadata, "aigc_watermark");
+  if (watermark !== undefined) {
+    const val = strictBoolean(watermark, "aigc_watermark");
+    if (spec.watermarkFalseOnly && val) throw new Error("aigc_watermark=true is not supported by " + spec.upstreamModel);
+    body.aigc_watermark = val;
+  }
+  if (spec.supportsTopLevelAudio) {
+    const audio = parameter(request, facts.metadata, "generate_audio");
+    if (audio !== undefined) body.generate_audio = strictBoolean(audio, "generate_audio");
+  }
+  if (spec.supportsModelParameters) {
+    const modelParams = buildModelParameters(request, facts.metadata);
+    if (modelParams) body.model_parameters = modelParams;
   }
   const callback = parameter(request, facts.metadata, "callback_url");
-  if (callback !== undefined) body.callback_url = mediaURL(callback, "callback_url");
+  if (callback !== undefined) body.callback_url = publicHTTPURL(callback, "callback_url");
   return { body, facts };
 }
 
 /** 生成秘塔视频创建请求；提交结果未知时禁止宿主自动重试。 */
 export function buildSubmitRequest(ctx) {
   const built = upstreamBody(ctx.requestBody, ctx.upstreamModel || ctx.model);
+  const headers = {
+    Authorization: "Bearer " + ctx.apiKey,
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  };
+  if (typeof ctx.publicTaskId === "string" && /^[A-Za-z0-9_-]{1,150}$/.test(ctx.publicTaskId)) {
+    headers["Idempotency-Key"] = "metaso-" + ctx.publicTaskId;
+  }
   return {
     url: apiBase(ctx) + "/video_generation",
     method: "POST",
-    headers: { Authorization: "Bearer " + ctx.apiKey, "Content-Type": "application/json", Accept: "application/json" },
+    headers,
     body: built.body,
     noRetry: true,
   };
@@ -392,13 +708,14 @@ export function extractUsageOnComplete(_task, result, body) {
   const usage = task.usage || {};
   const facts = {};
   const size = trimmed(task.resolution).toLowerCase();
-  if (SIZES.has(size)) facts.resolution = size.toUpperCase();
+  if (ALL_RESOLUTIONS.has(size)) facts.resolution = size.toUpperCase();
   const seconds = usage.output_seconds === undefined ? task.duration : usage.output_seconds;
-  if (typeof seconds === "number" && Number.isFinite(seconds) && seconds >= MIN_SECONDS && seconds <= MAX_SECONDS) facts.seconds = seconds;
+  if (typeof seconds === "number" && Number.isFinite(seconds) && seconds >= MIN_SETTLE_SECONDS && seconds <= MAX_SETTLE_SECONDS) facts.seconds = seconds;
   const images = usage.input_image_count;
-  if (typeof images === "number" && Number.isSafeInteger(images) && images >= 0 && images <= MAX_INPUT_IMAGES) facts.input_images = images;
+  if (typeof images === "number" && Number.isSafeInteger(images) && images >= 0 && images <= MAX_SETTLE_IMAGES) facts.input_images = images;
   const videoSeconds = usage.input_seconds;
-  if (typeof videoSeconds === "number" && Number.isFinite(videoSeconds) && videoSeconds > 0 && videoSeconds <= MAX_INPUT_VIDEO_SECONDS) facts.input_video_seconds = videoSeconds;
+  if (typeof videoSeconds === "number" && Number.isFinite(videoSeconds) && videoSeconds > 0 && videoSeconds <= MAX_INPUT_VIDEO_SECONDS)
+    facts.input_video_seconds = videoSeconds;
   if (!Object.keys(facts).length) return null;
   facts.count = 1;
   return facts;
@@ -424,6 +741,15 @@ function apiError(body) {
   if (body.base_resp && Number(body.base_resp.status_code) !== 0)
     return { code: Number(body.base_resp.status_code), message: trimmed(body.base_resp.status_msg) || "upstream video request failed" };
   return null;
+}
+
+function sanitizeError(raw) {
+  return String(raw || "")
+    .replace(/https?:\/\/[^\s"'<>)\]}，。；！？、]+/gi, " ")
+    .replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
+    .replace(/\bsk-[A-Za-z0-9_-]{4,}/g, "[redacted]")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 }
 
 /** 映射秘塔异步任务状态；未知状态保持未知，避免误报成功。 */
@@ -456,7 +782,7 @@ export function parseTaskResult(_ctx, body) {
   const result = { status };
   if (status === "FAILURE") result.reason = trimmed(task.error && task.error.message) || "upstream video generation failed";
   if (status === "SUCCESS") {
-    result.url = mediaURL(task.content && task.content.url, "video result");
+    result.url = publicHTTPURL(task.content && task.content.url, "video result");
     result.progress = "100%";
   } else {
     const progress = Number(task.progress);
@@ -484,13 +810,13 @@ export function buildContentRequest(ctx) {
   const url = artifactURL(ctx);
   if (!url) throw new Error("artifact_not_found");
   return {
-    url: mediaURL(url, "video result"),
+    url: publicHTTPURL(url, "video result"),
     method: ctx.clientRequest.method,
     credentialless: true,
   };
 }
 
-/** 注册 OpenAI 视频入口；模型身份始终保持 Minimax-H3，不添加 sora-2 映射。 */
+/** 注册 OpenAI 视频入口，按渠道模型透传并兼容多种视频模型。 */
 export const protocols = {
   openai_video: {
     decodeRequest: function (ctx) {
@@ -506,7 +832,24 @@ export const protocols = {
     },
     render: function (_ctx, task) {
       const statuses = { NOT_START: "queued", SUBMITTED: "queued", QUEUED: "queued", IN_PROGRESS: "in_progress", SUCCESS: "completed", FAILURE: "failed" };
-      return { id: task.task_id, object: "video", model: (task.properties || {}).origin_model_name || MODEL, status: statuses[task.status] || "unknown" };
+      const output = {
+        id: task.task_id,
+        object: "video",
+        model: (task.properties || {}).origin_model_name || DEFAULT_MODEL,
+        status: statuses[task.status] || "unknown",
+      };
+      const taskData = queryTask(task.data || {});
+      if (taskData && Number.isInteger(taskData.duration) && taskData.duration > 0 && taskData.duration <= MAX_SETTLE_SECONDS) {
+        output.seconds = String(taskData.duration);
+      }
+      if (task.status === "FAILURE") {
+        const rawReason = task.fail_reason || (taskData && taskData.error && taskData.error.message) || "";
+        output.error = {
+          code: "video_generation_failed",
+          message: sanitizeError(rawReason) || "Upstream video generation failed",
+        };
+      }
+      return output;
     },
   },
 };

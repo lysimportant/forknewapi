@@ -686,16 +686,15 @@ func canvasInputMediaProfile(name string, profile canvasProfile, candidates []ca
 			// 笑笑中转统一视频接口接收 metadata.content 形状的参考素材；站点公开上限最高为
 			// 50 图 / 10 视频 / 10 音频（合计 70），具体仍由上游按模型校验。
 			input = canvasVideoInputProfile{adapter: "seedance-video", images: 50, videos: 10, audios: 10, total: 70}
+		} else if candidate.Plugin.Meta.Key == "metaso-h3-video" {
+			// 秘塔统一 /api/minimax/v2/video_generation 接口支持 MiniMax-H3、happywan、
+			// seedance-2.0-*、seedance-2.5 等动态模型，具体素材上限由上游按模型校验。
+			input = canvasVideoInputProfile{unlimited: true}
 		} else if name == "MiniMax-H3" {
 			if candidate.Plugin.Meta.Key != "hailuo" || !slices.Contains([]string{"MiniMax-H3", "h3"}, candidate.UpstreamModel) {
 				return canvasVideoInputProfile{}, false
 			}
 			input = canvasVideoInputProfile{images: 9, videos: 3, audios: 3, total: 15}
-		} else if name == "Minimax-H3" {
-			if candidate.Plugin.Meta.Key != "metaso-h3-video" || candidate.UpstreamModel != "Minimax-H3" {
-				return canvasVideoInputProfile{}, false
-			}
-			input = canvasVideoInputProfile{unlimited: true}
 		} else {
 			if !canvasYuanModel(name) {
 				return canvasVideoInputProfile{}, false

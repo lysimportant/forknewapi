@@ -425,24 +425,41 @@ func TestCanvasReferenceImagesRequirePublicURL(t *testing.T) {
 	}
 }
 
-// TestCanvasMetasoH3ReferenceProfile 验证秘塔精确模型向 Canvas 发布多媒体参考能力。
+// TestCanvasMetasoH3ReferenceProfile 验证秘塔通道路由插件向 Canvas 发布多媒体参考能力（覆盖 mt-h3 -> MiniMax-H3、happywan、seedance-2.5）。
 func TestCanvasMetasoH3ReferenceProfile(t *testing.T) {
-	withTieredBillingConfig(t, map[string]string{"Minimax-H3": "tiered_expr"}, map[string]string{"Minimax-H3": `u("seconds") * 0.2`})
+	db := setupCanvasBridgeDB(t, "sqlite")
+	channel := canvasFixtureChannel(t, db, "default", "mt-h3", "happywan", "seedance-2.5")
+	require.NoError(t, db.Model(channel).Updates(map[string]any{
+		"type":          constant.ChannelTypeTaskPlugin,
+		"setting":       `{"task_plugin_key":"metaso-h3-video"}`,
+		"model_mapping": `{"mt-h3":"MiniMax-H3"}`,
+	}).Error)
+	model.InitChannelCache()
+	withTieredBillingConfig(t,
+		map[string]string{"mt-h3": "tiered_expr", "happywan": "tiered_expr", "seedance-2.5": "tiered_expr"},
+		map[string]string{"mt-h3": `u("seconds") * 0.2`, "happywan": `u("seconds") * 0.2`, "seedance-2.5": `u("seconds") * 0.2`},
+	)
 	generation := jsplugin.DefaultRegistry.Generation()
 	plugin, found := generation.Get("metaso-h3-video")
 	require.True(t, found)
-	candidate := canvasCandidate{
-		Channel:       &model.Channel{Id: 1, Type: constant.ChannelTypeTaskPlugin},
-		Plugin:        plugin,
-		Generation:    generation,
-		UpstreamModel: "Minimax-H3",
-	}
 	profile := canvasProfile{MediaType: "video", Contract: "newapi-video-v1", Path: "/v1/videos"}
-	input, supported := canvasInputMediaProfile("Minimax-H3", profile, []canvasCandidate{candidate})
-	require.True(t, supported)
-	assert.Equal(t, canvasVideoInputProfile{unlimited: true}, input)
-	assert.Equal(t, []string{"text", "image", "video", "audio"}, canvasInputMediaTypes("Minimax-H3", profile, []canvasCandidate{candidate}))
-	assert.False(t, canvasYuanModel("Minimax-H3"))
+	for _, tc := range []struct{ publicModel, upstreamModel string }{
+		{"mt-h3", "MiniMax-H3"},
+		{"happywan", "happywan"},
+		{"seedance-2.5", "seedance-2.5"},
+	} {
+		candidate := canvasCandidate{
+			Channel:       &model.Channel{Id: channel.Id, Type: constant.ChannelTypeTaskPlugin},
+			Plugin:        plugin,
+			Generation:    generation,
+			UpstreamModel: tc.upstreamModel,
+		}
+		input, supported := canvasInputMediaProfile(tc.publicModel, profile, []canvasCandidate{candidate})
+		require.True(t, supported, tc.publicModel)
+		assert.Equal(t, canvasVideoInputProfile{unlimited: true}, input, tc.publicModel)
+		assert.Equal(t, []string{"text", "image", "video", "audio"}, canvasInputMediaTypes(tc.publicModel, profile, []canvasCandidate{candidate}), tc.publicModel)
+		assert.False(t, canvasYuanModel(tc.publicModel), tc.publicModel)
+	}
 
 	media := make([]any, 10)
 	for index := range media {
