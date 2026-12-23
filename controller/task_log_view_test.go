@@ -1,29 +1,43 @@
 package controller
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestTaskLogDTOSeparatesUserAdminAndRootDetails(t *testing.T) {
 	task := &model.Task{
-		TaskID:   "task_public",
-		Platform: "document-parser",
+		TaskID:     "task_public",
+		Platform:   "ailingg-video",
+		ChannelId:  3,
+		Status:     model.TaskStatusFailure,
+		Progress:   "60%",
+		FailReason: "Generation was rejected",
+		Properties: model.Properties{
+			Input:             "Original prompt",
+			OriginModelName:   "requested-model",
+			UpstreamModelName: "mapped-model",
+		},
+		Data: []byte(`{"provider":"ailingg-video"}`),
 		PrivateData: model.TaskPrivateData{
 			Key:            "channel-secret-canary",
 			UpstreamTaskID: "upstream-private",
+			ResultURL:      "https://private-upstream.invalid/result.mp4",
 			NodeName:       "node-a",
 			Execution: &model.TaskExecutionSnapshot{
 				RequestID:   "request-public",
 				RequestPath: "/v1/documents",
 				TaskPlugin: &model.TaskPluginSnapshot{
-					Key:     "document-parser",
-					Name:    "Document Parser",
+					Key:     "ailingg-video",
+					Name:    "慧心AI视频",
 					Version: "1.2.3",
 					Author: &model.TaskPluginAuthorSnapshot{
 						Name: "Community Author",
@@ -37,14 +51,30 @@ func TestTaskLogDTOSeparatesUserAdminAndRootDetails(t *testing.T) {
 	}
 
 	userView := tasksToDto([]*model.Task{task}, false, common.RoleCommonUser)[0]
-	assert.Nil(t, userView.AdminInfo)
-	assert.Nil(t, userView.RootInfo)
+	userJSON, err := common.Marshal(userView)
+	require.NoError(t, err)
+	var userBody map[string]any
+	require.NoError(t, common.Unmarshal(userJSON, &userBody))
+	for _, field := range []string{"platform", "channel_id", "admin_info", "root_info", "result_url"} {
+		assert.NotContains(t, userBody, field)
+	}
+	assert.Contains(t, userBody, "data")
+	assert.Nil(t, userBody["data"])
+	assert.NotContains(t, string(userJSON), `"upstream_model_name"`)
+	assert.NotContains(t, string(userJSON), "ailingg-video")
+	assert.NotContains(t, string(userJSON), "慧心AI视频")
+	assert.Equal(t, task.TaskID, userBody["task_id"])
+	assert.Equal(t, string(task.Status), userBody["status"])
+	assert.Equal(t, task.Progress, userBody["progress"])
+	assert.Equal(t, task.FailReason, userBody["fail_reason"])
+	assert.Equal(t, map[string]any{"input": "Original prompt", "origin_model_name": "requested-model"}, userBody["properties"])
+	assert.Equal(t, "mapped-model", task.Properties.UpstreamModelName)
 
 	adminView := tasksToDto([]*model.Task{task}, false, common.RoleAdminUser)[0]
 	require.NotNil(t, adminView.AdminInfo)
 	require.NotNil(t, adminView.AdminInfo.TaskPlugin)
-	assert.Equal(t, "document-parser", adminView.AdminInfo.TaskPlugin.Key)
-	assert.Equal(t, "Document Parser", adminView.AdminInfo.TaskPlugin.Name)
+	assert.Equal(t, "ailingg-video", adminView.AdminInfo.TaskPlugin.Key)
+	assert.Equal(t, "慧心AI视频", adminView.AdminInfo.TaskPlugin.Name)
 	assert.Equal(t, "1.2.3", adminView.AdminInfo.TaskPlugin.Version)
 	require.NotNil(t, adminView.AdminInfo.TaskPlugin.Author)
 	assert.Equal(t, "Community Author", adminView.AdminInfo.TaskPlugin.Author.Name)
@@ -64,13 +94,65 @@ func TestTaskLogDTOSeparatesUserAdminAndRootDetails(t *testing.T) {
 
 	adminJSON, err := common.Marshal(adminView)
 	require.NoError(t, err)
+	assert.Contains(t, string(adminJSON), `"platform":"ailingg-video"`)
+	assert.Contains(t, string(adminJSON), `"channel_id":3`)
+	assert.Contains(t, string(adminJSON), `"upstream_model_name":"mapped-model"`)
+	assert.Contains(t, string(adminJSON), `"admin_info"`)
 	assert.NotContains(t, string(adminJSON), "channel-secret-canary")
 	assert.NotContains(t, string(adminJSON), "upstream-private")
 
 	rootJSON, err := common.Marshal(rootView)
 	require.NoError(t, err)
+	assert.Contains(t, string(rootJSON), `"platform":"ailingg-video"`)
+	assert.Contains(t, string(rootJSON), `"channel_id":3`)
+	assert.Contains(t, string(rootJSON), `"upstream_model_name":"mapped-model"`)
+	assert.Contains(t, string(rootJSON), `"root_info"`)
 	assert.NotContains(t, string(rootJSON), "channel-secret-canary")
 	assert.Contains(t, string(rootJSON), "upstream-private")
+}
+
+func TestTaskLogDTOMarksOnlySuccessfulSunoTasksForLegacyAudioPreview(t *testing.T) {
+	for _, status := range []model.TaskStatus{model.TaskStatusSuccess, model.TaskStatusFailure} {
+		t.Run(string(status), func(t *testing.T) {
+			task := &model.Task{TaskID: "task_legacy_audio", Platform: constant.TaskPlatformSuno, Status: status}
+			view := tasksToDto([]*model.Task{task}, false, common.RoleCommonUser)[0]
+			encoded, err := common.Marshal(view)
+			require.NoError(t, err)
+			assert.NotContains(t, string(encoded), `"platform"`)
+			assert.NotContains(t, string(encoded), `"legacy_video_available"`)
+			if status == model.TaskStatusSuccess {
+				assert.Contains(t, string(encoded), `"legacy_audio_available":true`)
+			} else {
+				assert.NotContains(t, string(encoded), `"legacy_audio_available"`)
+			}
+		})
+	}
+}
+
+func TestGetUserTaskIgnoresPlatformFilter(t *testing.T) {
+	task := setupGenericTaskTest(t)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Set("id", task.UserId)
+	c.Set("role", common.RoleCommonUser)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/task/self?task_id="+task.TaskID+"&platform=ailingg-video", nil)
+
+	GetUserTask(c)
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	var response struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Total int              `json:"total"`
+			Items []map[string]any `json:"items"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	require.True(t, response.Success)
+	assert.Equal(t, 1, response.Data.Total)
+	require.Len(t, response.Data.Items, 1)
+	assert.Equal(t, task.TaskID, response.Data.Items[0]["task_id"])
+	assert.NotContains(t, response.Data.Items[0], "platform")
 }
 
 func TestTaskLogDTODoesNotInventHistoricalPluginProvenance(t *testing.T) {

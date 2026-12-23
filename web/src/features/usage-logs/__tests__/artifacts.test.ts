@@ -280,6 +280,19 @@ describe('task artifact projection', () => {
 })
 
 describe('legacy task preview compatibility', () => {
+  test('uses the legacy Suno preview when only the audio availability flag is exposed', () => {
+    assert.equal(
+      resolveTaskPreviewMode(
+        taskFixture({
+          platform: undefined,
+          admin_info: undefined,
+          legacy_audio_available: true,
+        })
+      ),
+      'legacy-suno'
+    )
+  })
+
   test('preserves old Suno and video previews without duplicating plugin previews', () => {
     assert.equal(
       resolveTaskPreviewMode(

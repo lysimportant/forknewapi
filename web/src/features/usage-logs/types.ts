@@ -344,8 +344,6 @@ export interface LogOtherData {
   is_system_prompt_overwritten?: boolean
   po?: string[]
   request_plugins?: RequestPluginRecordItem[]
-  task_id?: string
-  result_discarded?: boolean
   generated_media?: GeneratedMediaItem[]
   fail_reason?: string
   billing_source?: string
@@ -427,10 +425,10 @@ export interface TaskLog {
   id: number
   user_id: number
   username?: string
-  platform: string // suno, kling, runway, etc.
+  platform?: string // suno, kling, runway, etc.
   task_id: string
   action: string // MUSIC, LYRICS, GENERATE, TEXT_GENERATE, etc.
-  channel_id: number
+  channel_id?: number
   group: string
   quota: number
   submit_time: number // seconds
@@ -445,6 +443,7 @@ export interface TaskLog {
     origin_model_name?: string
   }
   legacy_video_available?: boolean
+  legacy_audio_available?: boolean
   // A synchronous result returned inline and never persisted; artifact
   // retrieval is not offered for it.
   result_discarded?: boolean

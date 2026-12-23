@@ -69,6 +69,8 @@ This is an AI API gateway/proxy built with Go. It aggregates 40+ upstream AI pro
 
 ### Backend Rules
 
+- **Task log visibility:** The dashboard self list must omit platform, channel, upstream model, plugin provenance, and raw upstream results, and ignore platform filters. Keep media previews working through availability flags and the artifact endpoints. Admin log views retain provenance according to their role.
+
 **Modern Go conventions:** Apply these conventions to new or modified Go code, including tests and `relaykit/`, when they preserve behavior and improve readability. Use the Go version declared in the relevant module's `go.mod` as the compatibility baseline.
 
 - Use `any` instead of `interface{}`, including map values, slice elements, parameters, and return types.
