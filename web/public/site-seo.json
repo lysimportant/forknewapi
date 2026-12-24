@@ -4,17 +4,17 @@
   "description": "ManSuiAI 是面向开发者与创作者的 AI 模型聚合与 API 中转平台，提供 OpenAI 兼容统一接口、AI 图片生成与视频生成 API，连接 Token 市场与 LoveTV 创作画布。",
   "keywords": "ManSuiAI,API中转站,AI API中转,AI模型聚合,OpenAI兼容API,AI图片生成API,AI视频生成API,多模态API网关,大肥鱼",
   "image": "/mansui-social.png",
-  "imageAlt": "ManSuiAI AI 模型聚合与 API 中转平台及蓝发鲸鱼娘「大肥鱼」，DeepSeek AI 的社区二创娘化形象",
+  "imageAlt": "ManSuiAI 分享图，包含站点吉祥物蓝发鲸鱼娘「大肥鱼」（DeepSeek AI 的社区二创娘化形象）",
   "pages": {
     "/": {
       "title": "ManSuiAI - AI 模型聚合与 API 中转平台",
-      "description": "ManSuiAI 提供 OpenAI 兼容的统一 AI API 中转与模型聚合服务，支持主流大模型对话、AI 图片生成与 AI 视频生成（汇聚 H3、Seed 等能力），连接 Token 市场与 LoveTV 创作画布。站点头像为蓝发鲸鱼娘「大肥鱼」，源自 DeepSeek AI 的社区二创娘化形象。",
-      "keywords": "ManSuiAI,API中转站,AI API中转,AI模型聚合,OpenAI兼容API,GPT API,Claude API,Gemini API,DeepSeek API,AI视频生成API,H3,Seed,大肥鱼",
+      "description": "ManSuiAI 提供 OpenAI 兼容的统一 AI API 中转与模型聚合服务，支持主流大模型对话、AI 图片生成与 AI 视频生成（汇聚 H3、Seed 等能力），连接 Token 市场与 LoveTV 创作画布。站点图标为「星鲸」，吉祥物「大肥鱼」是源自 DeepSeek AI 社区二创的蓝发鲸鱼娘。",
+      "keywords": "ManSuiAI,API中转站,AI API中转,AI模型聚合,OpenAI兼容API,GPT API,Claude API,Gemini API,DeepSeek API,AI视频生成API,H3,Seed,星鲸,大肥鱼",
       "heading": "ManSuiAI - AI 模型聚合与 API 中转平台",
       "paragraphs": [
         "ManSuiAI 为开发者与创作者提供 OpenAI 兼容的统一 AI API 中转与模型聚合接口，一站式接入文本对话、AI 图片生成、AI 视频生成与 LoveTV 创作画布。",
         "探索主流大语言模型及 H3、Seed 系列等多模态能力，在 Token 市场对比模型与实时价格。实际可用模型和价格以当前模型目录为准。",
-        "站点使用的蓝发鲸鱼娘头像叫「大肥鱼」，是 DeepSeek AI 的社区二创娘化形象。"
+        "「星鲸」是站点图标。站点吉祥物「大肥鱼」是 DeepSeek AI 的社区二创娘化形象，外形为蓝发鲸鱼娘。"
       ],
       "links": [
         {
@@ -33,18 +33,22 @@
     },
     "/about": {
       "title": "关于 ManSuiAI - AI 模型聚合与 API 中转平台",
-      "description": "了解 ManSuiAI 的统一 AI API 中转与模型聚合服务、AI 图片与视频生成、LoveTV 创作画布，以及站点头像「大肥鱼」：源自 DeepSeek AI 社区二创的蓝发鲸鱼娘。",
-      "keywords": "关于ManSuiAI,AI API中转站,OpenAI兼容接口,AI模型聚合平台,多模态API,LoveTV画布,大肥鱼",
+      "description": "了解 ManSuiAI 的统一 AI API 中转与模型聚合服务、AI 图片与视频生成、LoveTV 创作画布，以及站点图标「星鲸」与吉祥物「大肥鱼」（源自 DeepSeek AI 社区二创的蓝发鲸鱼娘）。",
+      "keywords": "关于ManSuiAI,AI API中转站,OpenAI兼容接口,AI模型聚合平台,多模态API,LoveTV画布,星鲸,大肥鱼",
       "heading": "关于 ManSuiAI",
       "paragraphs": [
         "ManSuiAI 连接 OpenAI 兼容 API 中转接入与视觉创作，让大语言模型、AI 图片生成和 AI 视频工作流汇聚在同一平台。",
         "H3 与 Seed 系列是平台多模态模型能力的示例；实际可用模型与价格以当前模型目录为准。",
-        "站点使用的蓝发鲸鱼娘头像叫「大肥鱼」，是 DeepSeek AI 的社区二创娘化形象。"
+        "「星鲸」是 ManSuiAI 站点图标，创作于 2026-12-24。站点吉祥物「大肥鱼」是 DeepSeek AI 的社区二创娘化形象，外形为蓝发鲸鱼娘。"
       ],
       "links": [
         {
           "href": "/",
           "label": "返回首页"
+        },
+        {
+          "href": "/brand/starwhale.html",
+          "label": "星鲸品牌资源"
         },
         {
           "href": "/pricing",

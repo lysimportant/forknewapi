@@ -106,6 +106,19 @@ export function AboutIntro() {
                 {t('Open creative canvas')}
               </a>
             </div>
+            {isDefaultLogo && (
+              <p className='text-muted-foreground mt-4 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm'>
+                <a
+                  href='/brand/starwhale.html'
+                  className='text-primary hover:underline'
+                >
+                  {t('Starwhale brand assets')}
+                </a>
+                <span>
+                  {t('Logo created on {{date}}', { date: '2026-12-24' })}
+                </span>
+              </p>
+            )}
           </div>
           <div className='mx-auto w-full max-w-72'>
             <img
@@ -113,7 +126,7 @@ export function AboutIntro() {
               alt={
                 isDefaultLogo
                   ? t(
-                      "Dafeiyu (大肥鱼), a community-created blue-haired whale girl personification of DeepSeek AI, used as this site's avatar"
+                      "Dafeiyu (大肥鱼), this site's blue-haired whale girl mascot"
                     )
                   : systemName
               }
@@ -122,7 +135,7 @@ export function AboutIntro() {
             {isDefaultLogo && (
               <p className='text-muted-foreground mt-3 text-center text-xs leading-5'>
                 {t(
-                  "Dafeiyu (大肥鱼) is a community-created blue-haired whale girl personification of DeepSeek AI and this site's avatar."
+                  "Dafeiyu (大肥鱼), a community-created blue-haired whale girl personification of DeepSeek AI, is this site's mascot."
                 )}
               </p>
             )}

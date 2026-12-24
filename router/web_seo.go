@@ -24,6 +24,8 @@ const (
 	seoContentMarker      = "<!--site-seo-content-->"
 	publicSEOContentID    = "public-seo-content"
 	structuredDataNodeID  = "site-jsonld"
+	starwhaleResourcePath = "/brand/starwhale.html"
+	starwhaleCreationDate = "2026-12-24"
 )
 
 var sitemapLastMod = time.Now().UTC().Format("2006-01-02")
@@ -165,10 +167,16 @@ func defaultSiteSEOManifest() siteSEOManifest {
 		Description: "ManSuiAI 提供统一的 AI 模型聚合与 API 中转服务。",
 		Keywords:    defaultSiteKeywords,
 		Image:       "/mansui-social.png",
-		ImageAlt:    "ManSuiAI AI 模型聚合与 API 中转平台及蓝发鲸鱼娘「大肥鱼」，DeepSeek AI 的社区二创娘化形象",
+		ImageAlt:    "ManSuiAI 分享图，包含站点吉祥物蓝发鲸鱼娘「大肥鱼」（DeepSeek AI 的社区二创娘化形象）",
 		Pages: map[string]siteSEOPage{
-			"/":        {Title: defaultSiteTitle, Description: "通过 ManSuiAI 统一访问多种 AI 模型与 OpenAI 兼容 API 中转服务。", Keywords: defaultSiteKeywords, Heading: defaultSiteTitle},
-			"/about":   {Title: "关于 ManSuiAI - AI 模型聚合与 API 中转平台", Description: "了解 ManSuiAI AI 模型聚合与统一 API 中转服务。", Keywords: defaultSiteKeywords, Heading: "关于 ManSuiAI"},
+			"/": {Title: defaultSiteTitle, Description: "通过 ManSuiAI 统一访问多种 AI 模型与 OpenAI 兼容 API 中转服务。", Keywords: defaultSiteKeywords, Heading: defaultSiteTitle},
+			"/about": {
+				Title:       "关于 ManSuiAI - AI 模型聚合与 API 中转平台",
+				Description: "了解 ManSuiAI AI 模型聚合与统一 API 中转服务。",
+				Keywords:    defaultSiteKeywords,
+				Heading:     "关于 ManSuiAI",
+				Links:       []siteSEOLink{{Href: starwhaleResourcePath, Label: "星鲸品牌资源"}},
+			},
 			"/pricing": {Title: "ManSuiAI 模型与价格 - AI 模型聚合与 API 中转平台", Description: "查看 ManSuiAI 支持的 AI 模型与公开价格信息。", Keywords: defaultSiteKeywords, Heading: "ManSuiAI 模型与价格"},
 		},
 	}
@@ -214,7 +222,7 @@ func serveWebSEOFiles(manifest siteSEOManifest) gin.HandlerFunc {
 			if isPricingSEOEnabled() {
 				paths = append(paths, "/pricing")
 			}
-			urls := make([]sitemapURL, 0, len(paths))
+			urls := make([]sitemapURL, 0, len(paths)+1)
 			for _, routePath := range paths {
 				if _, exists := manifest.Pages[routePath]; exists {
 					meta := sitemapRouteMeta[routePath]
@@ -226,6 +234,10 @@ func serveWebSEOFiles(manifest siteSEOManifest) gin.HandlerFunc {
 					})
 				}
 			}
+			urls = append(urls, sitemapURL{
+				Location: canonicalSiteOrigin + starwhaleResourcePath,
+				LastMod:  starwhaleCreationDate,
+			})
 			body, err := xml.MarshalIndent(sitemapURLSet{Xmlns: "http://www.sitemaps.org/schemas/sitemap/0.9", URLs: urls}, "", "  ")
 			if err != nil {
 				common.SysError("render sitemap.xml: " + err.Error())

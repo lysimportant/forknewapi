@@ -1,6 +1,7 @@
 package router
 
 import (
+	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/gin-contrib/static"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -86,11 +88,56 @@ func TestWebSEOFilesUseCanonicalOriginAndPublicPricingGuard(t *testing.T) {
 	assert.Equal(t, "application/xml; charset=utf-8", sitemap.Header().Get("Content-Type"))
 	assert.Contains(t, sitemap.Body.String(), "<loc>https://api.lolicon.beer/</loc>")
 	assert.Contains(t, sitemap.Body.String(), "<loc>https://api.lolicon.beer/about</loc>")
+	var sitemapDocument sitemapURLSet
+	require.NoError(t, xml.Unmarshal(sitemap.Body.Bytes(), &sitemapDocument))
+	assert.Contains(t, sitemapDocument.URLs, sitemapURL{
+		Location: "https://api.lolicon.beer/brand/starwhale.html",
+		LastMod:  "2026-12-24",
+	})
 	assert.Contains(t, sitemap.Body.String(), "<lastmod>"+sitemapLastMod+"</lastmod>")
 	assert.Contains(t, sitemap.Body.String(), "<priority>1.0</priority>")
 	assert.Contains(t, sitemap.Body.String(), "<priority>0.8</priority>")
 	assert.NotContains(t, sitemap.Body.String(), "/pricing</loc>")
 	assert.NotContains(t, sitemap.Body.String(), "attacker.invalid")
+}
+
+func TestWebSEOStarwhaleUsesStaticHTML(t *testing.T) {
+	directory := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(directory, "brand"), 0o700))
+	const staticPage = "<!doctype html><title>星鲸品牌资源</title>"
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "brand", "starwhale.html"), []byte(staticPage), 0o600))
+
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	manifest := defaultSiteSEOManifest()
+	engine.NoRoute(
+		serveWebSEOFiles(manifest),
+		serveKnownWebRoutes(manifest, []byte(testSEOIndex)),
+		middleware.ServeFrontendFiles(static.LocalFile(directory, false)),
+		func(c *gin.Context) { serveRenderedWebIndex(c, manifest, []byte(testSEOIndex), http.StatusNotFound) },
+	)
+
+	const resourcePath = "/brand/starwhale.html"
+	get := performSEORequest(engine, resourcePath, "api.lolicon.beer")
+	require.Equal(t, http.StatusOK, get.Code)
+	assert.Contains(t, get.Header().Get("Content-Type"), "text/html")
+	assert.Empty(t, get.Header().Get("X-Robots-Tag"))
+	assert.Equal(t, staticPage, get.Body.String())
+
+	head := performSEORequestMethod(engine, http.MethodHead, resourcePath, "api.lolicon.beer")
+	require.Equal(t, http.StatusOK, head.Code)
+	assert.Equal(t, get.Header().Get("Content-Type"), head.Header().Get("Content-Type"))
+	assert.Empty(t, head.Body.String())
+}
+
+func TestWebSEOAboutLinksToStarwhaleResources(t *testing.T) {
+	withSEOOption(t, "About", "")
+	manifest, err := os.ReadFile(filepath.Join("..", "web", "public", "site-seo.json"))
+	require.NoError(t, err)
+
+	page := performSEORequest(newSEOWebRouter(t, string(manifest)), "/about", "api.lolicon.beer")
+	require.Equal(t, http.StatusOK, page.Code)
+	assert.Contains(t, page.Body.String(), `<a href="/brand/starwhale.html">星鲸品牌资源</a>`)
 }
 
 func TestSEOEndpointsAndPagesReturnEmptyHEADBodies(t *testing.T) {

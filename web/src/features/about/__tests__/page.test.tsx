@@ -248,27 +248,42 @@ it('未配置正文时展示平台能力、画布入口和站点支持联系方�
   queryClient.clear()
 })
 
-it('默认鲸鱼娘头像显示大肥鱼说明并使用准确替代文本', async () => {
+it('默认站点提供星鲸品牌资源和标识创作日期', async () => {
+  stubAboutResponse({ success: true, message: '', data: '' })
+  const { view, queryClient } = renderAbout()
+
+  const link = await screen.findByRole('link', {
+    name: 'Starwhale brand assets',
+  })
+  expect(link).toBeVisible()
+  expect(link).toHaveAttribute('href', '/brand/starwhale.html')
+  expect(screen.getByText('Logo created on 2026-12-24')).toBeVisible()
+
+  view.unmount()
+  queryClient.clear()
+})
+
+it('默认站点以吉祥物展示大肥鱼并使用准确替代文本', async () => {
   stubAboutResponse({ success: true, message: '', data: '' })
   const { view, queryClient } = renderAbout()
 
   expect(
     await screen.findByText(
-      "Dafeiyu (大肥鱼) is a community-created blue-haired whale girl personification of DeepSeek AI and this site's avatar."
+      "Dafeiyu (大肥鱼), a community-created blue-haired whale girl personification of DeepSeek AI, is this site's mascot."
     )
   ).toBeVisible()
   expect(
     view.container.querySelector('img[src="/mansui-whale.webp"]')
   ).toHaveAttribute(
     'alt',
-    "Dafeiyu (大肥鱼), a community-created blue-haired whale girl personification of DeepSeek AI, used as this site's avatar"
+    "Dafeiyu (大肥鱼), this site's blue-haired whale girl mascot"
   )
 
   view.unmount()
   queryClient.clear()
 })
 
-it('自定义站点图标使用站点名称替代文本且不显示大肥鱼说明', async () => {
+it('自定义站点图标使用站点名称且不显示默认品牌资源与吉祥物', async () => {
   useSystemConfigStore.getState().setConfig({
     systemName: 'Custom Gateway',
     logo: '/custom-logo.svg',
@@ -284,8 +299,11 @@ it('自定义站点图标使用站点名称替代文本且不显示大肥鱼说�
   ).toHaveAttribute('alt', 'Custom Gateway')
   expect(
     screen.queryByText(
-      "Dafeiyu (大肥鱼) is a community-created blue-haired whale girl personification of DeepSeek AI and this site's avatar."
+      "Dafeiyu (大肥鱼), a community-created blue-haired whale girl personification of DeepSeek AI, is this site's mascot."
     )
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('link', { name: 'Starwhale brand assets' })
   ).not.toBeInTheDocument()
 
   view.unmount()
@@ -392,7 +410,7 @@ it('隔离 HTML 模式不套用模板且保留归属信息', async () => {
   expect(screen.queryByText('Unified API access')).not.toBeInTheDocument()
   expect(
     screen.queryByText(
-      "Dafeiyu (大肥鱼) is a community-created blue-haired whale girl personification of DeepSeek AI and this site's avatar."
+      "Dafeiyu (大肥鱼), a community-created blue-haired whale girl personification of DeepSeek AI, is this site's mascot."
     )
   ).not.toBeInTheDocument()
   expect(view.container.querySelector('iframe')).toBeNull()

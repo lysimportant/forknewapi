@@ -145,15 +145,16 @@ it('私有页和非公开价格页会 noindex 并清除上一公开页元数据'
 })
 
 it.each(['/', '/about'])(
-  '公开页 %s 描述大肥鱼头像并提供可读的分享图片说明',
+  '公开页 %s 区分星鲸图标与大肥鱼吉祥物并提供分享图片说明',
   (pathname) => {
     applySiteSEO(document, pathname, 'zhCN', DEFAULT_SYSTEM_NAME)
 
-    expect(
-      document
-        .querySelector('meta[name="description"]')
-        ?.getAttribute('content')
-    ).toContain('大肥鱼')
+    const description = document
+      .querySelector('meta[name="description"]')
+      ?.getAttribute('content')
+    expect(description).toMatch(/(?:站点)?图标[^。]*「星鲸」/)
+    expect(description).toContain('吉祥物「大肥鱼」')
+    expect(description).toContain('DeepSeek AI')
     for (const selector of [
       'meta[property="og:image:alt"]',
       'meta[name="twitter:image:alt"]',
