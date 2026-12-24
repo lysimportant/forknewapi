@@ -18,15 +18,20 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { Shield01Icon, Wrench01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
+import { QueryClientContext } from '@tanstack/react-query'
+import { useContext, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
 import { StatusBadge } from '@/components/status-badge'
+import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
 import { translateServerText } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
+import { refundNeedsReviewTask } from '../../api'
 import { taskActionMapper, taskStatusMapper } from '../../lib/mappers'
 import { resolveTaskDetailAccess } from '../../lib/task-details'
 import type { TaskLog } from '../../types'
@@ -84,10 +89,40 @@ interface TaskDetailsDialogProps {
 
 export function TaskDetailsDialog(props: TaskDetailsDialogProps) {
   const { t } = useTranslation()
+  const queryClient = useContext(QueryClientContext)
+  const [refunding, setRefunding] = useState(false)
+  const [refundedLocally, setRefundedLocally] = useState(false)
   const access = resolveTaskDetailAccess(props.log, props.isAdmin, props.isRoot)
   const plugin = access.plugin
   const runtime = access.runtime
   const properties = props.log.properties
+  const needsReview =
+    props.isAdmin &&
+    !refundedLocally &&
+    props.log.admin_info?.submission_status === 'needs_review'
+
+  async function handleRefundNeedsReview() {
+    if (refunding) return
+    setRefunding(true)
+    try {
+      const res = await refundNeedsReviewTask(props.log.task_id)
+      if (!res.success) {
+        toast.error(res.message || t('Operation failed'))
+        return
+      }
+      setRefundedLocally(true)
+      toast.success(t('已核查并退还预扣额度'))
+      if (queryClient) {
+        await queryClient.invalidateQueries({ queryKey: ['logs'] })
+      }
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : t('Operation failed')
+      )
+    } finally {
+      setRefunding(false)
+    }
+  }
 
   return (
     <Dialog
@@ -193,9 +228,36 @@ export function TaskDetailsDialog(props: TaskDetailsDialogProps) {
             ) : null}
             <DetailRow
               label={t('Quota')}
-              value={formatLogQuota(props.log.quota)}
+              value={formatLogQuota(refundedLocally ? 0 : props.log.quota)}
               mono
             />
+            {needsReview ? (
+              <DetailRow
+                label={t('提交核查')}
+                value={
+                  <div className='flex flex-wrap items-center gap-2'>
+                    <StatusBadge
+                      label={t('待核查（未自动退款）')}
+                      variant='warning'
+                      size='sm'
+                      copyable={false}
+                    />
+                    {props.log.quota > 0 ? (
+                      <Button
+                        type='button'
+                        size='sm'
+                        variant='outline'
+                        className='h-6 px-2 text-xs'
+                        disabled={refunding}
+                        onClick={() => void handleRefundNeedsReview()}
+                      >
+                        {refunding ? t('退款中…') : t('确认上游未扣费并退款')}
+                      </Button>
+                    ) : null}
+                  </div>
+                }
+              />
+            ) : null}
             {props.log.admin_info?.request_id ? (
               <DetailRow
                 label={t('Request ID')}

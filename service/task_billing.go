@@ -3,11 +3,13 @@ package service
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -20,6 +22,8 @@ import (
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // LogTaskConsumption 记录任务消费日志和统计信息（仅记录，不涉及实际扣费）。
@@ -663,4 +667,159 @@ func EvaluateTaskCompletionUsage(snap *billingexpr.BillingSnapshot, facts map[st
 		err = fmt.Errorf("task completion expression produced an invalid cost")
 	}
 	return result, usage, err
+}
+
+var (
+	ErrNeedsReviewTaskNotFound = errors.New("task not found")
+	ErrNeedsReviewTaskInvalid  = errors.New("task is not pending submission review")
+)
+
+// RefundNeedsReviewTask performs an explicit, idempotent admin reconciliation
+// refund for a task whose upstream submission outcome was marked needs_review.
+// The task row is claimed inside a transaction before moving funds so
+// concurrent operator clicks can never double-refund.
+func RefundNeedsReviewTask(ctx context.Context, taskID string, reason string) (int, error) {
+	trimmedID := strings.TrimSpace(taskID)
+	if trimmedID == "" {
+		return 0, ErrNeedsReviewTaskNotFound
+	}
+	if model.DB == nil {
+		return 0, errors.New("database is unavailable")
+	}
+	refundReason := SanitizePublicErrorText(reason)
+	if refundReason == "" {
+		refundReason = "Admin reconciled unconfirmed submission"
+	}
+
+	var claimed model.Task
+	var refundQuota int
+	var prevStatus model.TaskStatus
+	var prevProgress string
+	var prevFinishTime int64
+	var prevFailReason string
+	var prevSubStatus string
+	err := model.DB.Transaction(func(tx *gorm.DB) error {
+		var task model.Task
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("task_id = ?", trimmedID).
+			First(&task).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNeedsReviewTaskNotFound
+			}
+			return err
+		}
+		sub := task.PrivateData.Submission
+		if sub == nil || sub.Status != model.TaskSubmissionNeedsReview {
+			return ErrNeedsReviewTaskInvalid
+		}
+		prevStatus = task.Status
+		prevProgress = task.Progress
+		prevFinishTime = task.FinishTime
+		prevFailReason = task.FailReason
+		prevSubStatus = sub.Status
+		refundQuota = task.Quota
+
+		now := time.Now().Unix()
+		task.Status = model.TaskStatusFailure
+		task.Progress = "100%"
+		if task.FinishTime == 0 {
+			task.FinishTime = now
+		}
+		if strings.TrimSpace(task.FailReason) == "" && strings.TrimSpace(sub.LastError) != "" {
+			task.FailReason = SanitizePublicErrorText(sub.LastError)
+		}
+		task.Quota = 0
+		sub.Status = model.TaskSubmissionFailed
+		sub.UpdatedAt = time.Now().UnixMilli()
+		sub.Body = nil
+		sub.Headers = nil
+		sub.Context = nil
+		if err := tx.Save(&task).Error; err != nil {
+			return err
+		}
+		claimed = task
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	if refundQuota <= 0 {
+		return 0, nil
+	}
+
+	if fundingRefunded, err := refundUnconfirmedTaskFunding(ctx, &claimed, refundQuota, refundReason); !fundingRefunded {
+		// Restore claim state so the operator can retry after fixing funding.
+		claimed.Status = prevStatus
+		claimed.Progress = prevProgress
+		claimed.FinishTime = prevFinishTime
+		claimed.FailReason = prevFailReason
+		claimed.Quota = refundQuota
+		if claimed.PrivateData.Submission != nil {
+			claimed.PrivateData.Submission.Status = prevSubStatus
+		}
+		if saveErr := model.DB.Save(&claimed).Error; saveErr != nil {
+			logger.LogError(ctx, common.LogText("failed to rollback needs_review refund claim for task %s: %v", claimed.TaskID, saveErr))
+		}
+		return 0, err
+	}
+
+	if common.CanvasBridgeEnabled() && claimed.PrivateData.Execution != nil && claimed.PrivateData.TokenId > 0 {
+		requestID := strings.TrimSpace(claimed.PrivateData.Execution.RequestID)
+		if requestID != "" {
+			nowMs := time.Now().UnixMilli()
+			_ = model.DB.Model(&model.CanvasReceipt{}).
+				Where("token_id = ? AND user_id = ? AND request_id = ? AND status = ?",
+					claimed.PrivateData.TokenId, claimed.UserId, requestID, model.CanvasReceiptPending).
+				Updates(map[string]any{
+					"status":     model.CanvasReceiptRefunded,
+					"quota":      0,
+					"settled_at": nowMs,
+					"updated_at": nowMs,
+				}).Error
+		}
+	}
+
+	return refundQuota, nil
+}
+
+// SettleRecoveredSubmissionTimeout runs after the recovery worker commits its
+// submission transition. The caller of a claimed refund supplies the quota
+// reserved before the transition cleared it.
+func SettleRecoveredSubmissionTimeout(ctx context.Context, task *model.Task, quota int, reason string) (fundingRefunded bool, err error) {
+	sub := task.PrivateData.Submission
+	if sub != nil && sub.Status == model.TaskSubmissionNeedsReview {
+		finishCanvasTaskReceipt(ctx, task, model.CanvasReceiptRefunded, 0, false)
+		return false, nil
+	}
+	if sub == nil || sub.Status != model.TaskSubmissionFailed || task.Quota != 0 || quota < 0 {
+		return false, errors.New("recovered submission has no refund claim")
+	}
+	if quota > 0 {
+		fundingRefunded, err = refundUnconfirmedTaskFunding(ctx, task, quota, reason)
+	}
+	finishCanvasTaskReceipt(ctx, task, model.CanvasReceiptRefunded, 0, err == nil)
+	return fundingRefunded, err
+}
+
+func refundUnconfirmedTaskFunding(ctx context.Context, task *model.Task, quota int, reason string) (bool, error) {
+	if err := taskAdjustFunding(task, -quota); err != nil {
+		return false, err
+	}
+	tokenErr := taskAdjustTokenQuota(ctx, task, -quota)
+	// Unconfirmed submissions have reserved funds, but LogTaskConsumption
+	// has not recorded user or channel usage to reverse.
+	other := taskBillingOther(task)
+	other.SetPublic("task_id", task.TaskID)
+	other.SetPublic("reason", reason)
+	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
+		UserId:    task.UserId,
+		LogType:   model.LogTypeRefund,
+		ChannelId: task.ChannelId,
+		ModelName: taskModelName(task),
+		Quota:     quota,
+		TokenId:   task.PrivateData.TokenId,
+		Group:     task.Group,
+		Other:     other,
+	})
+	return true, tokenErr
 }

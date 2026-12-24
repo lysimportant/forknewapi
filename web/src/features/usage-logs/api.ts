@@ -181,3 +181,18 @@ export async function getTaskArtifacts(taskId: string) {
   )
   return parseTaskArtifactsResponse(response.data)
 }
+
+export async function refundNeedsReviewTask(
+  taskId: string,
+  reason?: string
+): Promise<{
+  success: boolean
+  message?: string
+  data?: { task_id: string; refunded_quota: number }
+}> {
+  const res = await api.post(
+    `/api/task/${encodeURIComponent(taskId)}/refund-submission`,
+    reason ? { reason } : {}
+  )
+  return res.data
+}

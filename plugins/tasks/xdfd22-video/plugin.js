@@ -867,7 +867,14 @@ export function parseTaskResult(ctx, body) {
   if (rawStatus === "SUCCESS" || rawStatus === "COMPLETED" || rawStatus === "SUCCEEDED") {
     return { status: "SUCCESS", progress: "100%", taskData: data };
   }
-  if (rawStatus === "FAILURE" || rawStatus === "FAILED" || rawStatus === "CANCELLED" || rawStatus === "CANCELED") {
+  if (
+    rawStatus === "FAILURE" ||
+    rawStatus === "FAILED" ||
+    rawStatus === "CANCELLED" ||
+    rawStatus === "CANCELED" ||
+    rawStatus === "EXPIRED" ||
+    rawStatus === "ERROR"
+  ) {
     return { status: "FAILURE", reason: failureReason(data, ctx), taskData: data };
   }
   if (rawStatus === "NOT_START" || rawStatus === "SUBMITTED" || rawStatus === "QUEUED" || rawStatus === "PENDING") {
@@ -912,10 +919,34 @@ export function parseSubmitResponse(ctx, response) {
 
 export function buildQueryRequest(ctx) {
   const id = upstreamTaskID(ctx && ctx.taskId, "XDFD22 query");
+  const base = apiBase(ctx);
+  const headers = authHeaders(ctx);
+  const taskUrl = base + "/v1/tasks/" + encodeURIComponent(id);
+  // XDFD22 video-queue tasks (task_vq_*) that fail before entering /v1/tasks return
+  // HTTP 404 on /v1/tasks/{id} while /v1/videos/{id} returns HTTP 200 with status
+  // and failure details. Fall back to /v1/videos/{id} immediately on 404.
+  if (id.indexOf("task_vq_") === 0 && typeof utils !== "undefined" && utils && typeof utils.fetch === "function") {
+    try {
+      const probe = utils.fetch({
+        url: taskUrl,
+        method: "GET",
+        headers: headers,
+      });
+      if (probe && probe.status === 404) {
+        return {
+          url: base + "/v1/videos/" + encodeURIComponent(id),
+          method: "GET",
+          headers: headers,
+        };
+      }
+    } catch (e) {
+      // Keep the primary /v1/tasks/{id} endpoint if probing fails.
+    }
+  }
   return {
-    url: apiBase(ctx) + "/v1/tasks/" + encodeURIComponent(id),
+    url: taskUrl,
     method: "GET",
-    headers: authHeaders(ctx),
+    headers: headers,
   };
 }
 

@@ -453,6 +453,7 @@ export interface TaskLog {
     request_id?: string
     request_path?: string
     task_plugin?: TaskPluginInfo
+    submission_status?: string
   }
   root_info?: {
     task_plugin?: TaskPluginRuntimeInfo

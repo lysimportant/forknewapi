@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	commonRelay "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"gorm.io/gorm"
 )
 
 type TaskStatus string
@@ -654,6 +655,39 @@ func (t *Task) UpdateWithStatus(fromStatus TaskStatus) (bool, error) {
 		return false, result.Error
 	}
 	return result.RowsAffected > 0, nil
+}
+
+// UpdateSubmissionWithSnapshot applies a submission transition if the persisted
+// task still matches the caller's submission and result state. The callback may
+// only change the task; any billing associated with the transition runs after commit.
+func (t *Task) UpdateSubmissionWithSnapshot(update func(*Task)) (bool, error) {
+	expected := t.PrivateData.Submission
+	if t.ID == 0 || expected == nil {
+		return false, nil
+	}
+	var current Task
+	var updated bool
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockForUpdate(tx).First(&current, t.ID).Error; err != nil {
+			return err
+		}
+		submission := current.PrivateData.Submission
+		if submission == nil || submission.Status != expected.Status || submission.UpdatedAt != expected.UpdatedAt ||
+			current.Quota != t.Quota || current.CanvasCancelReason != t.CanvasCancelReason ||
+			current.PrivateData.UpstreamTaskID != t.PrivateData.UpstreamTaskID || current.PrivateData.ResultDiscarded != t.PrivateData.ResultDiscarded ||
+			!current.Snapshot().Equal(t.Snapshot()) {
+			return nil
+		}
+		update(&current)
+		result := tx.Model(&current).Select("Status", "Progress", "FinishTime", "FailReason", "PrivateData", "Quota").Updates(&current)
+		updated = result.RowsAffected > 0
+		return result.Error
+	})
+	if err != nil || !updated {
+		return false, err
+	}
+	*t = current
+	return true, nil
 }
 
 // TaskBulkUpdateByID performs an unconditional bulk UPDATE by primary key IDs.

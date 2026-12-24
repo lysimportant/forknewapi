@@ -186,7 +186,7 @@ func TestManjuVideo(t *testing.T) {
 	assert.Equal(t, baseURL+"/v1/videos/video-1", query["url"])
 	httpOK := map[string]any{"status": 200, "headers": map[string]any{}}
 	for _, tc := range []struct{ status, want string }{
-		{"queued", "QUEUED"}, {"in_progress", "IN_PROGRESS"}, {"failed", "FAILURE"}, {"unrecognized", "UNKNOWN"},
+		{"queued", "QUEUED"}, {"in_progress", "IN_PROGRESS"}, {"failed", "FAILURE"}, {"cancelled", "FAILURE"}, {"canceled", "FAILURE"}, {"unrecognized", "UNKNOWN"},
 	} {
 		t.Run(tc.status, func(t *testing.T) {
 			data := map[string]any{"id": "video-1", "status": tc.status}

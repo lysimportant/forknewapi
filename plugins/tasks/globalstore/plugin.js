@@ -813,7 +813,18 @@ export function parseTaskResult(ctx, body, response) {
   const kind = taskKind(task, ctx && (ctx.upstreamModel || ctx.model), ctx && ctx.action);
   const failure = errorMessage(task.error);
   const raw = trimmed(task.status).toLowerCase();
-  const status = { queued: "QUEUED", processing: "IN_PROGRESS", completed: "SUCCESS", failed: "FAILURE" }[raw];
+  const status = {
+    queued: "QUEUED",
+    pending: "QUEUED",
+    processing: "IN_PROGRESS",
+    in_progress: "IN_PROGRESS",
+    completed: "SUCCESS",
+    succeeded: "SUCCESS",
+    failed: "FAILURE",
+    cancelled: "FAILURE",
+    canceled: "FAILURE",
+    expired: "FAILURE",
+  }[raw];
   if (!status) {
     if (failure) return { status: "FAILURE", reason: failure };
     return { status: "UNKNOWN", reason: "unrecognized task status" };

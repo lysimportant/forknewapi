@@ -427,6 +427,9 @@ export function parseTaskResult(ctx, body) {
     case "completed":
       return validMediaURL(body.url) ? { status: "SUCCESS", progress: "100%" } : { status: "UNKNOWN" };
     case "failed":
+    case "cancelled":
+    case "canceled":
+    case "expired":
       return { status: "FAILURE", reason: failureReason(body) };
     default:
       return { status: "UNKNOWN" };

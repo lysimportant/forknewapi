@@ -1,11 +1,14 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -613,10 +616,17 @@ func executeTaskSubmissionWith(
 	diagnostics.start(relayInfo)
 	var result *relay.TaskSubmitResult
 	var taskErr *taskdto.TaskError
+	var submissionTimeout *taskdto.TaskError
 	durable := false
 	stage := "start"
 	defer func() {
 		if !durable {
+			if submissionTimeout != nil {
+				if resolveTaskSubmissionTimeout(c, relayInfo, submissionTimeout, result == nil && !c.Writer.Written()) {
+					diagnostics.refund(stage)
+				}
+				return
+			}
 			if pending, ok := pendingSubmissionFromContext(c); ok {
 				if isDefinitiveSubmissionRejection(taskErr) && markPendingSubmissionRejected(pending, taskErr, stage) {
 					// A provider 4xx is proof that no paid task was accepted. Settle
@@ -631,9 +641,11 @@ func executeTaskSubmissionWith(
 					diagnostics.refund(stage)
 				} else {
 					// The provider may have accepted the request even when the HTTP
-					// response was lost. Keep the charge and durable receipt pending
-					// until recovery or manual reconciliation proves the outcome.
+					// response was lost. Keep the charge for reconciliation, mark the
+					// task failed so it does not appear queued or clog polling, and
+					// flag the durable receipt as unverified.
 					markPendingSubmissionNeedsReview(pending, taskErr, stage)
+					service.MarkCanvasReceiptUnverified(relayInfo)
 				}
 				durable = true
 			} else if relayInfo.Billing != nil && !c.Writer.Written() {
@@ -736,9 +748,16 @@ func executeTaskSubmissionWith(
 
 		stage = "submit"
 		result, taskErr = submit(c, relayInfo)
+		if taskErr != nil && !taskErr.LocalError && taskErr.StatusCode == taskSubmissionTimeoutStatus {
+			switch taskErr.Code {
+			case "fail_to_fetch_task", "read_response_body_failed":
+				submissionTimeout = taskErr
+			}
+		}
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
 			diagnostics.cancelled("after_submit", retryParam.GetRetry()+1)
 			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
+			service.RecordRelayErrorLog(c, channel.Id, taskSubmissionAPIError(taskErr), relayInfo)
 			break
 		}
 		if taskErr == nil {
@@ -950,6 +969,243 @@ func executeTaskSubmissionWith(
 	return &taskSubmissionOutcome{Result: result, Task: task, RelayInfo: relayInfo}, nil
 }
 
+const taskSubmissionTimeoutStatus = 524
+
+func resolveTaskSubmissionTimeout(c *gin.Context, info *relaycommon.RelayInfo, taskErr *taskdto.TaskError, noDeliveredResult bool) bool {
+	body := taskErr.Message
+	if taskErr.Error != nil {
+		body = taskErr.Error.Error()
+	}
+	canRefund := noDeliveredResult && taskErr.Code == "fail_to_fetch_task" && canRefundSubmissionTimeout(nil, body)
+	pending, hasPending := pendingSubmissionFromContext(c)
+	if !hasPending {
+		if !canRefund {
+			service.MarkCanvasReceiptUnverified(info)
+		} else if info.Billing != nil {
+			info.Billing.Refund(c)
+			return true
+		}
+		return false
+	}
+	reason := submissionTimeoutReason(body, taskErr.Message)
+	canRefund = canRefund && (info.Billing != nil || pending.Quota == 0)
+	if _, updated := claimSubmissionTimeout(c, pending, model.TaskSubmissionPending, reason, canRefund); !updated {
+		return false
+	}
+	if pending.PrivateData.Submission.Status == model.TaskSubmissionNeedsReview {
+		service.MarkCanvasReceiptUnverified(info)
+		return false
+	}
+	if err := service.SettleBilling(c, info, 0); err != nil {
+		logger.LogError(c, "refund HTTP 524 task submission failed: "+err.Error())
+		service.MarkCanvasReceiptUnverified(info)
+		if info.Billing != nil && info.Billing.NeedsRefund() {
+			markSubmissionTimeoutRefundFailed(c, pending, info.Billing.GetPreConsumedQuota(), "refund failed after "+reason)
+		}
+		return false
+	}
+	service.FinalizeCanvasImmediateTaskReceipt(c, info, pending)
+	return true
+}
+
+func submissionTimeoutReason(body, fallback string) string {
+	reason := "provider timed out during submission (HTTP 524)"
+	if len(body) <= pluginruntime.MaxRejectedBodyBytes {
+		trimmed := strings.TrimSpace(strings.TrimPrefix(body, "\ufeff"))
+		upstreamReason := service.ExtractUpstreamErrorReason([]byte(body))
+		if upstreamReason == "" && !strings.HasPrefix(trimmed, "{") && !strings.HasPrefix(trimmed, "[") {
+			upstreamReason = fallback
+		}
+		if sanitized := service.SanitizePublicErrorText(upstreamReason); sanitized != "" {
+			reason += ": " + sanitized
+		}
+	}
+	return reason
+}
+
+func claimSubmissionTimeout(ctx context.Context, task *model.Task, expectedStatus, reason string, canRefund bool) (reserved int, updated bool) {
+	if task == nil || task.ID <= 0 || task.CanvasCancelReason != "" || task.Status == model.TaskStatusFailure || task.Status == model.TaskStatusSuccess {
+		return 0, false
+	}
+	submission := task.PrivateData.Submission
+	if submission == nil || submission.Status != expectedStatus ||
+		(expectedStatus == model.TaskSubmissionPending && task.Status != model.TaskStatusNotStart) ||
+		(expectedStatus == model.TaskSubmissionRecovering && submission.UpdatedAt <= 0) {
+		return 0, false
+	}
+	updated, err := task.UpdateSubmissionWithSnapshot(func(current *model.Task) {
+		refundable := canRefund && current.Quota >= 0 && canRefundSubmissionTimeout(current, "")
+		current.Status = model.TaskStatusFailure
+		current.Progress = "100%"
+		if current.FinishTime == 0 {
+			current.FinishTime = time.Now().Unix()
+		}
+		submission := current.PrivateData.Submission
+		submission.UpdatedAt = time.Now().UnixMilli()
+		submission.LastError = reason
+		submission.Body = nil
+		submission.Headers = nil
+		submission.Context = nil
+		if refundable {
+			reserved = current.Quota
+			current.Quota = 0
+			current.FailReason = reason
+			submission.Status = model.TaskSubmissionFailed
+		} else {
+			current.FailReason = formatNeedsReviewFailReason(reason)
+			submission.Status = model.TaskSubmissionNeedsReview
+		}
+	})
+	if err != nil {
+		logger.LogError(ctx, fmt.Sprintf("could not persist HTTP 524 for task %d: %v", task.ID, err))
+		return 0, false
+	}
+	return reserved, updated
+}
+
+func markSubmissionTimeoutRefundFailed(ctx context.Context, task *model.Task, quota int, reason string) {
+	updated, err := task.UpdateSubmissionWithSnapshot(func(current *model.Task) {
+		current.Quota = quota
+		current.FailReason = formatNeedsReviewFailReason(reason)
+		submission := current.PrivateData.Submission
+		submission.Status = model.TaskSubmissionNeedsReview
+		submission.UpdatedAt = time.Now().UnixMilli()
+		submission.LastError = current.FailReason
+	})
+	if err != nil || !updated {
+		logger.LogError(ctx, fmt.Sprintf("could not retain HTTP 524 refund for review for task %d", task.ID))
+	}
+}
+
+const (
+	submissionBillingVerb    = `(?:charged|billed|paid|deducted)`
+	submissionPositiveAmount = `(?:[0-9]*[1-9][0-9]*(?:\.[0-9]+)?|[0-9]*\.[0-9]*[1-9][0-9]*)`
+)
+
+var submissionTimeoutEvidenceText = regexp.MustCompile(`(?i)(?:` +
+	`\b(?:task|job|operation)[ _-]?id\s*[:=]\s*["']?[a-z0-9]` +
+	`|\b(?:task|job|operation|generation)\s+(?:(?:was|has been)\s+)?(?:already\s+)?(?:accepted|submitted|queued)\b` +
+	`|\b(?:already|was|has been)\s+` + submissionBillingVerb + `\b` +
+	`|\b` + submissionBillingVerb + `\s*[:=]\s*true\b` +
+	`|\b` + submissionBillingVerb + `(?:\s*[:=]\s*|\s+)\$?\s*` + submissionPositiveAmount + `\b` +
+	`|任务已受理|已扣费|已扣款)`)
+
+// canRefundSubmissionTimeout applies to a confirmed HTTP 524 on a submit request.
+// A task ID, upstream work, or nonzero billing evidence makes the outcome ambiguous.
+func canRefundSubmissionTimeout(task *model.Task, body string) bool {
+	if task != nil {
+		if task.Status != model.TaskStatusNotStart || task.StartTime != 0 || task.FinishTime != 0 || task.CanvasCancelReason != "" {
+			return false
+		}
+		private := task.PrivateData
+		if private.UpstreamTaskID != "" || private.ResultURL != "" || private.ResultDiscarded || len(private.PluginState) != 0 {
+			return false
+		}
+		if sub := private.Submission; sub != nil && sub.Status != model.TaskSubmissionPending && sub.Status != model.TaskSubmissionRecovering {
+			return false
+		}
+		if data := strings.TrimSpace(string(task.Data)); data != "" && data != "null" {
+			return false
+		}
+	}
+
+	if len(body) > pluginruntime.MaxRejectedBodyBytes {
+		return false
+	}
+	body = strings.TrimSpace(strings.TrimPrefix(body, "\ufeff"))
+	if body == "" || !strings.ContainsRune(`{["`, rune(body[0])) {
+		return !submissionTimeoutEvidenceText.MatchString(body)
+	}
+	var response any
+	// An incomplete structured response may have omitted acceptance evidence.
+	return common.UnmarshalJsonStr(body, &response) == nil && !hasSubmissionAcceptanceEvidence(response, false)
+}
+
+func hasSubmissionAcceptanceEvidence(response any, withinResult bool) bool {
+	switch value := response.(type) {
+	case map[string]any:
+		for key, field := range value {
+			name := strings.ReplaceAll(strings.ReplaceAll(strings.ToLower(key), "_", ""), "-", "")
+			resultField := withinResult
+			switch name {
+			case "data", "output", "outputs", "result", "results", "artifacts":
+				resultField = true
+			case "url":
+				if url, ok := field.(string); withinResult && ok && strings.TrimSpace(url) != "" {
+					return true
+				}
+			case "id", "taskid", "upstreamtaskid", "jobid", "operationid", "generationid", "videoid", "responseid",
+				"pollurl", "statusurl", "resulturl", "outputurl", "videourl", "imageurl", "audiourl", "b64json":
+				switch identifier := field.(type) {
+				case string:
+					if id := strings.TrimSpace(identifier); id != "" && id != "0" && !strings.EqualFold(id, "null") {
+						return true
+					}
+				case float64:
+					if identifier > 0 {
+						return true
+					}
+				}
+			case "status", "state", "taskstatus", "jobstatus", "billingstatus":
+				if status, ok := field.(string); ok {
+					switch strings.ToLower(strings.TrimSpace(status)) {
+					case "accepted", "created", "submitted", "pending", "queued", "running", "processing", "in_progress", "in-progress", "in progress",
+						"completed", "complete", "success", "succeeded", "done", "charged", "paid", "billed", "settled", "deducted":
+						return true
+					}
+				}
+			case "accepted", "success", "billed", "charged", "paid", "deducted", "consumed", "isaccepted", "ischarged", "isbilled", "ispaid",
+				"usage", "billing", "charge", "chargedamount", "billedamount", "cost", "deduction", "finalunitdeduction",
+				"creditsused", "usedcredits", "chargedcredits", "consumedcredits":
+				if hasPositiveSubmissionUsage(field) {
+					return true
+				}
+			}
+			if hasSubmissionAcceptanceEvidence(field, resultField) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range value {
+			if hasSubmissionAcceptanceEvidence(item, withinResult) {
+				return true
+			}
+		}
+	case string:
+		return submissionTimeoutEvidenceText.MatchString(value)
+	}
+	return false
+}
+
+func hasPositiveSubmissionUsage(value any) bool {
+	switch amount := value.(type) {
+	case bool:
+		return amount
+	case float64:
+		return amount > 0
+	case string:
+		trimmed := strings.TrimSpace(amount)
+		if strings.EqualFold(trimmed, "true") {
+			return true
+		}
+		parsed, err := strconv.ParseFloat(trimmed, 64)
+		return err == nil && parsed > 0
+	case map[string]any:
+		for _, field := range amount {
+			if hasPositiveSubmissionUsage(field) {
+				return true
+			}
+		}
+	case []any:
+		for _, field := range amount {
+			if hasPositiveSubmissionUsage(field) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func isDefinitiveSubmissionRejection(taskErr *taskdto.TaskError) bool {
 	if taskErr == nil || taskErr.LocalError {
 		return false
@@ -998,10 +1254,19 @@ func pendingSubmissionFromContext(c *gin.Context) (*model.Task, bool) {
 	return task, ok && task != nil && task.PrivateData.Submission != nil
 }
 
+func formatNeedsReviewFailReason(raw string) string {
+	sanitized := service.SanitizePublicErrorText(raw)
+	if sanitized == "" {
+		return "Submission outcome unknown (pending review)"
+	}
+	return "Submission outcome unknown (pending review): " + sanitized
+}
+
 func markPendingSubmissionNeedsReview(task *model.Task, taskErr *taskdto.TaskError, stage string) {
 	if task == nil || task.PrivateData.Submission == nil {
 		return
 	}
+	oldStatus := task.Status
 	submission := task.PrivateData.Submission
 	submission.Status = model.TaskSubmissionNeedsReview
 	submission.UpdatedAt = time.Now().UnixMilli()
@@ -1009,8 +1274,16 @@ func markPendingSubmissionNeedsReview(task *model.Task, taskErr *taskdto.TaskErr
 	if taskErr != nil {
 		submission.LastError = taskErr.Code + ": " + taskErr.Message
 	}
-	if err := task.Update(); err != nil {
+	task.Status = model.TaskStatusFailure
+	task.Progress = "100%"
+	if task.FinishTime == 0 {
+		task.FinishTime = time.Now().Unix()
+	}
+	task.FailReason = formatNeedsReviewFailReason(submission.LastError)
+	if won, err := task.UpdateWithStatus(oldStatus); err != nil {
 		logger.LogError(nil, "persist unknown task submission state failed: "+err.Error())
+	} else if !won {
+		logger.LogWarn(nil, "skip needs_review state update for already transitioned task: "+task.TaskID)
 	}
 }
 

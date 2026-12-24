@@ -232,3 +232,28 @@ func TestTaskLogDTOEnrichesGenericFailureAndStripsURLs(t *testing.T) {
 	assert.NotContains(t, view.FailReason, "https://")
 	assert.NotContains(t, view.FailReason, "internal.example.com")
 }
+
+func TestTaskLogDTOExposesNeedsReviewToAdminsAndBackfillsLegacyReason(t *testing.T) {
+	legacyTask := &model.Task{
+		TaskID:   "task_legacy_needs_review",
+		Platform: "manju",
+		Status:   model.TaskStatusNotStart,
+		Progress: "0%",
+		Quota:    500000,
+		PrivateData: model.TaskPrivateData{
+			Submission: &model.TaskSubmissionState{
+				Status:    model.TaskSubmissionNeedsReview,
+				LastError: "request_cancelled: context canceled",
+			},
+		},
+	}
+
+	userView := tasksToDto([]*model.Task{legacyTask}, false, common.RoleCommonUser)[0]
+	assert.Nil(t, userView.AdminInfo)
+	assert.Contains(t, userView.FailReason, "request_cancelled: context canceled")
+
+	adminView := tasksToDto([]*model.Task{legacyTask}, false, common.RoleAdminUser)[0]
+	require.NotNil(t, adminView.AdminInfo)
+	assert.Equal(t, model.TaskSubmissionNeedsReview, adminView.AdminInfo.SubmissionStatus)
+	assert.Contains(t, adminView.FailReason, "Submission outcome unknown (pending review)")
+}

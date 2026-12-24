@@ -647,6 +647,9 @@ export function parseTaskResult(ctx, body) {
     unknown: "IN_PROGRESS",
     completed: "SUCCESS",
     failed: "FAILURE",
+    cancelled: "FAILURE",
+    canceled: "FAILURE",
+    expired: "FAILURE",
   };
   if (!Object.prototype.hasOwnProperty.call(statuses, body.status)) return { status: "UNKNOWN", reason: "unrecognized Yuanliu task status" };
   const status = statuses[body.status];

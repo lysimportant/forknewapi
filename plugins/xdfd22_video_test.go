@@ -1,6 +1,7 @@
 package plugins_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -196,4 +197,45 @@ func TestXDFD22VideoLatestCatalogModelsAndReferences(t *testing.T) {
 		"requestBody":   map[string]any{"model": "LG-sd2.5-LL-EC", "prompt": "cinematic", "resolution": "1080p"},
 	})
 	assert.Equal(t, "1080P", lgUsage["resolution"])
+}
+
+func TestXDFD22VideoQueryFallsBackToVideosEndpointOnTaskVQ404(t *testing.T) {
+	plugin := loadXDFD22VideoPlugin(t)
+	queryCtx := map[string]any{
+		"taskId":  "task_vq_3066b20237bd8dbdb01d7936375d2495",
+		"baseUrl": xdfd22BaseURL,
+		"apiKey":  "fixture-only",
+	}
+
+	// When /v1/tasks/{id} returns 404, task_vq_* falls back to /v1/videos/{id}.
+	notFoundCtx := jsplugin.WithFetcher(t.Context(), func(_ context.Context, req jsplugin.FetchRequest) (jsplugin.FetchResponse, error) {
+		assert.Equal(t, xdfd22BaseURL+"/v1/tasks/task_vq_3066b20237bd8dbdb01d7936375d2495", req.URL)
+		return jsplugin.FetchResponse{Status: 404, Body: []byte(`{"error":{"message":"Task not found"}}`)}, nil
+	})
+	fallbackReq, err := plugin.CallRequestDescriptor(notFoundCtx, "buildQueryRequest", queryCtx)
+	require.NoError(t, err)
+	assert.Equal(t, xdfd22BaseURL+"/v1/videos/task_vq_3066b20237bd8dbdb01d7936375d2495", fallbackReq.URL)
+
+	// When /v1/tasks/{id} returns 200, keep polling /v1/tasks/{id}.
+	okCtx := jsplugin.WithFetcher(t.Context(), func(_ context.Context, req jsplugin.FetchRequest) (jsplugin.FetchResponse, error) {
+		return jsplugin.FetchResponse{Status: 200, Body: []byte(`{"status":"IN_PROGRESS"}`)}, nil
+	})
+	normalReq, err := plugin.CallRequestDescriptor(okCtx, "buildQueryRequest", queryCtx)
+	require.NoError(t, err)
+	assert.Equal(t, xdfd22BaseURL+"/v1/tasks/task_vq_3066b20237bd8dbdb01d7936375d2495", normalReq.URL)
+
+	// Verify /v1/videos/{id} failure body parses cleanly into FAILURE with exact reason.
+	parsed := xdfd22CallObject(t, plugin, "parseTaskResult", queryCtx, map[string]any{
+		"id":      "task_vq_3066b20237bd8dbdb01d7936375d2495",
+		"object":  "video",
+		"model":   "LG-sd2.0-fast-EC",
+		"status":  "failed",
+		"progress": 0,
+		"error": map[string]any{
+			"code":    "reference_media_unavailable",
+			"message": "Could not read one or more reference media files",
+		},
+	})
+	assert.Equal(t, "FAILURE", parsed["status"])
+	assert.Equal(t, "Could not read one or more reference media files", parsed["reason"])
 }

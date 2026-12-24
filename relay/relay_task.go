@@ -424,7 +424,26 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (_ *TaskSubmit
 	// Any 2xx is a successful submission: task APIs commonly answer 201 Created
 	// or 202 Accepted, and parseSubmitResponse receives the exact status code.
 	if resp.StatusCode/100 != 2 {
-		responseBody, _ := io.ReadAll(resp.Body)
+		var responseBody []byte
+		if resp.StatusCode == 524 {
+			// Only a complete response can establish whether the provider accepted the task.
+			responseBody, err = io.ReadAll(io.LimitReader(resp.Body, jsplugin.MaxRejectedBodyBytes+1))
+			if err == nil {
+				switch {
+				case len(responseBody) > jsplugin.MaxRejectedBodyBytes:
+					err = errors.New("upstream task submission response exceeds size limit")
+				case resp.ContentLength > int64(len(responseBody)):
+					err = io.ErrUnexpectedEOF
+				}
+			}
+			if err != nil {
+				failure := service.TaskErrorWrapper(err, "read_response_body_failed", resp.StatusCode, common.UpstreamAddresses(c)...)
+				failure.NoRetry = true
+				return nil, failure
+			}
+		} else {
+			responseBody, _ = io.ReadAll(resp.Body)
+		}
 		return nil, service.TaskErrorWrapper(fmt.Errorf("%s", string(responseBody)), "fail_to_fetch_task", resp.StatusCode, common.UpstreamAddresses(c)...)
 	}
 

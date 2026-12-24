@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -54,8 +56,8 @@ func StartPendingTaskRecovery(ctx context.Context) {
 }
 
 // RecoverPendingTaskSubmissions claims and replays at most one bounded batch.
-// Recovery is deliberately conservative: only an explicit non-2xx rejection
-// is refundable; transport and parse ambiguity remains needs_review.
+// Recovery refunds explicit rejections and HTTP 524 without acceptance or
+// charging signals. Ambiguous outcomes remain available for review.
 func RecoverPendingTaskSubmissions(ctx context.Context) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -201,6 +203,10 @@ func recoverPendingTaskSubmission(ctx context.Context, task *model.Task) {
 		markSubmissionNeedsReview(ctx, task, "recovery returned no response")
 		return
 	}
+	if resp.StatusCode == taskSubmissionTimeoutStatus {
+		handleRecoveredSubmissionTimeout(ctx, task, resp)
+		return
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusTooManyRequests {
@@ -220,6 +226,44 @@ func recoverPendingTaskSubmission(ctx context.Context, task *model.Task) {
 		return
 	}
 	finishRecoveredTask(ctx, task, parsed)
+}
+
+func handleRecoveredSubmissionTimeout(ctx context.Context, task *model.Task, resp *http.Response) {
+	if resp == nil || resp.StatusCode != taskSubmissionTimeoutStatus {
+		return
+	}
+	if resp.Body != nil {
+		defer resp.Body.Close()
+	}
+	if task == nil {
+		return
+	}
+	var body string
+	canRefund := false
+	if resp.Body != nil {
+		payload, err := io.ReadAll(io.LimitReader(resp.Body, jsplugin.MaxRejectedBodyBytes+1))
+		if err == nil && len(payload) <= jsplugin.MaxRejectedBodyBytes && resp.ContentLength <= int64(len(payload)) {
+			body = string(payload)
+			canRefund = canRefundSubmissionTimeout(nil, body)
+		}
+	}
+
+	reason := submissionTimeoutReason(body, body)
+	claimed := *task
+	reserved, updated := claimSubmissionTimeout(ctx, &claimed, model.TaskSubmissionRecovering, reason, canRefund)
+	if !updated {
+		return
+	}
+	fundingRefunded, err := service.SettleRecoveredSubmissionTimeout(ctx, &claimed, reserved, reason)
+	if err == nil {
+		return
+	}
+	reviewReason := "refund failed after " + reason
+	if fundingRefunded {
+		reserved = 0
+		reviewReason = "token refund could not be confirmed after " + reason
+	}
+	markSubmissionTimeoutRefundFailed(ctx, &claimed, reserved, reviewReason)
 }
 
 func newTaskRecoveryContext(parent context.Context, method, path string) *gin.Context {
@@ -278,11 +322,20 @@ func markSubmissionNeedsReview(ctx context.Context, task *model.Task, reason str
 	if task == nil || task.PrivateData.Submission == nil {
 		return
 	}
+	oldStatus := task.Status
+	task.Status = model.TaskStatusFailure
+	task.Progress = "100%"
+	if task.FinishTime == 0 {
+		task.FinishTime = time.Now().Unix()
+	}
+	task.FailReason = formatNeedsReviewFailReason(reason)
 	task.PrivateData.Submission.Status = model.TaskSubmissionNeedsReview
 	task.PrivateData.Submission.LastError = reason
 	task.PrivateData.Submission.UpdatedAt = time.Now().UnixMilli()
-	if err := task.Update(); err != nil {
+	if won, err := task.UpdateWithStatus(oldStatus); err != nil {
 		logger.LogError(ctx, "persist needs_review task submission failed: "+err.Error())
+	} else if !won {
+		logger.LogWarn(ctx, "skip needs_review recovery update for already transitioned task: "+task.TaskID)
 	}
 }
 

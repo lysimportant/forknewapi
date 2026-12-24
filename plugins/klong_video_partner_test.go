@@ -116,6 +116,7 @@ func TestKlongPartnerExactUpstreamModel(t *testing.T) {
 		ctx["baseUrl"] = "https://klong.invalid/v1"
 		request := klongCallObject(t, plugin, "buildSubmitRequest", ctx)
 		assert.Equal(t, "https://klong.invalid/v1/videos", request["url"])
+		assert.Equal(t, true, request["noRetry"])
 		assert.Equal(t, map[string]any{"model": tc.want, "prompt": "sunrise", "duration": "6", "seconds": float64(6), "resolution": "1440p", "enable_audio": false}, request["body"])
 		usage := klongCallObject(t, plugin, "extractUsage", ctx)
 		assert.Equal(t, "2K", usage["resolution"])

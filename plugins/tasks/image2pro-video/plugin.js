@@ -604,7 +604,9 @@ export function parseTaskResult(ctx, body) {
     const url = resultURL(body);
     return url ? { status: "SUCCESS", progress: "100%", url } : { status: "UNKNOWN", reason: "completed video URL is missing or invalid" };
   }
-  if (body.status === "failed") return { status: "FAILURE", reason: sanitizeReason(body.error && (body.error.message || body.error), ctx && ctx.apiKey) };
+  if (body.status === "failed" || body.status === "cancelled" || body.status === "canceled" || body.status === "expired") {
+    return { status: "FAILURE", reason: sanitizeReason(body.error && (body.error.message || body.error), ctx && ctx.apiKey) };
+  }
   return { status: "UNKNOWN", reason: "unrecognized upstream video task status" };
 }
 

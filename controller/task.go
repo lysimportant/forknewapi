@@ -441,6 +441,37 @@ func GetUserTask(c *gin.Context) {
 	common.ApiSuccess(c, pageInfo)
 }
 
+// RefundNeedsReviewTask allows an administrator to explicitly refund a task
+// whose upstream submission outcome could not be confirmed automatically.
+func RefundNeedsReviewTask(c *gin.Context) {
+	taskID := strings.TrimSpace(c.Param("task_id"))
+	if taskID == "" {
+		common.ApiErrorMsg(c, "task_id is required")
+		return
+	}
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	refundedQuota, err := service.RefundNeedsReviewTask(c.Request.Context(), taskID, req.Reason)
+	if err != nil {
+		if errors.Is(err, service.ErrNeedsReviewTaskNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Task not found"})
+			return
+		}
+		if errors.Is(err, service.ErrNeedsReviewTaskInvalid) {
+			c.JSON(http.StatusConflict, gin.H{"success": false, "message": "Task is not pending submission review"})
+			return
+		}
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{
+		"task_id":        taskID,
+		"refunded_quota": refundedQuota,
+	})
+}
+
 func tasksToDto(tasks []*model.Task, fillUser bool, viewerRole int) []*dto.TaskDto {
 	var userIDMap map[int]*model.UserBase
 	if fillUser {
@@ -476,6 +507,11 @@ func tasksToDto(tasks []*model.Task, fillUser bool, viewerRole int) []*dto.TaskD
 		} else if item.FailReason != "" {
 			item.FailReason = service.SanitizePublicErrorText(item.FailReason)
 		}
+		if item.FailReason == "" && task.PrivateData.Submission != nil &&
+			task.PrivateData.Submission.Status == model.TaskSubmissionNeedsReview &&
+			strings.TrimSpace(task.PrivateData.Submission.LastError) != "" {
+			item.FailReason = formatNeedsReviewFailReason(task.PrivateData.Submission.LastError)
+		}
 		if viewerRole < common.RoleAdminUser {
 			item.Platform = ""
 			item.ChannelId = 0
@@ -504,7 +540,10 @@ func tasksToDto(tasks []*model.Task, fillUser bool, viewerRole int) []*dto.TaskD
 					}
 				}
 			}
-			if adminInfo.RequestID != "" || adminInfo.RequestPath != "" || adminInfo.TaskPlugin != nil {
+			if sub := task.PrivateData.Submission; sub != nil && sub.Status == model.TaskSubmissionNeedsReview {
+				adminInfo.SubmissionStatus = sub.Status
+			}
+			if adminInfo.RequestID != "" || adminInfo.RequestPath != "" || adminInfo.TaskPlugin != nil || adminInfo.SubmissionStatus != "" {
 				item.AdminInfo = adminInfo
 			}
 		}

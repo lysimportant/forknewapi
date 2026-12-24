@@ -240,16 +240,30 @@ export function useTaskLogsColumns(
         header: t('Status'),
         cell: ({ row }) => {
           const status = row.getValue('status') as string
+          const needsReview =
+            isAdmin &&
+            row.original.admin_info?.submission_status === 'needs_review'
           return (
-            <StatusBadge
-              label={t(
-                taskStatusMapper.getLabel(status, status || 'Submitting')
-              )}
-              variant={taskStatusMapper.getVariant(status)}
-              size='sm'
-              copyable={false}
-              className='-ml-1.5'
-            />
+            <div className='flex flex-col items-start gap-1'>
+              <StatusBadge
+                label={t(
+                  taskStatusMapper.getLabel(status, status || 'Submitting')
+                )}
+                variant={taskStatusMapper.getVariant(status)}
+                size='sm'
+                copyable={false}
+                className='-ml-1.5'
+              />
+              {needsReview ? (
+                <StatusBadge
+                  label={t('待核查')}
+                  variant='warning'
+                  size='sm'
+                  copyable={false}
+                  className='-ml-1.5'
+                />
+              ) : null}
+            </div>
           )
         },
       },

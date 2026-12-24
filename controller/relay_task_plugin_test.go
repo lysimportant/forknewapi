@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -734,4 +736,423 @@ func TestExecuteTaskSubmissionRefundsWhenFinalReserveFails(t *testing.T) {
 	assert.Equal(t, []string{"reserve", "refund"}, events)
 	assert.Equal(t, 1, billing.refunds)
 	assert.False(t, c.Writer.Written())
+}
+
+type taskSubmissionSettlementRecorder struct {
+	relaycommon.BillingSettler
+	settlements []int
+}
+
+func (b *taskSubmissionSettlementRecorder) Settle(quota int) error {
+	b.settlements = append(b.settlements, quota)
+	return b.BillingSettler.Settle(quota)
+}
+
+func setupTaskSubmissionBillingDatabase(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Channel{}, &model.Task{}, &model.Log{})
+	oldDB, oldLogDB := model.DB, model.LOG_DB
+	oldMain, oldLog := common.MainDatabaseType(), common.LogDatabaseType()
+	oldRedis, oldMemory, oldBatch := common.RedisEnabled, common.MemoryCacheEnabled, common.BatchUpdateEnabled
+	model.DB, model.LOG_DB = db, db
+	common.SetDatabaseTypes(dialect, dialect)
+	common.RedisEnabled, common.MemoryCacheEnabled, common.BatchUpdateEnabled = false, false, false
+	t.Cleanup(func() {
+		model.DB, model.LOG_DB = oldDB, oldLogDB
+		common.SetDatabaseTypes(oldMain, oldLog)
+		common.RedisEnabled, common.MemoryCacheEnabled, common.BatchUpdateEnabled = oldRedis, oldMemory, oldBatch
+	})
+	return db
+}
+
+const syntheticUpstream524 = `{"status":524,"error_code":524,"error_name":"origin_response_timeout","ray_id":"synthetic-edge-ray"}`
+
+func TestTaskSubmissionUpstream524Refund(t *testing.T) {
+	db := setupTaskSubmissionBillingDatabase(t)
+	oldRetries := common.RetryTimes
+	common.RetryTimes = 2
+	t.Cleanup(func() { common.RetryTimes = oldRetries })
+
+	const modelName = "synthetic-timeout-model"
+	withTieredBillingConfig(t, map[string]string{modelName: "tiered_expr"}, map[string]string{modelName: `u("units") * 0.01`})
+	plugin, err := pluginruntime.CompilePlugin(`
+export const meta={apiVersion:1,key:"timeout-test",name:"Timeout test",version:"1.0.0",author:{name:"Test"},models:["synthetic-timeout-model"],fetchMode:"per_task",usageSchema:{units:{type:"number",unit:"count"}}};
+export function buildSubmitRequest(ctx){return {url:ctx.baseUrl+"/jobs",body:ctx.requestBody};}
+export function extractUsage(){return {units:1};}
+export function parseSubmitResponse(){throw new Error("unexpected success response");}
+export function buildQueryRequest(){throw new Error("failed submissions must not poll");}
+export function parseTaskResult(){throw new Error("failed submissions must not poll");}
+`, pluginruntime.Options{})
+	require.NoError(t, err)
+	ch := model.Channel{Name: "synthetic timeout provider", Type: constant.ChannelTypeTaskPlugin}
+	require.NoError(t, db.Create(&ch).Error)
+
+	for index, tc := range []struct {
+		name           string
+		status         int
+		body           string
+		truncated      bool
+		storedUpstream string
+		local          bool
+		recoveryClaim  bool
+		fundingFailure bool
+		wantRefund     bool
+		wantErrorCode  string
+	}{
+		{name: "complete empty response", status: 524, wantRefund: true},
+		{name: "gateway timeout without evidence", status: 524, body: "<html>Origin timed out</html>", wantRefund: true},
+		{name: "structured edge timeout", status: 524, body: syntheticUpstream524, wantRefund: true},
+		{name: "truncated gateway response", status: 524, body: syntheticUpstream524, truncated: true, wantErrorCode: "read_response_body_failed"},
+		{name: "oversized gateway response", status: 524, body: strings.Repeat("x", pluginruntime.MaxRejectedBodyBytes+1), wantErrorCode: "read_response_body_failed"},
+		{name: "explicitly zero usage", status: 524, body: `{"usage":{"credits":0},"billing":{"amount":"0.00"},"charged":false}`, wantRefund: true},
+		{name: "persisted upstream ID", status: 524, storedUpstream: "vendor-job"},
+		{name: "accepted response", status: 524, body: `{"data":{"status":"accepted"}}`},
+		{name: "upstream ID in response", status: 524, body: `{"data":{"task_id":"vendor-job"}}`},
+		{name: "reported usage", status: 524, body: `{"usage":{"credits":6}}`},
+		{name: "already charged message", status: 524, body: `{"error":{"message":"The request was already charged by the upstream"}}`},
+		{name: "accepted task text", status: 524, body: "task accepted"},
+		{name: "fractional charge text", status: 524, body: "charged $0.25"},
+		{name: "Chinese task acceptance", status: 524, body: "任务已受理"},
+		{name: "Chinese charged text", status: 524, body: "已扣费"},
+		{name: "Chinese payment deduction", status: 524, body: "已扣款"},
+		{name: "Chinese no charge", status: 524, body: "未扣费", wantRefund: true},
+		{name: "Chinese no task acceptance", status: 524, body: "未受理", wantRefund: true},
+		{name: "zero charge text", status: 524, body: "charged: 0.00", wantRefund: true},
+		{name: "gateway connection accepted", status: 524, body: "The origin connection was accepted, but the request timed out", wantRefund: true},
+		{name: "other gateway error", status: http.StatusGatewayTimeout},
+		{name: "local 524", status: 524, local: true},
+		{name: "recovery already owns the reservation", status: 524, body: syntheticUpstream524, recoveryClaim: true},
+		{name: "wallet refund fails", status: 524, body: syntheticUpstream524, fundingFailure: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				assert.Equal(t, http.MethodPost, r.Method)
+				assert.Equal(t, "/jobs", r.URL.Path)
+				if tc.truncated {
+					w.Header().Set("Content-Length", fmt.Sprint(len(tc.body)+1))
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+
+			const initialQuota, usedQuota = 100000, 1200
+			user := model.User{Username: fmt.Sprintf("timeout_%d", index), AffCode: fmt.Sprintf("timeout_%d", index), Quota: initialQuota, UsedQuota: usedQuota}
+			require.NoError(t, db.Create(&user).Error)
+			c := taskSubmissionTestContext()
+			c.Set("group", "default")
+			c.Set("task_request", map[string]any{"model": modelName})
+			c.Set(pluginruntime.ContextKeyPinnedPlugin, pluginruntime.PinnedPlugin{Plugin: plugin})
+			common.SetContextKey(c, constant.ContextKeyOriginalModel, modelName)
+			common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
+			common.SetContextKey(c, constant.ContextKeyChannelId, ch.Id)
+			common.SetContextKey(c, constant.ContextKeyChannelType, ch.Type)
+			info := taskSubmissionRelayInfo(nil)
+			info.UserId = user.Id
+			info.OriginModelName = modelName
+			info.UserGroup = "default"
+			info.IsPlayground = true
+			info.UserSetting.BillingPreference = "wallet_only"
+			info.PublicTaskID = model.GenerateTaskID()
+			info.LockedChannel = &ch
+			var billing taskSubmissionSettlementRecorder
+			var reserved int
+			var walletUpdateRejected bool
+			var recoveryVersion int64
+			wantErrorCode := tc.wantErrorCode
+			if wantErrorCode == "" {
+				wantErrorCode = "fail_to_fetch_task"
+			}
+			outcome, taskErr := executeTaskSubmissionWith(c, info, func(c *gin.Context, info *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+				result, taskErr := relay.RelayTaskSubmit(c, info)
+				require.NotNil(t, taskErr)
+				require.Equal(t, wantErrorCode, taskErr.Code)
+				require.Equal(t, tc.status, taskErr.StatusCode)
+				require.False(t, taskErr.LocalError)
+				require.NotNil(t, info.Billing)
+				reserved = info.Billing.GetPreConsumedQuota()
+				require.Positive(t, reserved)
+				var debited model.User
+				require.NoError(t, db.First(&debited, user.Id).Error)
+				require.Equal(t, initialQuota-reserved, debited.Quota)
+				if tc.storedUpstream != "" {
+					pending, ok := pendingSubmissionFromContext(c)
+					require.True(t, ok)
+					pending.PrivateData.UpstreamTaskID = tc.storedUpstream
+					require.NoError(t, db.Save(pending).Error)
+				}
+				if tc.recoveryClaim {
+					var stale model.Task
+					require.NoError(t, db.Where("task_id = ?", info.PublicTaskID).First(&stale).Error)
+					stale.PrivateData.Submission.UpdatedAt = time.Now().Add(-10 * time.Minute).UnixMilli()
+					require.NoError(t, db.Save(&stale).Error)
+					claimed, ok, err := claimPendingSubmission(stale.ID)
+					require.NoError(t, err)
+					require.True(t, ok)
+					recoveryVersion = claimed.PrivateData.Submission.UpdatedAt
+				}
+				if tc.fundingFailure {
+					const callback = "test:wallet-refund-failure"
+					require.NoError(t, db.Callback().Update().Before("gorm:update").Register(callback, func(tx *gorm.DB) {
+						if tx.Statement.Schema != nil && tx.Statement.Schema.Name == "User" && !walletUpdateRejected {
+							walletUpdateRejected = true
+							_ = tx.AddError(errors.New("synthetic wallet update failure"))
+						}
+					}))
+					t.Cleanup(func() { require.NoError(t, db.Callback().Update().Remove(callback)) })
+				}
+				if tc.local {
+					taskErr = service.TaskErrorWrapperLocal(errors.New("local timeout"), taskErr.Code, taskErr.StatusCode)
+				}
+				if billing.BillingSettler == nil {
+					billing.BillingSettler = info.Billing
+					info.Billing = &billing
+				}
+				return result, taskErr
+			})
+			require.Nil(t, outcome)
+			require.NotNil(t, taskErr)
+			assert.Equal(t, tc.status, taskErr.StatusCode)
+			assert.Equal(t, wantErrorCode, taskErr.Code)
+			if tc.wantErrorCode == "read_response_body_failed" {
+				assert.True(t, taskErr.NoRetry)
+			}
+			assert.EqualValues(t, 1, requests.Load(), "a timed-out submission must never be sent again")
+
+			var stored model.Task
+			require.NoError(t, db.Where("task_id = ?", info.PublicTaskID).First(&stored).Error)
+			var updated model.User
+			require.NoError(t, db.First(&updated, user.Id).Error)
+			assert.Equal(t, usedQuota, updated.UsedQuota)
+			require.NotNil(t, stored.PrivateData.Submission)
+			if tc.recoveryClaim {
+				assert.Equal(t, model.TaskStatus(model.TaskStatusNotStart), stored.Status)
+				assert.Equal(t, model.TaskSubmissionRecovering, stored.PrivateData.Submission.Status)
+				assert.Equal(t, recoveryVersion, stored.PrivateData.Submission.UpdatedAt)
+				assert.Equal(t, reserved, stored.Quota)
+				assert.Equal(t, initialQuota-reserved, updated.Quota)
+				assert.Empty(t, billing.settlements)
+				return
+			}
+			assert.Equal(t, model.TaskStatus(model.TaskStatusFailure), stored.Status)
+			assert.Equal(t, "100%", stored.Progress)
+			assert.Positive(t, stored.FinishTime)
+			assert.Equal(t, tc.storedUpstream, stored.PrivateData.UpstreamTaskID)
+			for _, pending := range model.GetAllUnFinishSyncTasks(100) {
+				assert.NotEqual(t, stored.ID, pending.ID, "a failed submission must not be polled")
+			}
+
+			switch {
+			case tc.wantRefund:
+				assert.Zero(t, stored.Quota)
+				assert.Equal(t, model.TaskSubmissionFailed, stored.PrivateData.Submission.Status)
+				assert.Equal(t, []int{0}, billing.settlements)
+				refunded, err := service.RefundNeedsReviewTask(t.Context(), stored.TaskID, "duplicate refund")
+				assert.ErrorIs(t, err, service.ErrNeedsReviewTaskInvalid)
+				assert.Zero(t, refunded)
+				require.NoError(t, db.First(&updated, user.Id).Error)
+				assert.Equal(t, initialQuota, updated.Quota)
+			case tc.fundingFailure:
+				assert.True(t, walletUpdateRejected)
+				assert.Equal(t, []int{0}, billing.settlements)
+				assert.Equal(t, model.TaskSubmissionNeedsReview, stored.PrivateData.Submission.Status)
+				assert.Equal(t, reserved, stored.Quota)
+				assert.Equal(t, initialQuota-reserved, updated.Quota)
+				refunded, err := service.RefundNeedsReviewTask(t.Context(), stored.TaskID, "wallet recovered")
+				require.NoError(t, err)
+				assert.Equal(t, reserved, refunded)
+				_, err = service.RefundNeedsReviewTask(t.Context(), stored.TaskID, "duplicate refund")
+				assert.ErrorIs(t, err, service.ErrNeedsReviewTaskInvalid)
+				require.NoError(t, db.First(&updated, user.Id).Error)
+				assert.Equal(t, initialQuota, updated.Quota)
+				assert.Equal(t, usedQuota, updated.UsedQuota)
+			default:
+				assert.Equal(t, reserved, stored.Quota)
+				assert.Equal(t, model.TaskSubmissionNeedsReview, stored.PrivateData.Submission.Status)
+				assert.Empty(t, billing.settlements)
+				assert.Equal(t, initialQuota-reserved, updated.Quota)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name        string
+		code        string
+		cause       error
+		wantRefunds int
+	}{
+		{"complete response without a persisted task", "fail_to_fetch_task", errors.New(syntheticUpstream524), 1},
+		{"incomplete response without a persisted task", "read_response_body_failed", io.ErrUnexpectedEOF, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var events []string
+			billing := &taskSubmissionTestBilling{events: &events}
+			info := taskSubmissionRelayInfo(billing)
+			info.IsPlayground = true
+			info.PublicTaskID = model.GenerateTaskID()
+			var attempts int
+			outcome, taskErr := executeTaskSubmissionWith(taskSubmissionTestContext(), info, func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+				attempts++
+				upstreamErr := service.TaskErrorWrapper(tc.cause, tc.code, 524)
+				upstreamErr.NoRetry = tc.code == "read_response_body_failed"
+				return nil, upstreamErr
+			})
+			require.Nil(t, outcome)
+			require.NotNil(t, taskErr)
+			assert.Equal(t, tc.code, taskErr.Code)
+			assert.Equal(t, 524, taskErr.StatusCode)
+			assert.Equal(t, 1, attempts)
+			assert.Equal(t, tc.wantRefunds, billing.refunds)
+			assert.Len(t, events, tc.wantRefunds)
+			var taskCount int64
+			require.NoError(t, db.Model(&model.Task{}).Where("task_id = ?", info.PublicTaskID).Count(&taskCount).Error)
+			assert.Zero(t, taskCount)
+		})
+	}
+}
+
+func TestRecoveredSubmissionTimeoutRefund(t *testing.T) {
+	db := setupTaskSubmissionBillingDatabase(t)
+	const initialQuota, reserved, usedQuota = 100000, 2500, 1200
+	ch := model.Channel{Name: "synthetic recovery provider", Type: constant.ChannelTypeTaskPlugin, UsedQuota: usedQuota}
+	require.NoError(t, db.Create(&ch).Error)
+	for index, tc := range []struct {
+		name           string
+		body           string
+		expiredClaim   bool
+		wantSubmission string
+		wantBalance    int
+		wantTaskQuota  int
+	}{
+		{"proven timeout refunds once", syntheticUpstream524, false, model.TaskSubmissionFailed, initialQuota, 0},
+		{"upstream acceptance keeps reservation", `{"data":{"task_id":"vendor-job"}}`, false, model.TaskSubmissionNeedsReview, initialQuota - reserved, reserved},
+		{"an expired claim cannot refund", syntheticUpstream524, true, model.TaskSubmissionRecovering, initialQuota - reserved, reserved},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			user := model.User{Username: fmt.Sprintf("recovery_%d", index), AffCode: fmt.Sprintf("recovery_%d", index), Quota: initialQuota - reserved, UsedQuota: usedQuota}
+			require.NoError(t, db.Create(&user).Error)
+			task := &model.Task{
+				TaskID:    model.GenerateTaskID(),
+				UserId:    user.Id,
+				ChannelId: ch.Id,
+				Quota:     reserved,
+				Status:    model.TaskStatusNotStart,
+				PrivateData: model.TaskPrivateData{
+					BillingSource: service.BillingSourceWallet,
+					Submission: &model.TaskSubmissionState{
+						Status:    model.TaskSubmissionRecovering,
+						UpdatedAt: time.Now().Add(-10 * time.Minute).UnixMilli(),
+					},
+				},
+			}
+			require.NoError(t, db.Create(task).Error)
+			claimed, ok, err := claimPendingSubmission(task.ID)
+			require.NoError(t, err)
+			require.True(t, ok)
+			if !tc.expiredClaim {
+				task = claimed
+			}
+			for range 2 {
+				handleRecoveredSubmissionTimeout(t.Context(), task, &http.Response{
+					StatusCode: 524,
+					Body:       io.NopCloser(strings.NewReader(tc.body)),
+				})
+			}
+			var stored model.Task
+			require.NoError(t, db.First(&stored, task.ID).Error)
+			require.NotNil(t, stored.PrivateData.Submission)
+			assert.Equal(t, tc.wantSubmission, stored.PrivateData.Submission.Status)
+			assert.Equal(t, tc.wantTaskQuota, stored.Quota)
+			if tc.expiredClaim {
+				assert.Equal(t, model.TaskStatus(model.TaskStatusNotStart), stored.Status)
+				assert.Equal(t, claimed.PrivateData.Submission.UpdatedAt, stored.PrivateData.Submission.UpdatedAt)
+			} else {
+				assert.Equal(t, model.TaskStatus(model.TaskStatusFailure), stored.Status)
+				assert.Equal(t, "100%", stored.Progress)
+			}
+			var updatedUser model.User
+			require.NoError(t, db.First(&updatedUser, user.Id).Error)
+			assert.Equal(t, tc.wantBalance, updatedUser.Quota)
+			assert.Equal(t, usedQuota, updatedUser.UsedQuota)
+			var updatedChannel model.Channel
+			require.NoError(t, db.First(&updatedChannel, ch.Id).Error)
+			assert.EqualValues(t, usedQuota, updatedChannel.UsedQuota)
+		})
+	}
+}
+
+func TestMarkPendingSubmissionNeedsReviewFailsTaskWithoutRefundingAndRefundEndpointReconciles(t *testing.T) {
+	prevRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	prevLogDB := model.LOG_DB
+	t.Cleanup(func() {
+		common.RedisEnabled = prevRedis
+		model.LOG_DB = prevLogDB
+	})
+	events := []string{}
+	db := setupTaskSubmissionDatabase(t, true, &events)
+	model.LOG_DB = db
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Channel{}, &model.Log{}))
+	user := model.User{Username: "needs-review-user", Quota: 500000, UsedQuota: 500000}
+	require.NoError(t, db.Create(&user).Error)
+
+	task := &model.Task{
+		TaskID:     "task_needs_review_manju",
+		Platform:   constant.TaskPlatform("manju"),
+		UserId:     user.Id,
+		Group:      "default",
+		ChannelId:  144,
+		Quota:      500000,
+		Status:     model.TaskStatusNotStart,
+		Progress:   "0%",
+		SubmitTime: time.Now().Unix(),
+		PrivateData: model.TaskPrivateData{
+			Submission: &model.TaskSubmissionState{
+				Status:    model.TaskSubmissionPending,
+				PluginKey: "manju",
+				UpdatedAt: time.Now().UnixMilli(),
+			},
+		},
+	}
+	require.NoError(t, db.Create(task).Error)
+
+	markPendingSubmissionNeedsReview(task, &dto.TaskError{
+		Code:       "fail_to_fetch_task",
+		Message:    `Error 524 from https://manju.my/v1/videos`,
+		StatusCode: 524,
+	}, "submit")
+
+	var stored model.Task
+	require.NoError(t, db.First(&stored, task.ID).Error)
+	assert.Equal(t, model.TaskStatus(model.TaskStatusFailure), stored.Status)
+	assert.Equal(t, "100%", stored.Progress)
+	assert.Positive(t, stored.FinishTime)
+	assert.Equal(t, 500000, stored.Quota, "needs_review keeps reserved quota until reconciled")
+	assert.Contains(t, stored.FailReason, "Submission outcome unknown (pending review)")
+	assert.NotContains(t, stored.FailReason, "https://")
+	require.NotNil(t, stored.PrivateData.Submission)
+	assert.Equal(t, model.TaskSubmissionNeedsReview, stored.PrivateData.Submission.Status)
+	assert.Empty(t, model.GetAllUnFinishSyncTasks(100), "needs_review task must not stay in polling queue")
+
+	// Admin explicitly reconciles and refunds after confirming upstream did not charge.
+	refunded, err := service.RefundNeedsReviewTask(t.Context(), task.TaskID, "Verified $0 on manju.my")
+	require.NoError(t, err)
+	assert.Equal(t, 500000, refunded)
+
+	require.NoError(t, db.First(&stored, task.ID).Error)
+	assert.Equal(t, model.TaskStatus(model.TaskStatusFailure), stored.Status)
+	assert.Equal(t, 0, stored.Quota)
+	require.NotNil(t, stored.PrivateData.Submission)
+	assert.Equal(t, model.TaskSubmissionFailed, stored.PrivateData.Submission.Status)
+
+	var updatedUser model.User
+	require.NoError(t, db.First(&updatedUser, user.Id).Error)
+	assert.Equal(t, 1000000, updatedUser.Quota)
+	assert.Equal(t, 500000, updatedUser.UsedQuota, "needs_review never logged consumption, so used_quota must remain unchanged")
+
+	// Second attempt must be rejected idempotently with zero double refund.
+	_, err = service.RefundNeedsReviewTask(t.Context(), task.TaskID, "duplicate click")
+	assert.ErrorIs(t, err, service.ErrNeedsReviewTaskInvalid)
 }

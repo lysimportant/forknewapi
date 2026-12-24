@@ -293,6 +293,7 @@ export const meta = {
   // TODO: 待核验小恐龙上游模型目录的实际路径和响应格式。
   modelDiscovery: {protocol: "openai", path: "/v1/models"},
   fetchMode: "per_task",
+  requiredCapabilities: ["task-submit-no-retry@1"],
   protocols: ["openai_video"],
   auth: "api_key",
   usageSchema: {
@@ -878,6 +879,7 @@ function statusName(value) {
     error: "FAILURE",
     cancelled: "FAILURE",
     canceled: "FAILURE",
+    expired: "FAILURE",
   };
   return Object.prototype.hasOwnProperty.call(map, s) ? map[s] : "UNKNOWN";
 }
@@ -944,6 +946,7 @@ export function buildSubmitRequest(ctx) {
   return {
     url: endpoint(ctx, "/v1/videos"),
     method: "POST",
+    noRetry: true,
     headers,
     body,
   };

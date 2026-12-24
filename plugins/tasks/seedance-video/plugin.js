@@ -387,7 +387,7 @@ export function parseTaskResult(ctx, body) {
     const url = videoURL(body);
     return url ? { status: "SUCCESS", progress: "100%", url } : { status: "UNKNOWN", reason: "upstream video URL is missing or invalid" };
   }
-  if (body.status === "failed") {
+  if (body.status === "failed" || body.status === "cancelled" || body.status === "canceled" || body.status === "expired") {
     let reason =
       [body.error_code, body.error_detail].filter((value) => typeof value === "string" || typeof value === "number").join(": ") ||
       "upstream video generation failed";
