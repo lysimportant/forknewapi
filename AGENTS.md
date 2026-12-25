@@ -222,6 +222,11 @@ Tasks that touch none of these (for example unrelated frontend work, authenticat
 - **Number formatting and Intl locales (mandatory):** Reuse `@/lib/format` for ordinary number/compact-number display and `@/lib/currency` for monetary values; preserve each formatter's precision and unit semantics. Interface language codes such as `zhCN` / `zhTW` are NOT valid Intl locales. Any interface language passed to `Intl.*`, `toLocaleString` / `toLocaleDateString` / `toLocaleTimeString`, or a locale-aware formatting helper MUST first pass through `toIntlLocale` from `@/i18n/languages`. Do not duplicate language mappings or pass raw language codes through aliases. Follow `web/AGENTS.md` for the lint rule and regression requirements.
 - Follow `web/AGENTS.md` for detailed frontend conventions, including TypeScript, component structure, styling, accessibility, testing, and build checks.
 
+### Compose Deployment
+
+- From the deployment directory, use `docker compose config --quiet` to validate, `docker compose up -d --build --wait` to start or update, and `docker compose ps` to check services. Compose loads `docker-compose.yml` and automatically includes `docker-compose.override.yml` when present. Use the same default file discovery when recreating or rolling back the application.
+- Building an image alone does not attach a container to a network. For a Canvas-linked deployment, recreate the application with `docker compose up -d --no-deps --force-recreate --wait new-api` after changing its network configuration. Use `docker inspect --format '{{json .NetworkSettings.Networks}}' new-api` to verify the original network and the `new-api-internal` alias on `canvas-newapi-link`.
+
 ### Project Governance
 
 **Protected project information:** The following project-related information is strictly protected and MUST NOT be modified, deleted, replaced, or removed under any circumstances:
