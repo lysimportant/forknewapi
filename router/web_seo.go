@@ -628,7 +628,8 @@ var knownStaticWebRoutes = map[string]struct{}{
 	"/dashboard": {}, "/forgot-password": {}, "/keys": {}, "/models": {}, "/oauth": {},
 	"/otp": {}, "/playground": {}, "/pricing": {}, "/privacy-policy": {}, "/profile": {},
 	"/rankings": {}, "/redemption-codes": {}, "/register": {}, "/reset": {}, "/security": {},
-	"/setup": {}, "/sign-in": {}, "/sign-up": {}, "/subscriptions": {}, "/system-info": {},
+	"/setup": {}, "/sign-in": {}, "/sign-up": {}, "/studio/canvas": {}, "/studio/image": {}, "/studio/video": {},
+	"/subscriptions": {}, "/system-info": {},
 	"/system-settings": {}, "/task-plugins": {}, "/usage-logs": {}, "/usage-logs/audit": {},
 	"/user-agreement": {}, "/user/reset": {}, "/users": {}, "/wallet": {},
 }

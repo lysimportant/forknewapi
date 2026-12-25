@@ -372,6 +372,25 @@ func TestPrivateUnknownAndValidDeepWebRoutes(t *testing.T) {
 	legacyPage := performSEORequest(engine, "/console/models", "api.lolicon.beer")
 	require.Equal(t, http.StatusOK, legacyPage.Code)
 
+	for _, testCase := range []struct {
+		path   string
+		status int
+	}{
+		{path: "/studio/canvas", status: http.StatusOK},
+		{path: "/studio/image", status: http.StatusOK},
+		{path: "/studio/video", status: http.StatusOK},
+		{path: "/studio/does-not-exist", status: http.StatusNotFound},
+		{path: "/studio/canvas/does-not-exist", status: http.StatusNotFound},
+	} {
+		t.Run(testCase.path, func(t *testing.T) {
+			response := performSEORequest(engine, testCase.path, "api.lolicon.beer")
+			require.Equal(t, testCase.status, response.Code)
+			assert.Equal(t, "noindex, nofollow", response.Header().Get("X-Robots-Tag"))
+			assert.Contains(t, response.Body.String(), `<meta name="robots" content="noindex, nofollow" />`)
+			assert.Contains(t, response.Body.String(), `<div id="root"></div>`)
+		})
+	}
+
 	unknownPage := performSEORequest(engine, "/this-route-does-not-exist", "api.lolicon.beer")
 	require.Equal(t, http.StatusNotFound, unknownPage.Code)
 	assert.Equal(t, "noindex, nofollow", unknownPage.Header().Get("X-Robots-Tag"))

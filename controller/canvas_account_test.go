@@ -227,6 +227,112 @@ func TestCanvasAccountAuthorizePrompt(t *testing.T) {
 	}
 }
 
+func TestCanvasAccountEmbeddedAuthorization(t *testing.T) {
+	_, identity := setupCanvasAccountControllerTest(t)
+	config := canvasAccountMultiClientConfig{
+		ClientID: "canvas", InstanceID: "controller-test", RedirectURI: "http://localhost:5173/v1/auth/newapi/callback",
+	}
+	verifier := strings.Repeat("a", 64)
+	query := canvasAccountMultiAuthorizeQuery(config, "embedded", verifier).Encode()
+	authorize := func(query string, destinations, sites []string) *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(response)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/canvas/authorize?"+query, nil)
+		for _, dest := range destinations {
+			c.Request.Header.Add("Sec-Fetch-Dest", dest)
+		}
+		for _, site := range sites {
+			c.Request.Header.Add("Sec-Fetch-Site", site)
+		}
+		GetCanvasAuthorize(c)
+		return response
+	}
+	for _, test := range []struct {
+		name         string
+		destinations []string
+		sites        []string
+		query        string
+		status       int
+		embedded     bool
+	}{
+		{name: "same-origin iframe", destinations: []string{"iframe"}, sites: []string{"same-origin"}, status: http.StatusOK, embedded: true},
+		{name: "same-site iframe", destinations: []string{"iframe"}, sites: []string{"same-site"}, status: http.StatusOK, embedded: true},
+		{name: "top-level navigation", destinations: []string{"document"}, sites: []string{"same-origin"}, status: http.StatusOK},
+		{name: "missing headers", status: http.StatusOK},
+		{name: "cross-site iframe", destinations: []string{"iframe"}, sites: []string{"cross-site"}, status: http.StatusOK},
+		{name: "ambiguous destination", destinations: []string{"iframe", "document"}, sites: []string{"same-origin"}, status: http.StatusOK},
+		{name: "ambiguous site", destinations: []string{"iframe"}, sites: []string{"same-origin", "cross-site"}, status: http.StatusOK},
+		{name: "account selection", destinations: []string{"iframe"}, sites: []string{"same-origin"}, query: "&prompt=select_account", status: http.StatusOK},
+		{name: "malformed prompt", destinations: []string{"iframe"}, sites: []string{"same-origin"}, query: "&prompt=%zz", status: http.StatusOK},
+		{name: "invalid request", destinations: []string{"iframe"}, sites: []string{"same-origin"}, query: "&code_challenge_method=plain", status: http.StatusBadRequest},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			response := authorize(query+test.query, test.destinations, test.sites)
+			require.Equal(t, test.status, response.Code)
+			body := response.Body.String()
+			assert.Equal(t, test.embedded, strings.Contains(body, `id="canvas-embedded-authorization"`))
+			assert.Equal(t, "no-store", response.Header().Get("Cache-Control"))
+			policy := response.Header().Get("Content-Security-Policy")
+			if test.embedded {
+				assert.Equal(t, "SAMEORIGIN", response.Header().Get("X-Frame-Options"))
+				assert.Equal(t, "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'", policy)
+				assert.Equal(t, "no-referrer", response.Header().Get("Referrer-Policy"))
+				assert.Equal(t, "nosniff", response.Header().Get("X-Content-Type-Options"))
+				assert.Equal(t, "text/html; charset=utf-8", response.Header().Get("Content-Type"))
+				assert.True(t, canvasAccountMultiRequestTokenPattern.MatchString(body), "missing request token attribute")
+				for _, element := range []string{"<script", "<style", "<form", "<button", "<a "} {
+					assert.False(t, strings.Contains(body, element), "unexpected element %s", element)
+				}
+				return
+			}
+			assert.Equal(t, "DENY", response.Header().Get("X-Frame-Options"))
+			if test.status == http.StatusOK {
+				assert.True(t, strings.Contains(policy, "frame-ancestors 'none'"), "ordinary authorization page can be framed")
+			}
+		})
+	}
+
+	t.Run("session required, expiry and single use", func(t *testing.T) {
+		begin := func() string {
+			response := authorize(query, []string{"iframe"}, []string{"same-origin"})
+			require.Equal(t, http.StatusOK, response.Code)
+			match := canvasAccountMultiRequestTokenPattern.FindStringSubmatch(response.Body.String())
+			require.True(t, len(match) == 2, "missing request token attribute")
+			return match[1]
+		}
+
+		requestToken := begin()
+		approval, err := common.Marshal(canvasAuthorizeApproval{RequestToken: requestToken})
+		require.NoError(t, err)
+		unauthenticated := canvasAccountControllerRequest(http.MethodPost, "/api/canvas/authorize", string(approval), "", PostCanvasAuthorize)
+		require.Equal(t, http.StatusForbidden, unauthenticated.Code)
+		approved := securityEnrollmentRequest(http.MethodPost, "/api/canvas/authorize", string(approval), "", identity, PostCanvasAuthorize)
+		require.Equal(t, http.StatusOK, approved.Code)
+		replayed := securityEnrollmentRequest(http.MethodPost, "/api/canvas/authorize", string(approval), "", identity, PostCanvasAuthorize)
+		assert.Equal(t, http.StatusBadRequest, replayed.Code)
+
+		var decoded canvasAccountTestResponse[struct {
+			RedirectURI string `json:"redirect_uri"`
+		}]
+		require.NoError(t, common.Unmarshal(approved.Body.Bytes(), &decoded))
+		redirect, err := url.Parse(decoded.Data.RedirectURI)
+		require.NoError(t, err)
+		require.Equal(t, "embedded", redirect.Query().Get("state"))
+		flow := canvasAccountMultiFlow{Code: redirect.Query().Get("code")}
+		require.Equal(t, http.StatusOK, canvasAccountExchangeMultiClient(t, flow, verifier, config).Code)
+		assert.Equal(t, http.StatusBadRequest, canvasAccountExchangeMultiClient(t, flow, verifier, config).Code)
+
+		expiredToken := begin()
+		expired, err := model.GetAuthFlow(expiredToken, model.AuthFlowMatch{Purpose: model.AuthFlowPurposeCanvasAuthorize})
+		require.NoError(t, err)
+		require.NoError(t, model.DB.Model(expired).Update("expires_at", time.Now().Add(-time.Second)).Error)
+		approval, err = common.Marshal(canvasAuthorizeApproval{RequestToken: expiredToken})
+		require.NoError(t, err)
+		response := securityEnrollmentRequest(http.MethodPost, "/api/canvas/authorize", string(approval), "", identity, PostCanvasAuthorize)
+		assert.Equal(t, http.StatusBadRequest, response.Code)
+	})
+}
+
 // TestCanvasAccountPersistentGrant 覆盖长期登录及旧授权的升级、失效边界。
 func TestCanvasAccountPersistentGrant(t *testing.T) {
 	user, identity := setupCanvasAccountControllerTest(t)

@@ -37,9 +37,12 @@ const (
 )
 
 var (
-	canvasPKCEChallengePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
-	canvasPKCEVerifierPattern  = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
-	canvasAuthorizePage        = template.Must(template.New("canvas-authorize").Parse(canvasAuthorizePageHTML))
+	canvasPKCEChallengePattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+	canvasPKCEVerifierPattern   = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
+	canvasAuthorizePage         = template.Must(template.New("canvas-authorize").Parse(canvasAuthorizePageHTML))
+	canvasEmbeddedAuthorizePage = template.Must(template.New("canvas-embedded-authorize").Parse(`<!doctype html>
+<html><head><meta charset="utf-8"><title>Canvas</title></head>
+<body><main id="canvas-embedded-authorization" data-request-token="{{.}}"></main></body></html>`))
 )
 
 // canvasAuthorizationPayload 保存请求到授权码之间必须保持一致的浏览器授权事实。
@@ -95,11 +98,12 @@ type canvasAuthorizePageData struct {
 // 页面通过现有 Refresh Cookie 恢复短期登录令牌；长期授权和浏览器 Access Token 不进入 URL，
 // 一次性授权码只进入已校验的固定回调查询参数。
 func GetCanvasAuthorize(c *gin.Context) {
+	c.Header("X-Frame-Options", "DENY")
 	configs, ok := canvasAccountConfiguration(c)
 	if !ok {
 		return
 	}
-	query := c.Request.URL.Query()
+	query, queryErr := url.ParseQuery(c.Request.URL.RawQuery)
 	allowed := map[string]bool{
 		"client_id": true, "instance_id": true, "redirect_uri": true,
 		"state": true, "code_challenge": true, "code_challenge_method": true, "prompt": true,
@@ -149,15 +153,28 @@ func GetCanvasAuthorize(c *gin.Context) {
 		canvasAccountJSONError(c, http.StatusServiceUnavailable, "canvas_authorization_unavailable", "Canvas 授权暂不可用")
 		return
 	}
+	c.Header("Cache-Control", "no-store")
+	c.Header("Referrer-Policy", "no-referrer")
+	c.Header("X-Content-Type-Options", "nosniff")
+	// Fetch Metadata only selects the response format. The CSP limits framing to the same origin.
+	dest := c.Request.Header.Values("Sec-Fetch-Dest")
+	site := c.Request.Header.Values("Sec-Fetch-Site")
+	if queryErr == nil && !selectAccount && len(dest) == 1 && dest[0] == "iframe" &&
+		len(site) == 1 && (site[0] == "same-origin" || site[0] == "same-site") {
+		c.Header("X-Frame-Options", "SAMEORIGIN")
+		c.Header("Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+		c.Header("Content-Type", "text/html; charset=utf-8")
+		c.Status(http.StatusOK)
+		if err := canvasEmbeddedAuthorizePage.Execute(c.Writer, requestToken); err != nil {
+			c.Abort()
+		}
+		return
+	}
 	nonce, err := canvasRandomToken(18)
 	if err != nil {
 		canvasAccountJSONError(c, http.StatusServiceUnavailable, "canvas_authorization_unavailable", "Canvas 授权暂不可用")
 		return
 	}
-	c.Header("Cache-Control", "no-store")
-	c.Header("Referrer-Policy", "no-referrer")
-	c.Header("X-Content-Type-Options", "nosniff")
-	c.Header("X-Frame-Options", "DENY")
 	c.Header("Content-Security-Policy", "default-src 'none'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 	c.Header("Content-Type", "text/html; charset=utf-8")
 	c.Status(http.StatusOK)

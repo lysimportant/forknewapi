@@ -17,9 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import {
+  CanvasIcon,
+  Image01Icon,
+  Video01Icon,
+} from '@hugeicons/core-free-icons'
+import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react'
+import {
   Activity,
   Box,
-  Clapperboard,
   ClipboardList,
   CreditCard,
   FileText,
@@ -39,11 +44,25 @@ import {
   Wallet,
   Workflow,
 } from 'lucide-react'
+import { createElement } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { SidebarBadges, SidebarData } from '@/components/layout/types'
-import { MANJU_CANVAS_URL } from '@/lib/constants'
 import { ROLE } from '@/lib/roles'
+
+function createSidebarIcon(icon: IconSvgElement) {
+  return function SidebarIcon(props: { className?: string }) {
+    return createElement(HugeiconsIcon, {
+      className: props.className,
+      icon,
+      'aria-hidden': true,
+    })
+  }
+}
+
+const StudioCanvasIcon = createSidebarIcon(CanvasIcon)
+const StudioImageIcon = createSidebarIcon(Image01Icon)
+const StudioVideoIcon = createSidebarIcon(Video01Icon)
 
 /**
  * Root navigation groups for the application sidebar.
@@ -72,9 +91,18 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
           },
           {
             title: t('Manju Canvas'),
-            url: MANJU_CANVAS_URL,
-            icon: Clapperboard,
-            external: true,
+            url: '/studio/canvas',
+            icon: StudioCanvasIcon,
+          },
+          {
+            title: t('Image Studio'),
+            url: '/studio/image',
+            icon: StudioImageIcon,
+          },
+          {
+            title: t('Video Studio'),
+            url: '/studio/video',
+            icon: StudioVideoIcon,
           },
         ],
       },
