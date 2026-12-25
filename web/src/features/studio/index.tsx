@@ -95,6 +95,8 @@ function StudioFrame(props: {
 }) {
   const { t } = useTranslation()
   const frameRef = useRef<HTMLIFrameElement>(null)
+  const previewRef = useRef<HTMLDivElement>(null)
+  const restoreViewport = useRef<(() => void) | null>(null)
   const phase = useRef<AttemptPhase>('workspace')
   const authorizationStarted = useRef(false)
   const request = useRef<AbortController | null>(null)
@@ -104,14 +106,100 @@ function StudioFrame(props: {
   const next = props.next
   const source = new URL(next, MANJU_CANVAS_URL).href
 
+  const setViewportExpanded = useCallback((expanded: boolean) => {
+    const frame = frameRef.current
+    const frameWindow = frame?.contentWindow
+    const frameHadFocus = document.activeElement === frame
+
+    if (expanded) {
+      const preview = previewRef.current
+      if (
+        !preview ||
+        !frameWindow ||
+        phase.current !== 'ready' ||
+        restoreViewport.current
+      ) {
+        return false
+      }
+
+      preview.setAttribute('data-expanded', '')
+      // The top layer escapes the outlet's transform and clipping without moving the iframe.
+      if (typeof preview.showPopover === 'function') {
+        try {
+          preview.setAttribute('popover', 'manual')
+          preview.showPopover()
+        } catch {
+          preview.removeAttribute('popover')
+        }
+      }
+
+      const rootStyle = document.documentElement.style
+      const overflow = rootStyle.getPropertyValue('overflow-y')
+      const priority = rootStyle.getPropertyPriority('overflow-y')
+      rootStyle.setProperty('overflow-y', 'hidden', 'important')
+      restoreViewport.current = () => {
+        preview.removeAttribute('popover')
+        preview.removeAttribute('data-expanded')
+        rootStyle.setProperty('overflow-y', overflow, priority)
+      }
+    } else {
+      if (!restoreViewport.current) return false
+      restoreViewport.current()
+      restoreViewport.current = null
+    }
+
+    if (
+      frame &&
+      document.activeElement !== frame &&
+      (expanded || frameHadFocus)
+    ) {
+      frame.focus({ preventScroll: true })
+    }
+    frameWindow?.postMessage(
+      { type: expanded ? 'newapi:expanded' : 'newapi:restored' },
+      STUDIO_ORIGIN
+    )
+    return true
+  }, [])
+
   const fail = useCallback(() => {
+    setViewportExpanded(false)
     phase.current = 'failed'
     request.current?.abort()
     setResult('failed')
-  }, [])
+  }, [setViewportExpanded])
 
   useLayoutEffect(() => {
     let timeout = window.setTimeout(fail, AUTHORIZATION_TIMEOUT)
+
+    function onKeyDown(event: KeyboardEvent) {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.shiftKey ||
+        event.altKey ||
+        event.metaKey
+      ) {
+        return
+      }
+      if (event.key === 'Enter' && event.ctrlKey) {
+        if (
+          restoreViewport.current ||
+          (!event.repeat && setViewportExpanded(true))
+        ) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+      } else if (
+        event.key === 'Escape' &&
+        !event.ctrlKey &&
+        !event.repeat &&
+        setViewportExpanded(false)
+      ) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    }
 
     function onMessage(event: MessageEvent<unknown>) {
       const frameWindow = frameRef.current?.contentWindow
@@ -144,7 +232,14 @@ function StudioFrame(props: {
           window.clearTimeout(timeout)
           phase.current = 'ready'
           setResult('ready')
+        } else if (phase.current === 'ready' && restoreViewport.current) {
+          frameWindow.postMessage({ type: 'newapi:expanded' }, STUDIO_ORIGIN)
         }
+      } else if (
+        data.type === 'canvas:expand' ||
+        data.type === 'canvas:restore'
+      ) {
+        setViewportExpanded(data.type === 'canvas:expand')
       } else if (data.type === 'canvas:error') {
         window.clearTimeout(timeout)
         fail()
@@ -158,6 +253,7 @@ function StudioFrame(props: {
         }
 
         authorizationStarted.current = true
+        setViewportExpanded(false)
         phase.current = 'awaiting-receipt'
         window.clearTimeout(timeout)
         timeout = window.setTimeout(fail, AUTHORIZATION_TIMEOUT)
@@ -172,19 +268,23 @@ function StudioFrame(props: {
       }
     }
 
+    window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('message', onMessage)
     return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('message', onMessage)
       window.clearTimeout(timeout)
       request.current?.abort()
+      restoreViewport.current?.()
+      restoreViewport.current = null
     }
-  }, [fail, next])
+  }, [fail, next, setViewportExpanded])
 
   async function onFrameLoad(event: React.SyntheticEvent<HTMLIFrameElement>) {
     const frame = event.currentTarget
-    if (phase.current !== 'awaiting-receipt' || frame !== frameRef.current) {
-      return
-    }
+    if (frame !== frameRef.current) return
+    if (phase.current === 'ready') setViewportExpanded(false)
+    if (phase.current !== 'awaiting-receipt') return
 
     // Loading the original workspace and requesting login can arrive in either order.
     const receipt = frame.contentDocument
@@ -244,7 +344,11 @@ function StudioFrame(props: {
   }
 
   return (
-    <WebPreview className='relative min-h-0 flex-1 overflow-hidden rounded-none border-0'>
+    <WebPreview
+      ref={previewRef}
+      data-slot='studio-preview'
+      className='relative min-h-0 flex-1 overflow-hidden rounded-none border-0 data-expanded:fixed data-expanded:inset-0 data-expanded:z-[2147483647] data-expanded:m-0 data-expanded:max-h-none data-expanded:max-w-none data-expanded:overscroll-contain'
+    >
       <WebPreviewBody
         ref={frameRef}
         title={props.title}

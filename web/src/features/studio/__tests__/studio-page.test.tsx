@@ -77,7 +77,13 @@ function mockStudioWindow(frame: HTMLIFrameElement) {
   const location = { href: frame.src, replace: vi.fn() }
   const postMessage = vi.fn()
   Object.defineProperty(frame, 'contentWindow', {
-    value: { location, postMessage },
+    value: {
+      location,
+      postMessage,
+      document:
+        frame.contentDocument ?? document.implementation.createHTMLDocument(),
+      HTMLIFrameElement,
+    },
     configurable: true,
   })
   return { location, postMessage }
@@ -265,6 +271,241 @@ describe('studio iframe messages', () => {
     expect(fresh).not.toBe(original)
     expect(screen.getByRole('status')).toBeInTheDocument()
   })
+})
+
+describe('studio viewport expansion', () => {
+  it('moves focus from the parent header to the iframe and consumes repeated shortcuts', () => {
+    renderStudio()
+    const frame = canvasFrame()
+    const frameWindow = frame.contentWindow
+    if (!frameWindow) throw new Error('Missing studio window')
+    vi.spyOn(frameWindow, 'postMessage').mockImplementation(() => undefined)
+    const onKeyDown = vi.fn()
+    render(
+      <button type='button' onKeyDown={onKeyDown}>
+        Console menu
+      </button>
+    )
+    const headerButton = screen.getByRole('button', { name: 'Console menu' })
+    sendStudioMessage(frame, { type: 'canvas:ready' })
+    headerButton.focus()
+
+    fireEvent.keyDown(headerButton, { key: 'Enter', ctrlKey: true })
+    expect(frame).toHaveFocus()
+
+    onKeyDown.mockClear()
+    for (const repeat of [false, true]) {
+      const chord = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        ctrlKey: true,
+        repeat,
+        bubbles: true,
+        cancelable: true,
+      })
+      fireEvent(headerButton, chord)
+      expect(chord.defaultPrevented).toBe(true)
+    }
+    expect(onKeyDown).not.toHaveBeenCalled()
+
+    sendStudioMessage(frame, { type: 'canvas:restore' })
+    expect(frame).toHaveFocus()
+  })
+
+  it.each(studioLinks)(
+    'expands the ready %s frame with Ctrl+Enter and restores it with Escape',
+    (tool, title) => {
+      renderStudio(tool)
+      const frame = screen.getByTitle<HTMLIFrameElement>(title)
+      const { location, postMessage } = mockStudioWindow(frame)
+      const source = frame.src
+      const post = vi
+        .spyOn(api, 'post')
+        .mockRejectedValue(new Error('unexpected request'))
+      sendStudioMessage(frame, { type: 'canvas:ready' })
+
+      const expand = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        ctrlKey: true,
+        cancelable: true,
+      })
+      fireEvent(window, expand)
+
+      expect(expand.defaultPrevented).toBe(true)
+      expect(screen.getByTitle(title)).toBe(frame)
+      expect(frame.closest('[data-expanded]')).toHaveClass(
+        'data-expanded:fixed',
+        'data-expanded:inset-0'
+      )
+      expect(document.documentElement.style.overflowY).toBe('hidden')
+      expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+        { type: 'newapi:expanded' },
+        studioOrigin
+      )
+
+      fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true })
+      fireEvent.keyDown(window, { key: 'Escape', ctrlKey: true })
+      expect(postMessage).toHaveBeenCalledTimes(1)
+
+      const restore = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        cancelable: true,
+      })
+      fireEvent(window, restore)
+      expect(restore.defaultPrevented).toBe(true)
+      expect(screen.getByTitle(title)).toBe(frame)
+      expect(frame.closest('[data-expanded]')).toBeNull()
+      expect(frame.src).toBe(source)
+      expect(location.replace).not.toHaveBeenCalled()
+      expect(post).not.toHaveBeenCalled()
+      expect(postMessage).toHaveBeenCalledTimes(2)
+      expect(postMessage).toHaveBeenLastCalledWith(
+        { type: 'newapi:restored' },
+        studioOrigin
+      )
+    }
+  )
+
+  it('ignores shortcuts before ready, during composition, with extra modifiers or on repeats', () => {
+    renderStudio()
+    const frame = canvasFrame()
+    const { postMessage } = mockStudioWindow(frame)
+    fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true })
+    sendStudioMessage(frame, { type: 'canvas:expand' })
+    expect(postMessage).not.toHaveBeenCalled()
+
+    sendStudioMessage(frame, { type: 'canvas:ready' })
+    for (const modifiers of [
+      { shiftKey: true },
+      { altKey: true },
+      { metaKey: true },
+      { repeat: true },
+      { isComposing: true },
+    ]) {
+      fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true, ...modifiers })
+    }
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(frame.closest('[data-expanded]')).toBeNull()
+    expect(postMessage).not.toHaveBeenCalled()
+  })
+
+  it('honors only messages from the trusted origin and current window with the exact shape', () => {
+    renderStudio()
+    const frame = canvasFrame()
+    const { postMessage } = mockStudioWindow(frame)
+    const other = document.createElement('iframe')
+    const otherWindow = mockStudioWindow(other)
+    sendStudioMessage(frame, { type: 'canvas:ready' })
+
+    sendStudioMessage(
+      frame,
+      { type: 'canvas:expand' },
+      'https://example.invalid'
+    )
+    sendStudioMessage(other, { type: 'canvas:expand' })
+    sendStudioMessage(frame, { type: 'canvas:expand', extra: true })
+    expect(postMessage).not.toHaveBeenCalled()
+
+    sendStudioMessage(frame, { type: 'canvas:expand' })
+    sendStudioMessage(frame, { type: 'canvas:expand' })
+    sendStudioMessage(other, { type: 'canvas:restore' })
+    expect(frame.closest('[data-expanded]')).toBeInTheDocument()
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+      { type: 'newapi:expanded' },
+      studioOrigin
+    )
+
+    sendStudioMessage(frame, { type: 'canvas:restore' })
+    sendStudioMessage(frame, { type: 'canvas:restore' })
+    expect(frame.closest('[data-expanded]')).toBeNull()
+    expect(postMessage).toHaveBeenCalledTimes(2)
+    expect(postMessage).toHaveBeenLastCalledWith(
+      { type: 'newapi:restored' },
+      studioOrigin
+    )
+    expect(otherWindow.postMessage).not.toHaveBeenCalled()
+  })
+
+  it('keeps the current iframe focused in the top layer and clears the popover on restore', () => {
+    renderStudio()
+    const frame = canvasFrame()
+    const frameWindow = frame.contentWindow
+    const preview = frame.closest<HTMLDivElement>(
+      '[data-slot="studio-preview"]'
+    )
+    if (!preview || !frameWindow) throw new Error('Missing studio preview')
+    const postMessage = vi
+      .spyOn(frameWindow, 'postMessage')
+      .mockImplementation(() => undefined)
+    const showPopover = vi.fn()
+    Object.defineProperty(preview, 'showPopover', { value: showPopover })
+    sendStudioMessage(frame, { type: 'canvas:ready' })
+    frame.focus()
+    expect(frame).toHaveFocus()
+    const focus = vi.spyOn(frame, 'focus')
+
+    sendStudioMessage(frame, { type: 'canvas:expand' })
+    expect(showPopover).toHaveBeenCalledTimes(1)
+    expect(preview).toHaveAttribute('popover', 'manual')
+    expect(frame).toHaveFocus()
+
+    postMessage.mockClear()
+    sendStudioMessage(frame, { type: 'canvas:ready' })
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+      { type: 'newapi:expanded' },
+      studioOrigin
+    )
+
+    sendStudioMessage(frame, { type: 'canvas:restore' })
+    expect(preview).not.toHaveAttribute('popover')
+    expect(canvasFrame()).toBe(frame)
+    expect(frame).toHaveFocus()
+    expect(focus).not.toHaveBeenCalled()
+  })
+
+  it.each(['tool change', 'failure', 'navigation', 'unmount'] as const)(
+    'cleans up expanded layout and the prior scroll style on %s',
+    (reason) => {
+      const { client, rerender, unmount } = renderStudio()
+      const frame = canvasFrame()
+      const { postMessage } = mockStudioWindow(frame)
+      const rootStyle = document.documentElement.style
+      rootStyle.setProperty('overflow-y', 'auto', 'important')
+      try {
+        sendStudioMessage(frame, { type: 'canvas:ready' })
+        sendStudioMessage(frame, { type: 'canvas:expand' })
+        expect(rootStyle.getPropertyValue('overflow-y')).toBe('hidden')
+
+        if (reason === 'tool change') {
+          rerender(
+            <QueryClientProvider client={client}>
+              <StudioPage tool='image' />
+            </QueryClientProvider>
+          )
+          expect(
+            screen.getByTitle('Image Studio').closest('[data-expanded]')
+          ).toBeNull()
+        } else if (reason === 'failure') {
+          sendStudioMessage(frame, { type: 'canvas:error' })
+          expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
+        } else if (reason === 'navigation') {
+          fireEvent.load(frame)
+          expect(canvasFrame()).toBe(frame)
+        } else {
+          unmount()
+        }
+
+        expect(frame.closest('[data-expanded]')).toBeNull()
+        expect(rootStyle.getPropertyValue('overflow-y')).toBe('auto')
+        expect(rootStyle.getPropertyPriority('overflow-y')).toBe('important')
+        sendStudioMessage(frame, { type: 'canvas:restore' })
+        expect(postMessage).toHaveBeenCalledTimes(
+          reason === 'navigation' || reason === 'failure' ? 2 : 1
+        )
+      } finally {
+        rootStyle.removeProperty('overflow-y')
+      }
+    }
+  )
 })
 
 describe('studio authorization', () => {
