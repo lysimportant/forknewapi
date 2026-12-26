@@ -17,8 +17,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useNavigate } from '@tanstack/react-router'
+import {
+  useCallback,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import {
   WebPreview,
@@ -94,6 +102,8 @@ function StudioFrame(props: {
   onRetry: () => void
 }) {
   const { t } = useTranslation()
+  const navigate = useNavigate()
+  const walletVisible = useIsSidebarModuleVisible('/wallet')
   const frameRef = useRef<HTMLIFrameElement>(null)
   const previewRef = useRef<HTMLDivElement>(null)
   const restoreViewport = useRef<(() => void) | null>(null)
@@ -169,6 +179,15 @@ function StudioFrame(props: {
     setResult('failed')
   }, [setViewportExpanded])
 
+  const openWallet = useEffectEvent(() => {
+    setViewportExpanded(false)
+    if (walletVisible) {
+      void navigate({ to: '/wallet' })
+    } else {
+      toast.error(t('Unauthorized Access'))
+    }
+  })
+
   useLayoutEffect(() => {
     let timeout = window.setTimeout(fail, AUTHORIZATION_TIMEOUT)
 
@@ -240,6 +259,8 @@ function StudioFrame(props: {
         data.type === 'canvas:restore'
       ) {
         setViewportExpanded(data.type === 'canvas:expand')
+      } else if (data.type === 'canvas:open-wallet') {
+        if (phase.current === 'ready') openWallet()
       } else if (data.type === 'canvas:error') {
         window.clearTimeout(timeout)
         fail()

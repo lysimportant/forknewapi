@@ -17,7 +17,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterContextProvider,
+  RouterProvider,
+} from '@tanstack/react-router'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { Toaster } from 'sonner'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -44,16 +54,61 @@ function renderStudio(tool: StudioTool = 'canvas', admin = '') {
     defaultOptions: { queries: { retry: false } },
   })
   client.setQueryData(STATUS_QUERY_KEY, { SidebarModulesAdmin: admin })
-  const view = render(
-    <QueryClientProvider client={client}>
-      <StudioPage tool={tool} />
-    </QueryClientProvider>
-  )
-  return { ...view, client }
+  const router = createRouter({
+    routeTree: createRootRoute(),
+    history: createMemoryHistory(),
+  })
+  return render(<StudioPage tool={tool} />, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>
+        <RouterContextProvider router={router}>
+          {children}
+        </RouterContextProvider>
+      </QueryClientProvider>
+    ),
+  })
 }
 
 function canvasFrame() {
   return screen.getByTitle<HTMLIFrameElement>('Manju Canvas')
+}
+
+async function renderStudioWithWallet(admin = '') {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  client.setQueryData(STATUS_QUERY_KEY, { SidebarModulesAdmin: admin })
+  const root = createRootRoute({
+    component: () => (
+      <>
+        <Outlet />
+        <Toaster />
+      </>
+    ),
+  })
+  const studio = createRoute({
+    getParentRoute: () => root,
+    path: '/studio/canvas',
+    component: () => <StudioPage tool='canvas' />,
+  })
+  const wallet = createRoute({
+    getParentRoute: () => root,
+    path: '/wallet',
+    component: () => <h1>Wallet destination</h1>,
+  })
+  const router = createRouter({
+    routeTree: root.addChildren([studio, wallet]),
+    history: createMemoryHistory({ initialEntries: ['/studio/canvas'] }),
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+  return {
+    frame: await screen.findByTitle<HTMLIFrameElement>('Manju Canvas'),
+    router,
+  }
 }
 
 function receiptURL(
@@ -273,6 +328,84 @@ describe('studio iframe messages', () => {
   })
 })
 
+describe('studio wallet navigation', () => {
+  const openWallet = { type: 'canvas:open-wallet' }
+
+  it.each([false, true])(
+    'opens the site wallet from a ready workspace with expanded=%s',
+    async (expanded) => {
+      const { frame, router } = await renderStudioWithWallet()
+      const { location, postMessage } = mockStudioWindow(frame)
+      sendStudioMessage(frame, { type: 'canvas:ready' })
+      if (expanded) {
+        sendStudioMessage(frame, { type: 'canvas:expand' })
+        expect(frame.closest('[data-expanded]')).toBeInTheDocument()
+      }
+
+      sendStudioMessage(frame, openWallet)
+
+      if (expanded) {
+        expect(postMessage).toHaveBeenLastCalledWith(
+          { type: 'newapi:restored' },
+          studioOrigin
+        )
+      }
+      expect(
+        await screen.findByRole('heading', { name: 'Wallet destination' })
+      ).toBeVisible()
+      expect(router.state.location.pathname).toBe('/wallet')
+      expect(screen.queryByTitle('Manju Canvas')).toBeNull()
+      expect(document.documentElement.style.overflowY).not.toBe('hidden')
+      expect(location.replace).not.toHaveBeenCalled()
+    }
+  )
+
+  it('keeps the studio open before the workspace is ready', async () => {
+    const { frame, router } = await renderStudioWithWallet()
+    const navigate = vi.spyOn(router, 'navigate')
+    mockStudioWindow(frame)
+
+    sendStudioMessage(frame, openWallet)
+
+    expect(navigate).not.toHaveBeenCalled()
+    expect(router.state.location.pathname).toBe('/studio/canvas')
+    expect(screen.getByRole('status')).toBeInTheDocument()
+  })
+
+  it('requires the trusted origin, current frame and exact wallet message', async () => {
+    const { frame, router } = await renderStudioWithWallet()
+    const navigate = vi.spyOn(router, 'navigate')
+    mockStudioWindow(frame)
+    const other = document.createElement('iframe')
+    mockStudioWindow(other)
+    sendStudioMessage(frame, { type: 'canvas:ready' })
+
+    sendStudioMessage(frame, openWallet, 'https://example.invalid')
+    sendStudioMessage(other, openWallet)
+    sendStudioMessage(frame, { ...openWallet, url: 'https://example.invalid' })
+
+    expect(navigate).not.toHaveBeenCalled()
+    expect(router.state.location.pathname).toBe('/studio/canvas')
+    expect(frame).toBeVisible()
+  })
+
+  it('shows a translated hint when the wallet is hidden in expanded mode', async () => {
+    const { frame, router } = await renderStudioWithWallet(
+      '{"personal":{"topup":false}}'
+    )
+    mockStudioWindow(frame)
+    sendStudioMessage(frame, { type: 'canvas:ready' })
+    sendStudioMessage(frame, { type: 'canvas:expand' })
+    expect(frame.closest('[data-expanded]')).toBeInTheDocument()
+
+    sendStudioMessage(frame, openWallet)
+
+    expect(await screen.findByText('Unauthorized Access')).toBeVisible()
+    expect(router.state.location.pathname).toBe('/studio/canvas')
+    expect(frame.closest('[data-expanded]')).toBeNull()
+  })
+})
+
 describe('studio viewport expansion', () => {
   it('moves focus from the parent header to the iframe and consumes repeated shortcuts', () => {
     renderStudio()
@@ -465,7 +598,7 @@ describe('studio viewport expansion', () => {
   it.each(['tool change', 'failure', 'navigation', 'unmount'] as const)(
     'cleans up expanded layout and the prior scroll style on %s',
     (reason) => {
-      const { client, rerender, unmount } = renderStudio()
+      const { rerender, unmount } = renderStudio()
       const frame = canvasFrame()
       const { postMessage } = mockStudioWindow(frame)
       const rootStyle = document.documentElement.style
@@ -476,11 +609,7 @@ describe('studio viewport expansion', () => {
         expect(rootStyle.getPropertyValue('overflow-y')).toBe('hidden')
 
         if (reason === 'tool change') {
-          rerender(
-            <QueryClientProvider client={client}>
-              <StudioPage tool='image' />
-            </QueryClientProvider>
-          )
+          rerender(<StudioPage tool='image' />)
           expect(
             screen.getByTitle('Image Studio').closest('[data-expanded]')
           ).toBeNull()
@@ -727,15 +856,11 @@ describe('studio authorization', () => {
       resolveApproval = resolve
     })
     const post = vi.spyOn(api, 'post').mockReturnValue(approval)
-    const { client, rerender } = renderStudio()
+    const { rerender } = renderStudio()
     const frame = canvasFrame()
     const location = loadReceipt(frame)
 
-    rerender(
-      <QueryClientProvider client={client}>
-        <StudioPage tool='video' />
-      </QueryClientProvider>
-    )
+    rerender(<StudioPage tool='video' />)
 
     expect(frame).not.toBeInTheDocument()
     expect(post.mock.calls[0][2]?.signal?.aborted).toBe(true)
