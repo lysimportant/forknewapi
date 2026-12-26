@@ -12,7 +12,6 @@ const MODEL_SPECS = {
     images: 30,
     videos: 0,
     audios: 10,
-    prompt: 16000,
     billing: "per_second",
   },
   yl_g7zy_seedance_v2_0_std: {
@@ -24,7 +23,6 @@ const MODEL_SPECS = {
     images: 9,
     videos: 0,
     audios: 0,
-    prompt: 16000,
     billing: "per_call",
   },
   yl_g7zy_seedance_v2_0_std_full: {
@@ -37,7 +35,6 @@ const MODEL_SPECS = {
     videos: 3,
     audios: 3,
     total: 15,
-    prompt: 16000,
     billing: "per_call",
   },
   yl_g7zy_seedance_v2_5: {
@@ -49,7 +46,6 @@ const MODEL_SPECS = {
     images: 30,
     videos: 0,
     audios: 0,
-    prompt: 16000,
     billing: "per_call",
   },
   yl_g7zy_seedance_v2_5_full: {
@@ -62,7 +58,6 @@ const MODEL_SPECS = {
     videos: 10,
     audios: 10,
     total: 50,
-    prompt: 16000,
     billing: "per_second",
   },
   "yl_seedance-2-0_ba0687ff09f2": {
@@ -75,7 +70,6 @@ const MODEL_SPECS = {
     images: 9,
     videos: 0,
     audios: 0,
-    prompt: 10000,
     billing: "per_call",
   },
   "yl_seedance-2-5_6caffaca7390": {
@@ -87,7 +81,6 @@ const MODEL_SPECS = {
     images: 30,
     videos: 0,
     audios: 0,
-    prompt: 16000,
     billing: "per_call",
   },
   "yl_seedance-2-5_0fab2f1b1f10": {
@@ -99,7 +92,6 @@ const MODEL_SPECS = {
     images: 30,
     videos: 10,
     audios: 10,
-    prompt: 16000,
     billing: "per_call",
   },
   "yl_seedance-2-5_750271498003": {
@@ -111,7 +103,6 @@ const MODEL_SPECS = {
     images: 30,
     videos: 10,
     audios: 10,
-    prompt: 16000,
     billing: "per_second",
   },
   yl_api_hmstudio_seedance_v2_5_101010_7d58bbb217e6: {
@@ -123,7 +114,6 @@ const MODEL_SPECS = {
     images: 10,
     videos: 10,
     audios: 10,
-    prompt: 16000,
     billing: "per_call",
   },
   yl_api_hmstudio_seedance_v2_5_dc729300ff39: {
@@ -135,7 +125,6 @@ const MODEL_SPECS = {
     images: 10,
     videos: 0,
     audios: 0,
-    prompt: 16000,
     billing: "per_call",
   },
   "yl_video-30_76dbb7993f8e": {
@@ -147,7 +136,6 @@ const MODEL_SPECS = {
     images: 9,
     videos: 0,
     audios: 0,
-    prompt: 8000,
     billing: "per_call",
   },
   yl_api_hmstudio_seedance_v2_0_514a65db713b: {
@@ -159,7 +147,6 @@ const MODEL_SPECS = {
     images: 9,
     videos: 0,
     audios: 0,
-    prompt: 16000,
     billing: "per_call",
   },
   yl_lwaigc_mf_sd2_5_v2: {
@@ -172,7 +159,6 @@ const MODEL_SPECS = {
     videos: 0,
     audios: 10,
     audioRequiresImage: true,
-    prompt: 16000,
     billing: "per_second",
   },
   yl_pp_md_sd25_900: {
@@ -185,7 +171,6 @@ const MODEL_SPECS = {
     images: 9,
     videos: 0,
     audios: 0,
-    prompt: 5000,
     billing: "per_call",
   },
   yl_pp_vg_sd25_wd: {
@@ -197,7 +182,6 @@ const MODEL_SPECS = {
     images: 30,
     videos: 10,
     audios: 10,
-    prompt: 5000,
     billing: "per_second",
   },
   yl_pp_md_sd25_30010: {
@@ -213,7 +197,6 @@ const MODEL_SPECS = {
     videos: 0,
     audios: 10,
     total: 40,
-    prompt: 5000,
     billing: "per_call",
   },
   y_mjna_md_sd25_30010: {
@@ -225,7 +208,6 @@ const MODEL_SPECS = {
     images: 30,
     videos: 0,
     audios: 10,
-    prompt: 5000,
     billing: "per_second",
   },
   yl_mjna_cd_seedance_25_720p: {
@@ -238,7 +220,6 @@ const MODEL_SPECS = {
     images: 9,
     videos: 0,
     audios: 0,
-    prompt: 5000,
     billing: "per_call",
   },
   yl_xk_seedance2_0_903: {
@@ -250,7 +231,6 @@ const MODEL_SPECS = {
     images: 9,
     videos: 0,
     audios: 3,
-    prompt: 5000,
     billing: "per_call",
   },
   yl_fuyao_wan3_0_video: {
@@ -262,7 +242,6 @@ const MODEL_SPECS = {
     images: 10,
     videos: 5,
     audios: 5,
-    prompt: 16000,
     promptOrReferences: true,
     billing: "per_second",
   },
@@ -275,7 +254,6 @@ const MODEL_SPECS = {
     images: 10,
     videos: 5,
     audios: 5,
-    prompt: 16000,
     promptOrReferences: true,
     billing: "per_second",
   },
@@ -347,7 +325,6 @@ const GENERIC_SPEC = {
   images: MAX_REFERENCE_MEDIA,
   videos: MAX_REFERENCE_MEDIA,
   audios: MAX_REFERENCE_MEDIA,
-  prompt: Number.MAX_SAFE_INTEGER,
 };
 
 /** 模型由渠道目录和映射授权；不占用其他厂商的原生路由。 */
@@ -356,7 +333,7 @@ export const meta = {
   key: "yuanliu",
   name: "Yuanliu Video",
   icon: "text:源流",
-  version: "1.4.0",
+  version: "1.4.1",
   author: { name: "Yuanliu" },
   description: {
     en: "Yuanliu Seedance and Wan video generation with public URL references",
@@ -537,12 +514,8 @@ function normalizeRequest(source, model) {
   if (texts.length) request.prompt = consistentValue([source.prompt, texts.join("\n")], "prompt", undefined);
   const hasReferences = request.images.length + request.videos.length + request.audios.length > 0;
   if (spec.promptOrReferences && request.prompt === undefined) request.prompt = "";
-  if (
-    typeof request.prompt !== "string" ||
-    (!request.prompt.trim() && !(spec.promptOrReferences && hasReferences)) ||
-    Array.from(request.prompt).length > spec.prompt
-  )
-    throw new Error("prompt is required and must fit the model limit");
+  if (typeof request.prompt !== "string" || (!request.prompt.trim() && !(spec.promptOrReferences && hasReferences)))
+    throw new Error("prompt is required and must be a string");
   for (const type of ["images", "videos", "audios"])
     if (request[type].length > spec[type]) throw new Error("too many reference " + type + " for Yuanliu model");
   if (spec.minImages && request.images.length < spec.minImages) throw new Error("Yuanliu model requires at least one reference image");

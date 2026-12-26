@@ -300,8 +300,9 @@ func TestZhiyingVideo(t *testing.T) {
 		}
 
 		// Omnireference via metadata.content keeps reference_to_video and exact counts.
+		prompt := " \t" + strings.Repeat("影", 45001) + "\r\n "
 		contentCtx := zhiyingSubmitContext(t, plugin, model, map[string]any{
-			"model": model, "prompt": strings.Repeat("影", 45000), "duration": 20, "resolution": "2k",
+			"model": model, "prompt": prompt, "duration": 20, "resolution": "2k",
 			"metadata": map[string]any{
 				"content": []any{
 					map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": "https://example.com/char.png"}},
@@ -311,8 +312,11 @@ func TestZhiyingVideo(t *testing.T) {
 			},
 		})
 		assert.Equal(t, "reference_to_video", contentCtx["action"])
-		contentSubmit := zhiyingCall(t, plugin, "buildSubmitRequest", contentCtx)
-		contentPayload := contentSubmit["body"].(map[string]any)
+		contentSubmit, err := plugin.CallRequestDescriptor(t.Context(), "buildSubmitRequest", contentCtx)
+		require.NoError(t, err)
+		assert.Equal(t, plugin.Meta.BaseURL+"/v1/seedance26-line1-full/generations", contentSubmit.URL)
+		contentPayload := contentSubmit.Body.(map[string]any)
+		assert.Equal(t, prompt, contentPayload["prompt"])
 		assert.Equal(t, []any{"https://example.com/char.png"}, contentPayload["reference_images"])
 		assert.Equal(t, []any{"https://example.com/ref.mp4"}, contentPayload["reference_videos"])
 		assert.Equal(t, []any{"https://example.com/bgm.mp3"}, contentPayload["reference_audios"])
@@ -334,7 +338,6 @@ func TestZhiyingVideo(t *testing.T) {
 			body map[string]any
 		}{
 			{"31 combined refs", map[string]any{"reference_images": fileIDs("image", 21), "reference_videos": fileIDs("video", 5), "reference_audios": fileIDs("audio", 5)}},
-			{"prompt above 45000", map[string]any{"prompt": strings.Repeat("影", 45001)}},
 			{"generate_audio false", map[string]any{"generate_audio": false}},
 			{"unsupported 480p", map[string]any{"resolution": "480p"}},
 			{"duration below 4", map[string]any{"duration": 3}},
@@ -636,6 +639,35 @@ func TestZhiyingVideo(t *testing.T) {
 			mustJSON(t, zhiyingCall(t, plugin, "extractUsage", dealCtx)))
 	})
 
+	t.Run("short prompts reach the selected endpoint", func(t *testing.T) {
+		for _, tc := range []struct{ model, path string }{
+			{"happywan-rush", "/v1/generations"},
+			{"seedance-2.6-line1", "/v1/seedance26-line1/generations"},
+		} {
+			t.Run(tc.model, func(t *testing.T) {
+				const prompt = "字"
+				ctx := zhiyingSubmitContext(t, plugin, tc.model, map[string]any{"model": tc.model, "prompt": prompt})
+				assert.Equal(t, "text_to_video", ctx["action"])
+				submit, err := plugin.CallRequestDescriptor(t.Context(), "buildSubmitRequest", ctx)
+				require.NoError(t, err)
+				assert.Equal(t, plugin.Meta.BaseURL+tc.path, submit.URL)
+				assert.Equal(t, prompt, submit.Body.(map[string]any)["prompt"])
+			})
+		}
+	})
+
+	t.Run("empty or non-string prompts are invalid", func(t *testing.T) {
+		const model = "seedance-2.6-line1"
+		for _, prompt := range []any{"", " \t\r\n\u3000", 123, nil} {
+			_, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
+				"model": model, "upstreamModel": model, "body": map[string]any{"kind": "json", "value": map[string]any{
+					"model": model, "prompt": prompt,
+				}},
+			})
+			require.ErrorContains(t, err, "prompt is required")
+		}
+	})
+
 	t.Run("request limits", func(t *testing.T) {
 		const line2 = "sd-2.5-fullblood-line2"
 		fileIDs := func(kind string, count int) []any {
@@ -645,11 +677,15 @@ func TestZhiyingVideo(t *testing.T) {
 			}
 			return ids
 		}
-		t.Run("line2 accepts all 20 references", func(t *testing.T) {
+		t.Run("line2 accepts a long prompt and all 20 references", func(t *testing.T) {
+			prompt := strings.Repeat("影", 15001)
 			ctx := zhiyingSubmitContext(t, plugin, line2, map[string]any{
-				"model": line2, "prompt": strings.Repeat("影", 15000),
+				"model": line2, "prompt": prompt,
 				"reference_images": fileIDs("image", 10), "reference_videos": fileIDs("video", 5), "reference_audios": fileIDs("audio", 5),
 			})
+			submit, err := plugin.CallRequestDescriptor(t.Context(), "buildSubmitRequest", ctx)
+			require.NoError(t, err)
+			assert.Equal(t, prompt, submit.Body.(map[string]any)["prompt"])
 			facts := zhiyingCall(t, plugin, "extractUsage", ctx)
 			assert.Equal(t, float64(10), facts["input_images"])
 			assert.Equal(t, float64(5), facts["input_videos"])
@@ -667,8 +703,6 @@ func TestZhiyingVideo(t *testing.T) {
 			{"unsupported aspect ratio", line2, map[string]any{"aspect_ratio": "4:3"}},
 			{"unsupported resolution", line2, map[string]any{"resolution": "4k"}},
 			{"duration above maximum", line2, map[string]any{"metadata": map[string]any{"duration": 31}}},
-			{"prompt above maximum", line2, map[string]any{"prompt": strings.Repeat("影", 15001)}},
-			{"short rush prompt", "happywan-rush", map[string]any{"prompt": "短镜头"}},
 			{"nonstandard muse duration", "muse", map[string]any{"seconds": 6}},
 			{"images only", "seedance-2.0-fast-discount", map[string]any{"reference_videos": fileIDs("video", 1)}},
 			{"combined limit", "seedance-2.0-official", map[string]any{"reference_images": fileIDs("image", 9), "reference_videos": fileIDs("video", 3), "reference_audios": fileIDs("audio", 1)}},
@@ -690,7 +724,6 @@ func TestZhiyingVideo(t *testing.T) {
 					},
 				},
 			}},
-			{"sd26 line1 short prompt", "seedance-2.6-line1", map[string]any{"prompt": "短提示词"}},
 			{"sd26 line1 rejects generate_audio false", "seedance-2.6-line1", map[string]any{"generate_audio": false}},
 			{"sd26 line1 unsupported 1080p", "seedance-2.6-line1", map[string]any{"resolution": "1080p"}},
 			{"sd26 line1 duration below minimum", "seedance-2.6-line1", map[string]any{"duration": 3}},

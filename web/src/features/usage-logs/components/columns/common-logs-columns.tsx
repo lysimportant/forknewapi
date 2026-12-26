@@ -66,6 +66,7 @@ import {
   renderAuditContent,
   renderLogContent,
 } from '../../lib/format'
+import { isPreviewableLogMedia } from '../../lib/generated-media-url'
 import {
   isDisplayableLogType,
   isTimingLogType,
@@ -883,14 +884,7 @@ export function useCommonLogsColumns(
           }
 
           const generatedMediaCount = Array.isArray(other?.generated_media)
-            ? other.generated_media.filter((item) => {
-                if (!item || typeof item.url !== 'string') return false
-                const url = item.url.trim()
-                return (
-                  /^https?:\/\/\S+$/i.test(url) &&
-                  !/\/v1\/videos\/[^/]+\/content(?:[?#]|$)/i.test(url)
-                )
-              }).length
+            ? other.generated_media.filter(isPreviewableLogMedia).length
             : 0
           const showTaskPreviewBadge =
             generatedMediaCount === 0 &&

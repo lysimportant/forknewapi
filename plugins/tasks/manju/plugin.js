@@ -27,7 +27,7 @@ export const meta = {
   key: "manju",
   name: "Manju Video",
   description: { en: "Manju video generation from text, images, video and audio", zh: "Manju 文生视频与图像、视频、音频参考生成" },
-  version: "1.3.0",
+  version: "1.3.1",
   author: { name: "new-api contributors" },
   baseUrl: "https://manju.my",
   models: [],
@@ -236,10 +236,8 @@ function videoRequest(ctx, input, files) {
   if (typeof model !== "string" || !model.trim() || /[\x00-\x1f\x7f]/.test(model)) throw new Error("Invalid Manju model ID");
   if (!isObject(input)) throw new Error("Video request must be a JSON object");
   if (input.callback_url !== undefined) throw new Error("Manju does not support callback_url");
-  const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
-  if (prompt.length > 8000) throw new Error("Prompt must contain 5 to 4000 characters");
-  const length = Array.from(prompt).length;
-  if (length < 5 || length > 4000) throw new Error("Prompt must contain 5 to 4000 characters");
+  const prompt = input.prompt;
+  if (typeof prompt !== "string" || !prompt.trim()) throw new Error("Prompt must be a non-empty string");
 
   let metaTransport = null;
   if (input.metadata !== undefined && input.metadata !== null) {

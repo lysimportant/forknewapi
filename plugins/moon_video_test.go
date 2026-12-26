@@ -513,6 +513,7 @@ func TestMoonLatestVideoContracts(t *testing.T) {
 		}
 	})
 	t.Run("Grok协议输入映射到原生图片参考", func(t *testing.T) {
+		longPrompt := " " + strings.Repeat("a", 32001) + " 海面 "
 		for _, tc := range []struct {
 			name, protocol string
 			body           map[string]any
@@ -525,6 +526,11 @@ func TestMoonLatestVideoContracts(t *testing.T) {
 					map[string]any{"type": "input_image", "image_url": "https://cdn.example/ref.jpg"},
 				}}}},
 				want: `{"model":"grok-v1.5-video","prompt":"ocean","seconds":8,"size":"1080p","aspect_ratio":"4:3","reference_images":[{"url":"https://cdn.example/ref.jpg","role":"reference_image"}]}`,
+			},
+			{
+				name: "Responses长提示词和参考图", protocol: "openai_responses",
+				body: map[string]any{"input": longPrompt, "reference_images": []any{map[string]any{"url": "https://cdn.example/ref.jpg"}}},
+				want: `{"model":"grok-v1.5-video","prompt":"` + longPrompt + `","seconds":6,"size":"720p","aspect_ratio":"16:9","reference_images":[{"url":"https://cdn.example/ref.jpg","role":"reference_image"}]}`,
 			},
 			{
 				name: "Canvas参考图", protocol: "openai_video",
@@ -737,7 +743,6 @@ func TestMoonLatestVideoContracts(t *testing.T) {
 			{name: "未知比例", fields: map[string]any{"ratio": "21:9"}},
 			{name: "比例别名冲突", fields: map[string]any{"ratio": "1:1", "aspect_ratio": "16:9"}},
 			{name: "空提示", fields: map[string]any{"prompt": " "}},
-			{name: "超长提示", fields: map[string]any{"prompt": strings.Repeat("a", 32001)}},
 			{name: "未知参数", fields: map[string]any{"generate_audio": true}},
 			{name: "视频参考", fields: map[string]any{"reference_videos": []any{map[string]any{"url": "https://cdn.example/ref.mp4"}}}},
 			{name: "音频参考", fields: map[string]any{"reference_audios": []any{map[string]any{"url": "https://cdn.example/ref.mp3"}}}},

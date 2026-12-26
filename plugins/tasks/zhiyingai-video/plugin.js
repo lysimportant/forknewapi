@@ -28,31 +28,29 @@ const genericVideo = {
   generateAudio: true,
 };
 
-const seedance20Official = { duration: [5, 15, 5], refs: [9, 3, 3, 12], promptMax: 4000 };
-const happywan = { resolutions: ["480P", "720P", "1080P"], refs: [50, 10, 10, 70], referenceVideoSecondsMax: 45, promptMax: 20000, directMode: true };
+const seedance20Official = { duration: [5, 15, 5], refs: [9, 3, 3, 12] };
+const happywan = { resolutions: ["480P", "720P", "1080P"], refs: [50, 10, 10, 70], referenceVideoSecondsMax: 45, directMode: true };
 const MODELS = {
   "seedance-2.0-official": seedance20Official,
   "seedance-2.0-fast-official": seedance20Official,
-  "seedance-2.5-official": { duration: [5, 30, 30], refs: [30, 10, 10, 50], promptMax: 15000 },
-  "seedance-2.0-fast-discount": { duration: [4, 15, 15], refs: [9, 0, 0, 9], promptMax: 10000, httpsRefs: true },
+  "seedance-2.5-official": { duration: [5, 30, 30], refs: [30, 10, 10, 50] },
+  "seedance-2.0-fast-discount": { duration: [4, 15, 15], refs: [9, 0, 0, 9], httpsRefs: true },
   muse: { duration: [5, 60, 5], seconds: [5, 10, 15, 20, 30, 40, 50, 60], refs: [8, 0, 1, 9], ratios: ["16:9", "9:16", "1:1"], httpsRefs: true },
   "happywan-rush": {
     ...happywan,
     duration: [2, 45, 45],
     resolutions: ["720P", "1080P"],
     ratios: ["auto", ...STANDARD_RATIOS],
-    promptMin: 10,
     httpsRefs: true,
     generateAudio: true,
   },
-  "seedance-2.0-special-98": { segment: "seedance-2.0-special-98", duration: [4, 15, 15], refs: [9, 0, 0, 9], promptMax: 4000, httpsRefs: true },
+  "seedance-2.0-special-98": { segment: "seedance-2.0-special-98", duration: [4, 15, 15], refs: [9, 0, 0, 9], httpsRefs: true },
   "seedance-2.5-line-1": {
     segment: "seedance25-line-1",
     duration: [4, 30, 30],
     resolutions: ["480P", "720P"],
     refs: [30, 10, 10, 50],
     referenceVideoSecondsMax: 30,
-    promptMax: 20000,
     httpsRefs: true,
     directMode: true,
   },
@@ -62,7 +60,6 @@ const MODELS = {
     resolutions: ["480P", "720P", "1080P"],
     refs: [30, 10, 10, 50],
     referenceVideoSecondsMax: 45,
-    promptMax: 20000,
     httpsRefs: true,
     directMode: true,
     rejectAudioOnly: true,
@@ -73,7 +70,6 @@ const MODELS = {
     resolutions: ["720P", "1080P", "4K"],
     refs: [30, 10, 10, 30],
     referenceVideoSecondsMax: 30,
-    promptMax: 20000,
     httpsRefs: true,
     directMode: true,
   },
@@ -83,7 +79,6 @@ const MODELS = {
     ratios: ["21:9", "16:9", "1:1", "9:16"],
     refs: [10, 5, 5, 20],
     referenceVideoSecondsMax: 30,
-    promptMax: 15000,
     directMode: true,
     rejectAudioOnly: true,
   },
@@ -94,7 +89,6 @@ const MODELS = {
     segment: "happywan-deal",
     duration: [4, 45, 5],
     referenceVideoSecondsMax: 45.2,
-    promptMax: 15000,
     httpsRefs: true,
     rejectAudioOnly: true,
   },
@@ -103,7 +97,6 @@ const MODELS = {
     duration: [4, 15, 15],
     resolutions: ["720P"],
     refs: [9, 0, 0, 9],
-    promptMax: 15000,
     httpsRefs: true,
   },
   "seedance-2.6-line1": {
@@ -111,8 +104,6 @@ const MODELS = {
     duration: [4, 30, 5],
     resolutions: ["720P"],
     refs: [30, 10, 10, 50],
-    promptMin: 10,
-    promptMax: 20000,
     httpsRefs: true,
     generateAudio: "true_only",
   },
@@ -122,7 +113,6 @@ const MODELS = {
     resolutions: ["720P", "1080P", "2K", "4K"],
     refs: [30, 10, 10, 30],
     referenceVideoSecondsMax: 30,
-    promptMax: 45000,
     httpsRefs: true,
     generateAudio: "true_only",
   },
@@ -131,8 +121,6 @@ const MODELS = {
     duration: [4, 30, 5],
     resolutions: ["720P"],
     refs: [10, 5, 5, 20],
-    promptMin: 10,
-    promptMax: 20000,
     httpsRefs: true,
     generateAudio: "true_only",
   },
@@ -141,7 +129,6 @@ const MODELS = {
     duration: [4, 30, 30],
     resolutions: ["720P"],
     refs: [10, 0, 5, 15],
-    promptMax: 15000,
     httpsRefs: true,
     generateAudio: "true_only",
   },
@@ -151,7 +138,6 @@ const MODELS = {
     duration: [2, 45, 45],
     ratios: ["adaptive", ...STANDARD_RATIOS],
     referenceVideoSecondsMax: 30,
-    promptMax: 25000,
     httpsRefs: true,
     generateAudio: true,
     directMode: false,
@@ -165,7 +151,6 @@ const MODELS = {
     defaultResolution: "480P",
     ratios: ["auto", ...STANDARD_RATIOS],
     refs: [6, 0, 0, 6],
-    promptMax: 20000,
     httpsRefs: true,
   },
   "kling-4.5-1080p": {
@@ -175,7 +160,6 @@ const MODELS = {
     defaultResolution: "1080P",
     ratios: ["16:9", "9:16"],
     refs: [2, 0, 0, 2],
-    promptMax: 45000,
     httpsRefs: true,
     framesAsOrderedRefs: true,
     imagesAreFrames: true,
@@ -187,7 +171,7 @@ export const meta = {
   key: "zhiyingai-video",
   name: "智赢 AI 视频",
   description: { en: "Zhiying AI video generation from text or reference media", zh: "智赢 AI 文本和参考素材视频生成" },
-  version: "1.5.0",
+  version: "1.5.1",
   author: { name: "new-api contributors" },
   baseUrl: "https://zhiyingai.org",
   models: [],
@@ -281,11 +265,8 @@ function normalizeRequestWithFacts(req, name) {
   const spec = modelSpec(name);
   const ratios = spec.ratios || STANDARD_RATIOS;
   const tiers = spec.resolutions || ["720P"];
-  if (typeof req.prompt !== "string" || !req.prompt.trim()) throw new Error("prompt is required");
-  const prompt = req.prompt.trim();
-  const promptLength = Array.from(prompt).length;
-  if (promptLength < (spec.promptMin || 1) || (spec.promptMax && promptLength > spec.promptMax))
-    throw new Error("prompt length is outside the selected model's limits");
+  const prompt = req.prompt;
+  if (typeof prompt !== "string" || !prompt.trim()) throw new Error("prompt is required");
 
   let sizeTier;
   let sizeRatio;

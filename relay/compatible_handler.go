@@ -74,13 +74,17 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 	}
 	adaptor.Init(info)
 
+	logChatImages := common.LogConsumeEnabled && info.RelayMode == relayconstant.RelayModeChatCompletions
+	captureImages := logChatImages && shouldCaptureGeminiLogImages(info.OriginModelName, info.GetUpstreamModelName(), request)
 	passThroughGlobal := model_setting.GetGlobalSettings().PassThroughRequestEnabled
 	if info.RelayMode == relayconstant.RelayModeChatCompletions &&
 		!passThroughGlobal &&
 		!info.ChannelSetting.PassThroughBodyEnabled &&
 		service.ShouldChatCompletionsUseResponsesGlobal(info.ChannelId, info.ChannelType, info.OriginModelName) {
 		applySystemPromptIfNeeded(c, info, request)
-		usage, newApiErr := textRequestViaResponses(c, info, adaptor, request)
+		usage, newApiErr := withGeminiLogCapture(c, info, captureImages, func() (*dto.Usage, *types.NewAPIError) {
+			return textRequestViaResponses(c, info, adaptor, request)
+		})
 		if newApiErr != nil {
 			return newApiErr
 		}
@@ -149,6 +153,9 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 		if newAPIError = requestplugin.Egress(c, info, jsonData); newAPIError != nil {
 			return newAPIError
 		}
+		if !captureImages && logChatImages {
+			captureImages = shouldCaptureGeminiLogImages("", info.GetSentUpstreamModelName(), convertedRequest)
+		}
 
 		logger.LogDebug(c, "text request body: %s", jsonData)
 
@@ -180,7 +187,9 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 		}
 	}
 
-	usage, newApiErr := adaptor.DoResponse(c, httpResp, info)
+	usage, newApiErr := withGeminiLogCapture(c, info, captureImages, func() (any, *types.NewAPIError) {
+		return adaptor.DoResponse(c, httpResp, info)
+	})
 	if newApiErr != nil {
 		// reset status code 重置状态码
 		service.ResetStatusCode(newApiErr, statusCodeMappingStr)

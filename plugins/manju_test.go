@@ -32,7 +32,7 @@ func TestManjuVideo(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("channel routing and unfiltered discovery", func(t *testing.T) {
-		assert.Equal(t, "1.3.0", plugin.Meta.Version)
+		assert.Equal(t, "1.3.1", plugin.Meta.Version)
 		assert.Equal(t, "channel", plugin.Meta.ModelRouting)
 		assert.Empty(t, plugin.Meta.Models)
 		binding, found := registry.Generation().LookupPluginEndpoint("POST", "/v1/videos", "manju")
@@ -96,6 +96,43 @@ func TestManjuVideo(t *testing.T) {
 		}
 	})
 
+	t.Run("passes nonempty prompts through verbatim", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			model  string
+			prompt string
+		}{
+			{"one character", "Studio/Video.Next-V3", "字"},
+			{"over eight thousand with surrounding whitespace", model, " \t" + strings.Repeat("字", 8001) + "\r\n "},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx, err := decodeModel(t, tc.model, "", map[string]any{"prompt": tc.prompt})
+				require.NoError(t, err)
+				assert.Equal(t, "text_to_video", ctx["action"])
+
+				request, err := plugin.CallRequestDescriptor(t.Context(), "buildSubmitRequest", ctx)
+				require.NoError(t, err)
+				assert.Equal(t, baseURL+"/v1/videos", request.URL)
+				assert.Equal(t, "POST", request.Method)
+				assert.True(t, request.NoRetry)
+				assert.Equal(t, map[string]any{
+					"model": tc.model, "prompt": tc.prompt, "seconds": 5.0, "ratio": "16:9", "resolution": "720p",
+				}, manjuObject(t, request.Body))
+				assert.Equal(t, map[string]any{
+					"count": 1.0, "seconds": 5.0, "resolution": "720P",
+					"input_images": 0.0, "input_videos": 0.0, "input_audios": 0.0, "input_video_seconds": 0.0,
+				}, call(t, "extractUsage", ctx))
+			})
+		}
+	})
+
+	t.Run("rejects empty and non-string prompts", func(t *testing.T) {
+		for _, prompt := range []any{"", " \t\r\n\u3000", 123, nil} {
+			_, err := decode(t, map[string]any{"prompt": prompt})
+			require.ErrorContains(t, err, "Prompt must be a non-empty string")
+		}
+	})
+
 	for _, tc := range []struct {
 		name    string
 		fields  map[string]any
@@ -124,7 +161,6 @@ func TestManjuVideo(t *testing.T) {
 		name   string
 		fields map[string]any
 	}{
-		{"short prompt", map[string]any{"prompt": "海边日落"}},
 		{"below minimum", map[string]any{"seconds": 3}},
 		{"above maximum", map[string]any{"duration": 31}},
 		{"fractional duration", map[string]any{"duration": 5.5}},
@@ -261,18 +297,21 @@ func TestManjuVideo(t *testing.T) {
 		})
 	}
 
-	t.Run("canvas omni metadata content on seedance-2.0-fast", func(t *testing.T) {
+	t.Run("canvas 4395 character prompt with three reference images", func(t *testing.T) {
+		prompt := strings.Repeat("字", 4395)
 		longURL := "https://cdn.example/very/long/path/" + strings.Repeat("a", 2100) + ".png"
 		ctx, err := decodeModel(t, "seedance-2.0-fast", "seedance-2.0-fast", map[string]any{
 			"duration": 10,
+			"prompt":   prompt,
 			"metadata": map[string]any{
 				"ratio":                    "adaptive",
 				"resolution":               "720p",
 				"omni_reference_task_type": "reference",
 				"content": []any{
-					map[string]any{"type": "text", "text": "海边的日落"},
+					map[string]any{"type": "text", "text": prompt},
 					map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": longURL}},
 					map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": "https://cdn.example/c2.png"}},
+					map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": "https://cdn.example/c3.png"}},
 					map[string]any{"type": "video_url", "role": "reference_video", "video_url": map[string]any{"url": "https://cdn.example/v1.mp4"}},
 					map[string]any{"type": "audio_url", "role": "reference_audio", "audio_url": map[string]any{"url": "https://cdn.example/a1.mp3"}},
 				},
@@ -281,13 +320,15 @@ func TestManjuVideo(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "reference_to_video", ctx["action"])
 
-		request := call(t, "buildSubmitRequest", ctx)
-		body := manjuObject(t, request["body"])
+		request, err := plugin.CallRequestDescriptor(t.Context(), "buildSubmitRequest", ctx)
+		require.NoError(t, err)
+		body := manjuObject(t, request.Body)
 		assert.Equal(t, "seedance-2.0-fast", body["model"])
+		assert.Equal(t, prompt, body["prompt"])
 		assert.Equal(t, "16:9", body["ratio"])
 		assert.Equal(t, "720p", body["resolution"])
 		assert.Equal(t, 10.0, body["seconds"])
-		assert.Equal(t, []any{longURL, "https://cdn.example/c2.png"}, body["reference_images"])
+		assert.Equal(t, []any{longURL, "https://cdn.example/c2.png", "https://cdn.example/c3.png"}, body["reference_images"])
 		assert.Equal(t, []any{"https://cdn.example/v1.mp4"}, body["reference_videos"])
 		assert.Equal(t, []any{"https://cdn.example/a1.mp3"}, body["reference_audios"])
 		assert.NotContains(t, body, "metadata")
@@ -295,7 +336,7 @@ func TestManjuVideo(t *testing.T) {
 		usage := call(t, "extractUsage", ctx)
 		assert.Equal(t, map[string]any{
 			"count": 1.0, "seconds": 10.0, "resolution": "720P",
-			"input_images": 2.0, "input_videos": 1.0, "input_audios": 1.0, "input_video_seconds": 0.0,
+			"input_images": 3.0, "input_videos": 1.0, "input_audios": 1.0, "input_video_seconds": 0.0,
 		}, usage)
 	})
 

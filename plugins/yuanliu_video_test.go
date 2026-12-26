@@ -36,7 +36,7 @@ func yuanliuHookObject(t *testing.T, plugin *jsplugin.LoadedPlugin, hook string,
 // TestYuanliuModelContracts 核对旧型号参数、内部别名兼容和渠道模型路由边界。
 func TestYuanliuModelContracts(t *testing.T) {
 	plugin := loadYuanliuPlugin(t)
-	assert.Equal(t, "1.4.0", plugin.Meta.Version)
+	assert.Equal(t, "1.4.1", plugin.Meta.Version)
 	assert.Equal(t, "https://test.yuanliuai.tsyzai.com/openapi/v1", plugin.Meta.BaseURL)
 	require.NotNil(t, plugin.Meta.ModelDiscovery)
 	assert.Equal(t, "openai", plugin.Meta.ModelDiscovery.Protocol)
@@ -64,25 +64,24 @@ func TestYuanliuModelContracts(t *testing.T) {
 		id, alias         string
 		min, max, images  int
 		videos, audios    int
-		prompt            int
 		perSecond         bool
 		defaultResolution string
 		adaptive          string
 	}{
-		{"seedance-2.5-guanfang-anmiao", "Yuan-Seedance-2.5-Official", 4, 30, 30, 0, 10, 16000, true, "480p", "adaptive"},
-		{"yl_g7zy_seedance_v2_0_std", "Yuan-Seedance-2.0-LJ", 4, 15, 9, 0, 0, 16000, false, "720p", "auto"},
-		{"yl_g7zy_seedance_v2_0_std_full", "Yuan-Seedance-2.0-LJ-Full", 5, 15, 9, 3, 3, 16000, false, "720p", "auto"},
-		{"yl_g7zy_seedance_v2_5", "Yuan-Seedance-2.5-LJ", 4, 30, 30, 0, 0, 16000, false, "720p", "auto"},
-		{"yl_g7zy_seedance_v2_5_full", "Yuan-Seedance-2.5-LJ-Full", 5, 30, 30, 10, 10, 16000, true, "720p", "auto"},
-		{"yl_seedance-2-0_ba0687ff09f2", "Yuan-Seedance-2.0-HD", 5, 15, 9, 0, 0, 10000, false, "720p", "adaptive"},
-		{"yl_seedance-2-5_6caffaca7390", "Yuan-Seedance-2.5-HD", 4, 30, 30, 0, 0, 16000, false, "720p", "adaptive"},
-		{"yl_seedance-2-5_0fab2f1b1f10", "Yuan-Seedance-2.5-HD-Full", 10, 30, 30, 10, 10, 16000, false, "720p", "adaptive"},
-		{"yl_seedance-2-5_750271498003", "Yuan-Seedance-2.5-HD-PerSecond", 10, 30, 30, 10, 10, 16000, true, "720p", "adaptive"},
-		{"yl_api_hmstudio_seedance_v2_5_101010_7d58bbb217e6", "Yuan-Seedance-2.5-YS-Full", 4, 30, 10, 10, 10, 16000, false, "720p", ""},
-		{"yl_api_hmstudio_seedance_v2_5_dc729300ff39", "Yuan-Seedance-2.5-YS", 4, 30, 10, 0, 0, 16000, false, "720p", ""},
-		{"yl_video-30_76dbb7993f8e", "Yuan-Seedance-2.5-YL1", 30, 30, 9, 0, 0, 8000, false, "720p", ""},
-		{"yl_api_hmstudio_seedance_v2_0_514a65db713b", "Yuan-Seedance-2.0-YS", 4, 15, 9, 0, 0, 16000, false, "720p", ""},
-		{"yl_lwaigc_mf_sd2_5_v2", "Yuan-Seedance-2.5-LW", 4, 30, 30, 0, 10, 16000, true, "720p", ""},
+		{"seedance-2.5-guanfang-anmiao", "Yuan-Seedance-2.5-Official", 4, 30, 30, 0, 10, true, "480p", "adaptive"},
+		{"yl_g7zy_seedance_v2_0_std", "Yuan-Seedance-2.0-LJ", 4, 15, 9, 0, 0, false, "720p", "auto"},
+		{"yl_g7zy_seedance_v2_0_std_full", "Yuan-Seedance-2.0-LJ-Full", 5, 15, 9, 3, 3, false, "720p", "auto"},
+		{"yl_g7zy_seedance_v2_5", "Yuan-Seedance-2.5-LJ", 4, 30, 30, 0, 0, false, "720p", "auto"},
+		{"yl_g7zy_seedance_v2_5_full", "Yuan-Seedance-2.5-LJ-Full", 5, 30, 30, 10, 10, true, "720p", "auto"},
+		{"yl_seedance-2-0_ba0687ff09f2", "Yuan-Seedance-2.0-HD", 5, 15, 9, 0, 0, false, "720p", "adaptive"},
+		{"yl_seedance-2-5_6caffaca7390", "Yuan-Seedance-2.5-HD", 4, 30, 30, 0, 0, false, "720p", "adaptive"},
+		{"yl_seedance-2-5_0fab2f1b1f10", "Yuan-Seedance-2.5-HD-Full", 10, 30, 30, 10, 10, false, "720p", "adaptive"},
+		{"yl_seedance-2-5_750271498003", "Yuan-Seedance-2.5-HD-PerSecond", 10, 30, 30, 10, 10, true, "720p", "adaptive"},
+		{"yl_api_hmstudio_seedance_v2_5_101010_7d58bbb217e6", "Yuan-Seedance-2.5-YS-Full", 4, 30, 10, 10, 10, false, "720p", ""},
+		{"yl_api_hmstudio_seedance_v2_5_dc729300ff39", "Yuan-Seedance-2.5-YS", 4, 30, 10, 0, 0, false, "720p", ""},
+		{"yl_video-30_76dbb7993f8e", "Yuan-Seedance-2.5-YL1", 30, 30, 9, 0, 0, false, "720p", ""},
+		{"yl_api_hmstudio_seedance_v2_0_514a65db713b", "Yuan-Seedance-2.0-YS", 4, 15, 9, 0, 0, false, "720p", ""},
+		{"yl_lwaigc_mf_sd2_5_v2", "Yuan-Seedance-2.5-LW", 4, 30, 30, 0, 10, true, "720p", ""},
 	}
 	for _, model := range models {
 		t.Run(model.alias, func(t *testing.T) {
@@ -128,6 +127,7 @@ func TestYuanliuModelContracts(t *testing.T) {
 			assert.Equal(t, true, request["noRetry"])
 			payload := request["body"].(map[string]any)
 			assert.Equal(t, model.id, payload["model"])
+			assert.Equal(t, "ocean", payload["prompt"])
 			assert.Equal(t, "gateway-task", payload["client_request_id"])
 			assert.Equal(t, float64(model.min), payload["duration"])
 			assert.Equal(t, model.defaultResolution, payload["resolution"])
@@ -151,7 +151,7 @@ func TestYuanliuModelContracts(t *testing.T) {
 			for i := range refs {
 				refs[i] = "https://cdn.example/image.png"
 			}
-			valid := map[string]any{"prompt": strings.Repeat("a", model.prompt), "duration": model.min, "images": refs}
+			valid := map[string]any{"prompt": strings.Repeat("a", 16_001), "duration": model.min, "images": refs}
 			assert.NotEmpty(t, yuanliuHookObject(t, plugin, "extractUsage", map[string]any{"upstreamModel": model.id, "requestBody": valid}))
 			for _, media := range []struct {
 				field string
@@ -186,7 +186,6 @@ func TestYuanliuModelContracts(t *testing.T) {
 			}
 			for _, invalid := range []map[string]any{
 				{"prompt": "ocean", "duration": model.min, "images": append(refs, "https://cdn.example/extra.png")},
-				{"prompt": strings.Repeat("a", model.prompt+1), "duration": model.min},
 				{"prompt": "ocean", "duration": model.min, "resolution": "4k"},
 			} {
 				_, err := plugin.Engine.Call(t.Context(), "extractUsage", map[string]any{"upstreamModel": model.id, "requestBody": invalid})
@@ -282,21 +281,21 @@ func TestYuanliuOctoberModelContracts(t *testing.T) {
 	fixedRatios := []string{"16:9", "4:3", "1:1", "3:4", "9:16", "21:9"}
 	adaptiveRatios := append([]string{"adaptive"}, fixedRatios...)
 	models := []struct {
-		id, alias              string
-		min, max, images       int
-		videos, audios, prompt int
-		perSecond              bool
-		resolutions, ratios    []string
-		durations              []int
+		id, alias           string
+		min, max, images    int
+		videos, audios      int
+		perSecond           bool
+		resolutions, ratios []string
+		durations           []int
 	}{
-		{"yl_pp_md_sd25_900", "Yuan-Seedance-2.5-QN-02", 5, 30, 9, 0, 0, 5000, false, []string{"720p"}, []string{"16:9", "9:16", "1:1", "4:3", "3:4"}, []int{5, 10, 15, 30}},
-		{"yl_pp_vg_sd25_wd", "Yuan-Seedance-2.5-QN-03", 4, 30, 30, 10, 10, 5000, true, []string{"720p"}, []string{"16:9", "9:16"}, nil},
-		{"yl_pp_md_sd25_30010", "Yuan-Seedance-2.5-QN-10", 4, 30, 30, 0, 10, 5000, false, []string{"480p"}, []string{"16:9", "9:16"}, nil},
-		{"y_mjna_md_sd25_30010", "Yuan-Seedance-2.5-VX-01", 4, 30, 30, 0, 10, 5000, true, []string{"720p"}, fixedRatios, nil},
-		{"yl_mjna_cd_seedance_25_720p", "Yuan-Seedance-2.5-VX-02", 15, 30, 9, 0, 0, 5000, false, []string{"720p"}, adaptiveRatios, []int{15, 30}},
-		{"yl_xk_seedance2_0_903", "Yuan-Seedance-2.0-XK", 4, 15, 9, 0, 3, 5000, false, []string{"720p"}, fixedRatios, nil},
-		{"yl_fuyao_wan3_0_video", "Yuan-Wan-3.0", 2, 30, 10, 5, 5, 16000, true, []string{"480p", "720p", "1080p"}, adaptiveRatios, nil},
-		{"yl_fuyao_wan3_0_video_prime", "Yuan-Wan-3.0-Prime", 2, 30, 10, 5, 5, 16000, true, []string{"480p", "720p", "1080p"}, adaptiveRatios, nil},
+		{"yl_pp_md_sd25_900", "Yuan-Seedance-2.5-QN-02", 5, 30, 9, 0, 0, false, []string{"720p"}, []string{"16:9", "9:16", "1:1", "4:3", "3:4"}, []int{5, 10, 15, 30}},
+		{"yl_pp_vg_sd25_wd", "Yuan-Seedance-2.5-QN-03", 4, 30, 30, 10, 10, true, []string{"720p"}, []string{"16:9", "9:16"}, nil},
+		{"yl_pp_md_sd25_30010", "Yuan-Seedance-2.5-QN-10", 4, 30, 30, 0, 10, false, []string{"480p"}, []string{"16:9", "9:16"}, nil},
+		{"y_mjna_md_sd25_30010", "Yuan-Seedance-2.5-VX-01", 4, 30, 30, 0, 10, true, []string{"720p"}, fixedRatios, nil},
+		{"yl_mjna_cd_seedance_25_720p", "Yuan-Seedance-2.5-VX-02", 15, 30, 9, 0, 0, false, []string{"720p"}, adaptiveRatios, []int{15, 30}},
+		{"yl_xk_seedance2_0_903", "Yuan-Seedance-2.0-XK", 4, 15, 9, 0, 3, false, []string{"720p"}, fixedRatios, nil},
+		{"yl_fuyao_wan3_0_video", "Yuan-Wan-3.0", 2, 30, 10, 5, 5, true, []string{"480p", "720p", "1080p"}, adaptiveRatios, nil},
+		{"yl_fuyao_wan3_0_video_prime", "Yuan-Wan-3.0-Prime", 2, 30, 10, 5, 5, true, []string{"480p", "720p", "1080p"}, adaptiveRatios, nil},
 	}
 	registry := jsplugin.NewRegistry()
 	source, err := plugins.Source("yuanliu")
@@ -401,11 +400,11 @@ func TestYuanliuOctoberModelContracts(t *testing.T) {
 				require.ErrorContains(t, err, "too many reference "+field)
 			}
 			requestBody := body()
-			requestBody["prompt"] = strings.Repeat("猫", model.prompt)
-			assert.NotEmpty(t, yuanliuHookObject(t, plugin, "extractUsage", ctx(requestBody)))
-			requestBody["prompt"] = strings.Repeat("猫", model.prompt+1)
-			_, err = plugin.Engine.Call(t.Context(), "extractUsage", ctx(requestBody))
-			require.ErrorContains(t, err, "prompt")
+			longPrompt := strings.Repeat("猫", 16_001) + "\n海边。"
+			requestBody["prompt"] = longPrompt
+			assert.Equal(t, wantUsage, yuanliuHookObject(t, plugin, "extractUsage", ctx(requestBody)))
+			longRequest := yuanliuHookObject(t, plugin, "buildSubmitRequest", ctx(requestBody))
+			assert.Equal(t, longPrompt, longRequest["body"].(map[string]any)["prompt"])
 		})
 	}
 }
@@ -487,7 +486,7 @@ func TestYuanliuOctoberReferenceRequirements(t *testing.T) {
 func TestYuanliuReferenceContracts(t *testing.T) {
 	plugin := loadYuanliuPlugin(t)
 	const model = "yl_g7zy_seedance_v2_0_std_full"
-	const prompt = "@Image1 meets @Image4 with @Video1 and @Audio1"
+	prompt := "  " + strings.Repeat("猫", 16_001) + "\n@Image1 meets @Image4 with @Video1 and @Audio1  "
 	metadata := map[string]any{
 		"resolution": "720p", "ratio": "auto", "omni_reference_task_type": "reference",
 		"content": []any{
@@ -581,6 +580,8 @@ func TestYuanliuReferenceContracts(t *testing.T) {
 		{"空模型", "", map[string]any{}},
 		{"未知顶层字段", model, map[string]any{"generate_audio": false}},
 		{"嵌套计费绕过", model, map[string]any{"metadata": map[string]any{"duration": 99999999}}},
+		{"提示词只有空白", model, map[string]any{"prompt": " \n "}},
+		{"提示词类型错误", model, map[string]any{"prompt": 42}},
 		{"重复prompt不同", model, map[string]any{"metadata": map[string]any{"content": []any{map[string]any{"type": "text", "text": "different"}}}}},
 		{"首帧不能降级", model, map[string]any{"metadata": map[string]any{"content": []any{map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://cdn.example/image.png"}, "role": "first_frame"}}}}},
 		{"尾帧不能降级", model, map[string]any{"input_reference": map[string]any{"url": "https://cdn.example/image.png", "role": "last_frame"}}},

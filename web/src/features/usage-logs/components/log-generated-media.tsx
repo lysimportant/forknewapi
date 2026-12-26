@@ -17,29 +17,116 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
+import { isAxiosError } from 'axios'
 import { Check, Copy, ExternalLink, Image as ImageIcon } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { LoadingState } from '@/components/loading-state'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 import { getTaskArtifacts } from '../api'
+import {
+  isPreviewableLogMedia,
+  isPrivateLogImage,
+  isSafeHttpUrl,
+} from '../lib/generated-media-url'
 import type { GeneratedMediaItem } from '../types'
 import { DetailSection } from './dialogs/log-detail-layout'
 
-const AUTH_GATED_VIDEO_PROXY_PATTERN =
-  /\/v1\/videos\/[^/]+\/content(?:[?#]|$)/i
+const privateImageMimeTypes = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+])
 
-function isSafeHttpUrl(raw: string): boolean {
-  const trimmed = raw.trim()
-  return /^https?:\/\/\S+$/i.test(trimmed)
-}
+type PrivateImagePreviewState =
+  | { status: 'loading' | 'unavailable' | 'failed' }
+  | { status: 'ready'; src: string }
 
-function isPreviewableMediaUrl(raw: string): boolean {
-  return isSafeHttpUrl(raw) && !AUTH_GATED_VIDEO_PROXY_PATTERN.test(raw.trim())
+function PrivateImagePreview(props: {
+  url: string
+  alt: string
+  className: string
+}) {
+  const { t } = useTranslation()
+  const [preview, setPreview] = useState<PrivateImagePreviewState>({
+    status: 'loading',
+  })
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let objectUrl: string | undefined
+    // Each open details dialog owns its request and its temporary URL.
+    void api
+      .get<Blob>(props.url, {
+        responseType: 'blob',
+        signal: controller.signal,
+        disableDuplicate: true,
+        skipErrorHandler: true,
+      })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return
+        if (
+          !(data instanceof Blob) ||
+          !data.size ||
+          !privateImageMimeTypes.has(
+            data.type.split(';', 1)[0].trim().toLowerCase()
+          )
+        ) {
+          setPreview({ status: 'failed' })
+          return
+        }
+        objectUrl = URL.createObjectURL(data)
+        setPreview({ status: 'ready', src: objectUrl })
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return
+        setPreview({
+          status:
+            isAxiosError(error) && error.response?.status === 404
+              ? 'unavailable'
+              : 'failed',
+        })
+      })
+    return () => {
+      controller.abort()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [props.url])
+
+  if (preview.status === 'loading') {
+    return (
+      <div role='status'>
+        <LoadingState inline size='sm' message={t('Loading...')} />
+      </div>
+    )
+  }
+  if (preview.status === 'ready') {
+    return (
+      <img
+        src={preview.src}
+        alt={props.alt}
+        className={props.className}
+        onError={() => setPreview({ status: 'failed' })}
+      />
+    )
+  }
+  return (
+    <Alert className='mx-2 w-auto text-center'>
+      <AlertDescription>
+        {preview.status === 'unavailable'
+          ? t('Preview unavailable')
+          : t('Failed to load image')}
+      </AlertDescription>
+    </Alert>
+  )
 }
 
 function MediaItemCard(props: {
@@ -51,6 +138,7 @@ function MediaItemCard(props: {
   const [copied, setCopied] = useState(false)
   const isVideo = props.item.type === 'video'
   const isAudio = props.item.type === 'audio'
+  const isPrivate = isPrivateLogImage(props.item)
 
   let mediaFrameClassName =
     'bg-muted/30 flex h-44 w-full items-center justify-center overflow-hidden p-1.5'
@@ -65,6 +153,27 @@ function MediaItemCard(props: {
   } else if (props.isSingle && props.item.type === 'image') {
     mediaFrameClassName =
       'bg-muted/30 flex max-h-[420px] min-h-64 w-full items-center justify-center overflow-hidden p-2'
+  }
+
+  const cardClassName =
+    'bg-background/70 flex min-w-0 flex-col overflow-hidden rounded-lg border'
+  const imageAlt = `${t('Image')} ${props.index + 1}`
+  const imageClassName = cn(
+    'max-w-full rounded object-contain',
+    props.isSingle ? 'max-h-[404px]' : 'max-h-full'
+  )
+  if (isPrivate) {
+    return (
+      <div className={cardClassName}>
+        <div className={mediaFrameClassName}>
+          <PrivateImagePreview
+            url={props.item.url}
+            alt={imageAlt}
+            className={imageClassName}
+          />
+        </div>
+      </div>
+    )
   }
 
   const handleCopy = async () => {
@@ -99,11 +208,11 @@ function MediaItemCard(props: {
       >
         <img
           src={props.item.url}
-          alt={`${t('Image')} ${props.index + 1}`}
+          alt={imageAlt}
           loading='lazy'
           className={cn(
-            'max-w-full rounded object-contain transition-transform hover:scale-[1.02]',
-            props.isSingle ? 'max-h-[404px]' : 'max-h-full'
+            imageClassName,
+            'transition-transform hover:scale-[1.02]'
           )}
         />
       </a>
@@ -125,7 +234,7 @@ function MediaItemCard(props: {
   }
 
   return (
-    <div className='bg-background/70 flex min-w-0 flex-col overflow-hidden rounded-lg border'>
+    <div className={cardClassName}>
       <div className={mediaFrameClassName}>{previewContent}</div>
       <div className='flex items-center gap-1 border-t px-2 py-1.5'>
         <a
@@ -178,10 +287,7 @@ export function LogGeneratedMedia(props: {
   open: boolean
 }) {
   const { t } = useTranslation()
-  const inlineItems = (props.items ?? []).filter(
-    (item) =>
-      item && typeof item.url === 'string' && isPreviewableMediaUrl(item.url)
-  )
+  const inlineItems = (props.items ?? []).filter(isPreviewableLogMedia)
   const shouldFetchArtifacts =
     props.open &&
     inlineItems.length === 0 &&
@@ -196,6 +302,8 @@ export function LogGeneratedMedia(props: {
     retry: false,
     staleTime: 30_000,
   })
+
+  if (!props.open) return null
 
   const fetchedItems: GeneratedMediaItem[] = (
     artifactsQuery.data?.artifacts ?? []
@@ -263,7 +371,8 @@ export function LogGeneratedMedia(props: {
           const baseKey = `${item.type}:${item.url}`
           const occurrence = (itemKeyCounts.get(baseKey) ?? 0) + 1
           itemKeyCounts.set(baseKey, occurrence)
-          const itemKey = occurrence === 1 ? baseKey : `${baseKey}#${occurrence}`
+          const itemKey =
+            occurrence === 1 ? baseKey : `${baseKey}#${occurrence}`
           return (
             <MediaItemCard
               key={itemKey}

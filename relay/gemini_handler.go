@@ -48,6 +48,7 @@ func GeminiHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 	}
 
 	adaptor.Init(info)
+	captureImages := common.LogConsumeEnabled && shouldCaptureGeminiLogImages(info.OriginModelName, info.GetUpstreamModelName(), request)
 
 	if info.ChannelSetting.SystemPrompt != "" {
 		if request.SystemInstructions == nil {
@@ -124,6 +125,9 @@ func GeminiHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		if newAPIError = requestplugin.Egress(c, info, jsonData); newAPIError != nil {
 			return newAPIError
 		}
+		if !captureImages && common.LogConsumeEnabled {
+			captureImages = shouldCaptureGeminiLogImages("", info.GetSentUpstreamModelName(), convertedRequest)
+		}
 
 		logger.LogDebug(c, "Gemini request body: %s", jsonData)
 
@@ -156,7 +160,9 @@ func GeminiHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		}
 	}
 
-	usage, openaiErr := adaptor.DoResponse(c, resp.(*http.Response), info)
+	usage, openaiErr := withGeminiLogCapture(c, info, captureImages, func() (any, *types.NewAPIError) {
+		return adaptor.DoResponse(c, resp.(*http.Response), info)
+	})
 	if openaiErr != nil {
 		service.ResetStatusCode(openaiErr, statusCodeMappingStr)
 		return openaiErr

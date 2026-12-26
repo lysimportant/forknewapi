@@ -260,7 +260,7 @@ export const meta = {
     en: "Moon video generation with channel-selected models",
     zh: "使用渠道所选模型生成 Moon 视频",
   },
-  version: "1.7.0",
+  version: "1.7.1",
   author: { name: "QuantumNous" },
   models: [],
   modelRouting: "channel",
@@ -515,7 +515,6 @@ function validateTokenReferences(req, duration, ratio, model) {
       throw new Error("Moon Seedance 2.5 requires at most one first and last frame in order");
     if (ratio !== "adaptive") throw new Error("Moon Seedance 2.5 frame mode requires adaptive ratio");
   }
-  if (text.length > 20000) throw new Error("prompt and content text must not exceed 20000 characters");
   if (/--(?:duration|resolution)\b/i.test(text)) throw new Error("inline duration and resolution overrides are not supported");
   if (req.omni_reference_task_type !== undefined && !["auto", "edit", "extend"].includes(req.omni_reference_task_type))
     throw new Error("omni_reference_task_type must be auto, edit, or extend");
@@ -582,7 +581,6 @@ function validateWanReferenceList(value, field, maxCount) {
 function validateWanRequest(req, model) {
   validateTopLevelFields(req, WAN_FIELDS, false);
   if (typeof req.prompt !== "string" || !req.prompt.trim()) throw new Error("prompt must be a non-empty string");
-  if (req.prompt.length > 20000) throw new Error("prompt must not exceed 20000 characters");
   if (/--(?:duration|resolution)\b/i.test(req.prompt)) throw new Error("inline duration and resolution overrides are not supported");
   if (req.prompt_extend !== undefined) ensureBoolean(req.prompt_extend, "prompt_extend");
   const duration = normalizeDuration(req, model);
@@ -790,7 +788,6 @@ function validatePTRequest(req, model) {
   if (!text.trim()) throw new Error("Moon PT prompt or content text is required");
   const is25 = model === "seedance2.5-30-10-10-PT";
   const limits = is25 ? [30, 10, 10, 50] : model === "seedance2.0-fast-PT" ? [9, 0, 3, 12] : [9, 3, 3, 15];
-  if (text.length > (model === "seedance2.0-fast-PT" ? 4000 : is25 ? 10000 : 6000)) throw new Error("Moon PT prompt exceeds model limit");
   if (counts.images > limits[0] || counts.videos > limits[1] || counts.audios > limits[2] || counts.images + counts.videos + counts.audios > limits[3])
     throw new Error("Moon PT reference limit exceeded");
   if (
@@ -815,7 +812,7 @@ function validatePTRequest(req, model) {
 /** 底价渠道允许素材字段并保持原序，但每一项仍须为公网 URL 且符合模型上限。 */
 function validateBudgetRequest(req, model) {
   validateTopLevelFields(req, BUDGET_FIELDS, false);
-  if (typeof req.prompt !== "string" || !req.prompt.trim() || req.prompt.length > 5000) throw new Error("Moon budget prompt must contain 1 to 5000 characters");
+  if (typeof req.prompt !== "string" || !req.prompt.trim()) throw new Error("prompt must be a non-empty string");
   if (/@image\d+/i.test(req.prompt)) throw new Error("Moon budget image mentions must use @图片N");
   const duration = normalizeDuration(req, model);
   const ratio = normalizeRatio(req, model);
@@ -952,7 +949,7 @@ function validateH3Request(req, model) {
 /** 校验 Moon Grok 图片、别名和尺寸组合，返回有界的请求时长等规范参数。 */
 function validateGrokRequest(req, model) {
   validateTopLevelFields(req, GROK_FIELDS, false);
-  if (typeof req.prompt !== "string" || !req.prompt.trim() || req.prompt.length > 32000) throw new Error("Moon Grok prompt must contain 1 to 32000 characters");
+  if (typeof req.prompt !== "string" || !req.prompt.trim()) throw new Error("prompt must be a non-empty string");
   const duration = normalizeDuration(req, model);
   const ratio = normalizeRatio(req, model);
   const exactSize = typeof req.size === "string" && Object.prototype.hasOwnProperty.call(GROK_SIZES, req.size) ? GROK_SIZES[req.size] : null;
@@ -1418,7 +1415,7 @@ function normalizeRequest(req, model, facts) {
 /** 把 Responses 文本和 URL 图片转成中立输入；各模型系列随后映射其原生引用字段。 */
 function responsesInput(req) {
   const result = { prompt: "", images: [] };
-  if (typeof req.input === "string") result.prompt = req.input.trim();
+  if (typeof req.input === "string") result.prompt = req.input;
   else if (Array.isArray(req.input)) {
     const texts = [];
     for (const item of req.input) {
@@ -1451,7 +1448,7 @@ function responsesInput(req) {
         } else throw new Error("invalid Responses input item");
       }
     }
-    result.prompt = texts.join("\n").trim();
+    result.prompt = texts.join("\n");
   } else if (req.input !== undefined) throw new Error("input must be a string or array");
   return result;
 }
@@ -1484,7 +1481,7 @@ function requestFromResponses(ctx) {
     throw new Error("input cannot be combined with prompt or content");
   const input = responsesInput(source);
   const request = { model: model };
-  if (input.prompt) request.prompt = input.prompt;
+  if (input.prompt.trim()) request.prompt = input.prompt;
   for (const key of fields) if (key !== "model" && key !== "input" && source[key] !== undefined) request[key] = source[key];
   if (input.images.length) {
     const imageField = isWan(upstreamModel) || isPT(upstreamModel) || isGrok(upstreamModel) || fields === VIDEO_FIELDS ? "reference_images" : "images";

@@ -1,0 +1,13 @@
+services:
+  new-api:
+    environment:
+      LOG_IMAGE_PREVIEW_DIR: /data/log-image-previews
+    networks:
+      new-api-network: {}
+      canvas-newapi-link:
+        aliases:
+          - new-api-internal
+
+networks:
+  canvas-newapi-link:
+    external: true

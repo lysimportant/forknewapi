@@ -265,10 +265,13 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 	})
 
 	t.Run("PT content 视频时长原样转发且只计输出秒数", func(t *testing.T) {
+		firstText := " @Video1 " + strings.Repeat("move ", 1200)
+		lastText := strings.Repeat("scene ", 900) + "镜头\n"
 		content := []any{
-			map[string]any{"type": "text", "text": "@Video1 camera move"},
+			map[string]any{"type": "text", "text": firstText},
 			map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://cdn.example/scene.jpg"}, "role": "reference_image"},
-			map[string]any{"type": "video_url", "video_url": map[string]any{"url": "https://cdn.example/clip.mp4"}, "role": "reference_video", "durationSeconds": 5},
+			map[string]any{"type": "video_url", "video_url": map[string]any{"url": "https://cdn.example/clip.mp4"}, "role": "reference_video", "durationSeconds": float64(5)},
+			map[string]any{"type": "text", "text": lastText},
 		}
 		body := map[string]any{"content": content, "duration": 5, "resolution": "720p"}
 		value, callErr := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
@@ -289,7 +292,8 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 		assert.Equal(t, "seedance2.5-30-10-10-PT", upstreamBody["model"])
 		items, ok := upstreamBody["content"].([]any)
 		require.True(t, ok)
-		require.Len(t, items, 3)
+		require.Len(t, items, 4)
+		assert.Equal(t, content, items)
 		video, ok := items[2].(map[string]any)
 		require.True(t, ok)
 		assert.Equal(t, "reference_video", video["role"])
@@ -319,6 +323,9 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 
 	t.Run("底价协议入口最终只发送有序图片URL", func(t *testing.T) {
 		images := []any{"https://cdn.example/first.jpg?X-Amz-Signature=fixture%2Fvalue&X-Amz-Expires=600", "https://cdn.example/second.jpg"}
+		firstText := " @图片1 " + strings.Repeat("move ", 1000)
+		lastText := "@图片2  "
+		prompt := firstText + "\n" + lastText
 		for _, tc := range []struct {
 			name, protocol string
 			body           map[string]any
@@ -326,11 +333,11 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 			{
 				name: "Canvas", protocol: "openai_video",
 				body: map[string]any{
-					"model": "sd2-930-fast", "prompt": "@图片1 @图片2", "seconds": 5,
+					"model": "sd2-930-fast", "prompt": prompt, "seconds": 5,
 					"metadata": map[string]any{
 						"resolution": "720p", "ratio": "16:9",
 						"content": []any{
-							map[string]any{"type": "text", "text": "@图片1 @图片2"},
+							map[string]any{"type": "text", "text": prompt},
 							map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": images[0]}},
 							map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": images[1]}},
 						},
@@ -342,9 +349,10 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 				body: map[string]any{
 					"model": "sd2-930-fast", "seconds": 5, "resolution": "720p", "ratio": "16:9",
 					"input": []any{map[string]any{"role": "user", "content": []any{
-						map[string]any{"type": "input_text", "text": "@图片1 @图片2"},
+						map[string]any{"type": "input_text", "text": firstText},
 						map[string]any{"type": "input_image", "image_url": images[0]},
 						map[string]any{"type": "input_image", "image_url": images[1]},
+						map[string]any{"type": "input_text", "text": lastText},
 					}}},
 				},
 			},
@@ -372,6 +380,7 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 				assert.Equal(t, "task-additional", headers["Idempotency-Key"])
 				upstreamBody, ok := request["body"].(map[string]any)
 				require.True(t, ok)
+				assert.Equal(t, prompt, upstreamBody["prompt"])
 				assert.Equal(t, images, upstreamBody["images"])
 
 				facts := callObject(t, "extractUsage", map[string]any{
@@ -499,6 +508,35 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 		}
 	})
 
+	t.Run("长提示词和分段文本完整转发", func(t *testing.T) {
+		firstText := " " + strings.Repeat("ocean ", 1800)
+		lastText := "海面 " + strings.Repeat("motion ", 1500) + "\n"
+		const imageURL = "https://cdn.example/scene.jpg"
+		content := []any{
+			map[string]any{"type": "text", "text": firstText},
+			map[string]any{"type": "image_url", "image_url": map[string]any{"url": imageURL}, "role": "reference_image"},
+			map[string]any{"type": "text", "text": lastText},
+		}
+		for _, tc := range []struct {
+			model  string
+			fields map[string]any
+		}{
+			{"seedance-2-5-official", map[string]any{"content": content}},
+			{"wan3.0-video", map[string]any{"prompt": firstText + lastText, "reference_images": []any{map[string]any{"url": imageURL}}}},
+			{"seedance2.0-fast-PT", map[string]any{"prompt": " " + strings.Repeat("x", 4001) + "\n", "reference_images": []any{imageURL}}},
+		} {
+			t.Run(tc.model, func(t *testing.T) {
+				request := submit(t, tc.model, tc.fields)
+				assert.Equal(t, "reference_to_video", request["action"])
+				upstreamBody, ok := request["body"].(map[string]any)
+				require.True(t, ok)
+				for field, value := range tc.fields {
+					assert.Equal(t, value, upstreamBody[field], field)
+				}
+			})
+		}
+	})
+
 	t.Run("关键输入越界必须本地拒绝", func(t *testing.T) {
 		cases := []struct {
 			name, model string
@@ -512,7 +550,6 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 			{"PT只支持480p与720p", "seedance2.5-30-10-10-PT", map[string]any{"resolution": "1080p"}},
 			{"PT参考视频必须有时长", "seedance2.0-9-3-3-PT", map[string]any{"reference_videos": []any{map[string]any{"url": "https://cdn.example/clip.mp4"}}}},
 			{"Fast PT禁视频参考", "seedance2.0-fast-PT", map[string]any{"reference_videos": []any{map[string]any{"url": "https://cdn.example/clip.mp4", "durationSeconds": 5}}}},
-			{"Fast PT提示词最多4000字", "seedance2.0-fast-PT", map[string]any{"prompt": strings.Repeat("x", 4001)}},
 			{"Face不接受视频", "sd2-930-face", map[string]any{"videos": []any{"https://cdn.example/clip.mp4"}}},
 			{"2.5 Face不接受视频", "sd2.5-30-10-face", map[string]any{"videos": []any{"https://cdn.example/clip.mp4"}}},
 			{"底价不支持21比9", "sd2.5-30-10-10", map[string]any{"ratio": "21:9"}},
