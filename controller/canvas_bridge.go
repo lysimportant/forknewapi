@@ -65,13 +65,16 @@ type canvasInputMedium struct {
 	Role string `json:"role"`
 }
 
-// canvasVideoInputProfile 保存已适配的公开别名和参考能力；unlimited 表示 Canvas 不在桥接层执行数量限制。
+// canvasVideoInputProfile 保存已适配的公开别名和输入能力；unlimited 表示 Canvas 不在桥接层执行数量限制。
 type canvasVideoInputProfile struct {
 	alias                         string
 	adapter                       string
 	images, videos, audios, total int
 	unlimited                     bool
+	requiresVideoFile             bool
 }
+
+const canvasKlongUpscaleModel = "视频超分"
 
 // canvasYuanVideoInputs 只纳入 Yuan 插件已核对的精确上游 ID；模型目录新增名称不会自动开放媒体输入。
 var canvasYuanVideoInputs = map[string]canvasVideoInputProfile{
@@ -648,6 +651,11 @@ func canvasYuanModel(name string) bool {
 	return false
 }
 
+func (candidate canvasCandidate) usesKlongUpscale(name string, profile canvasProfile) bool {
+	return profile.Contract == "newapi-video-v1" && name == canvasKlongUpscaleModel &&
+		candidate.UpstreamModel == canvasKlongUpscaleModel && candidate.Plugin != nil && candidate.Plugin.Meta.Key == "klong-video-partner"
+}
+
 // canvasInputMediaProfile 返回所有可执行且已定价路由的参考能力交集；未知插件、映射或公开身份失败关闭。
 func canvasInputMediaProfile(name string, profile canvasProfile, candidates []canvasCandidate) (canvasVideoInputProfile, bool) {
 	var result canvasVideoInputProfile
@@ -663,7 +671,9 @@ func canvasInputMediaProfile(name string, profile canvasProfile, candidates []ca
 			return canvasVideoInputProfile{}, false
 		}
 		var input canvasVideoInputProfile
-		if candidate.Plugin.Meta.Key == "seedance-video" {
+		if candidate.usesKlongUpscale(name, profile) {
+			input = canvasVideoInputProfile{videos: 1, total: 1, requiresVideoFile: true}
+		} else if candidate.Plugin.Meta.Key == "seedance-video" {
 			// 用户配置的渠道默认能力；numbered-media 是客户端编号合同，不代表供应商验证。
 			input = canvasVideoInputProfile{adapter: "seedance-video", images: 30, videos: 10, audios: 10, total: 50}
 		} else if candidate.Plugin.Meta.Key == "nskeven-video" {
@@ -710,7 +720,7 @@ func canvasInputMediaProfile(name string, profile canvasProfile, candidates []ca
 			}
 		}
 		if matched {
-			if result.adapter != input.adapter {
+			if result.adapter != input.adapter || result.requiresVideoFile != input.requiresVideoFile {
 				return canvasVideoInputProfile{}, false
 			}
 			result.images = min(result.images, input.images)
@@ -731,6 +741,9 @@ func canvasInputMediaTypes(name string, profile canvasProfile, candidates []canv
 	input, supported := canvasInputMediaProfile(name, profile, candidates)
 	if !supported {
 		return types
+	}
+	if input.requiresVideoFile {
+		return []string{"video"}
 	}
 	if input.unlimited || input.images > 0 {
 		types = append(types, "image")
@@ -975,7 +988,16 @@ func canvasCanonicalBody(request canvasEstimateRequest, profile canvasProfile) (
 
 // estimateQuota 复用原请求校验和预估计费引擎；不预扣、不创建任务、不构造上游请求。
 func (candidate canvasCandidate) estimateQuota(c *gin.Context, groups modelListGroups, request canvasEstimateRequest, profile canvasProfile, body map[string]any) (int, error) {
-	if len(request.InputMedia) != 0 {
+	upscale := candidate.usesKlongUpscale(request.Model, profile)
+	if upscale {
+		if len(request.InputMedia) != 1 || request.InputMedia[0] != (canvasInputMedium{Type: "video", Role: "reference_video"}) {
+			return 0, &canvasEstimateFailure{http.StatusBadRequest, "invalid_estimate", "视频超分仅接受一个视频输入"}
+		}
+		if strings.TrimSpace(request.InputText) != "" || len(request.Parameters) != 0 {
+			return 0, &canvasEstimateFailure{http.StatusBadRequest, "invalid_estimate", "视频超分不接受提示词或生成参数"}
+		}
+		body = map[string]any{"model": request.Model}
+	} else if len(request.InputMedia) != 0 {
 		body = maps.Clone(body)
 		content := make([]any, 0, len(request.InputMedia)+1)
 		content = append(content, map[string]any{"type": "text", "text": request.InputText})
@@ -1014,24 +1036,29 @@ func (candidate canvasCandidate) estimateQuota(c *gin.Context, groups modelListG
 	if protocol := profile.taskProtocol(); protocol != "" && candidate.Plugin != nil {
 		plugin := candidate.Plugin
 		route := jsplugin.RouteRequestContext{Path: profile.Path, Method: http.MethodPost, Body: map[string]any{"kind": "json", "value": body}, RequestBody: body}
-		decoded, err := plugin.Engine.CallPath(c.Request.Context(), "protocols", []string{protocol, "decodeRequest"}, jsplugin.ProtocolRequestContext{
-			RouteRequestContext: route, Protocol: protocol, Operation: "create", Model: request.Model, UpstreamModel: candidate.UpstreamModel,
-		}.JSValue())
-		if err != nil {
-			status := http.StatusUnprocessableEntity
-			if plugin.Meta.Key == "yuanliu" {
-				status = http.StatusBadRequest
+		if upscale {
+			// 预估用量只依赖模型及一个视频描述。真实入口仍由插件校验该请求的文件。
+			info.Action = "reference_to_video"
+		} else {
+			decoded, err := plugin.Engine.CallPath(c.Request.Context(), "protocols", []string{protocol, "decodeRequest"}, jsplugin.ProtocolRequestContext{
+				RouteRequestContext: route, Protocol: protocol, Operation: "create", Model: request.Model, UpstreamModel: candidate.UpstreamModel,
+			}.JSValue())
+			if err != nil {
+				status := http.StatusUnprocessableEntity
+				if plugin.Meta.Key == "yuanliu" {
+					status = http.StatusBadRequest
+				}
+				return 0, &canvasEstimateFailure{status, "plugin_parameters_rejected", "当前任务插件不接受这些参数或缺少输入，请检查数量、时长、尺寸和生成输入"}
 			}
-			return 0, &canvasEstimateFailure{status, "plugin_parameters_rejected", "当前任务插件不接受这些参数或缺少输入，请检查数量、时长、尺寸和生成输入"}
+			resolved, ok := decoded.(map[string]any)
+			if !ok || resolved["kind"] != "submit" || resolved["model"] != request.Model {
+				return 0, &canvasEstimateFailure{http.StatusUnprocessableEntity, "plugin_profile_invalid", "任务插件返回的调用合同无效，请联系管理员检查插件"}
+			}
+			if normalized, exists := resolved["requestBody"]; exists {
+				route.RequestBody = normalized
+			}
+			info.Action, _ = resolved["action"].(string)
 		}
-		resolved, ok := decoded.(map[string]any)
-		if !ok || resolved["kind"] != "submit" || resolved["model"] != request.Model {
-			return 0, &canvasEstimateFailure{http.StatusUnprocessableEntity, "plugin_profile_invalid", "任务插件返回的调用合同无效，请联系管理员检查插件"}
-		}
-		if normalized, exists := resolved["requestBody"]; exists {
-			route.RequestBody = normalized
-		}
-		info.Action, _ = resolved["action"].(string)
 		estimateContext.Set(jsplugin.ContextKeyRouteRequest, route)
 		estimateContext.Set("task_request", route.RequestBody)
 		adaptor := taskplugin.New(plugin)

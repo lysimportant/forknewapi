@@ -1,10 +1,14 @@
 package relay
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -109,6 +113,213 @@ export function parseTaskResult(){return {status:"QUEUED"};}
 			assert.Equal(t, "accepted-video", result.UpstreamTaskID)
 		})
 	}
+}
+
+func TestTaskSubmissionBodyLimitForMultipartVideo(t *testing.T) {
+	previousLimit, previousExplicit := constant.MaxRequestBodyMB, constant.MaxRequestBodyMBExplicit
+	t.Cleanup(func() { constant.MaxRequestBodyMB, constant.MaxRequestBodyMBExplicit = previousLimit, previousExplicit })
+	const (
+		mib       = 1 << 20
+		multipart = "multipart/form-data; boundary=fixture"
+		videoPath = "/v1/videos"
+	)
+	payload := make([]byte, 201*mib+1)
+	payload[0], payload[201*mib-1] = 'a', 'z'
+	for _, tc := range []struct {
+		name, method, path, contentType string
+		multipartUpstream               bool
+		size, configuredMB              int
+		oversized                       bool
+	}{
+		{"multipart video at limit", http.MethodPost, videoPath, multipart, true, 201 * mib, 0, false},
+		{"multipart video over limit", http.MethodPost, videoPath, multipart, true, 201*mib + 1, 0, true},
+		{"explicit low limit", http.MethodPost, videoPath, multipart, true, mib + 1, 1, true},
+		{"explicit low limit inclusive", http.MethodPost, videoPath, multipart, true, mib, 1, false},
+		{"explicit high limit remains bounded", http.MethodPost, videoPath, multipart, true, 201*mib + 1, 256, true},
+		{"video submitted upstream as JSON", http.MethodPost, videoPath, multipart, false, 64 * mib, 0, true},
+		{"JSON video input", http.MethodPost, videoPath, "application/json", true, 64 * mib, 0, true},
+		{"multipart image input", http.MethodPost, "/v1/images/edits", multipart, true, 64 * mib, 0, true},
+		{"multipart video on other method", http.MethodGet, videoPath, multipart, true, 64 * mib, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			constant.MaxRequestBodyMB, constant.MaxRequestBodyMBExplicit = 128, tc.configuredMB != 0
+			if tc.configuredMB != 0 {
+				constant.MaxRequestBodyMB = tc.configuredMB
+			}
+			request := httptest.NewRequest(tc.method, tc.path, nil)
+			request.Header.Set("Content-Type", tc.contentType)
+			body, err := readTaskSubmissionBody(request, bytes.NewReader(payload[:tc.size]), tc.multipartUpstream)
+			if tc.oversized {
+				require.ErrorIs(t, err, common.ErrRequestBodyTooLarge)
+				assert.Nil(t, body)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, body, tc.size)
+			assert.True(t, bytes.Equal(payload[:tc.size], body), "the entire body must remain available for replay")
+		})
+	}
+
+	request := httptest.NewRequest(http.MethodPost, videoPath, nil)
+	request.Header.Set("Content-Type", multipart)
+	constant.MaxRequestBodyMB, constant.MaxRequestBodyMBExplicit = 1, true
+	stream := &io.LimitedReader{R: bytes.NewReader(payload), N: mib + 2}
+	body, err := readTaskSubmissionBody(request, stream, true)
+	require.ErrorIs(t, err, common.ErrRequestBodyTooLarge)
+	assert.Nil(t, body)
+	assert.EqualValues(t, 1, stream.N, "a streaming reader is consumed only through the first byte above the limit")
+}
+
+type syntheticVideoBytes struct{}
+
+func (syntheticVideoBytes) Read(buf []byte) (int, error) {
+	clear(buf)
+	return len(buf), nil
+}
+
+func TestRelayTaskSubmitSpoolsMultipartVideoBeforeSending(t *testing.T) {
+	const modelName = "video-spool-fixture"
+	const fileSize = 200 << 20
+	const prefix = "fixture-video"
+	const source = `
+export const meta = {apiVersion:1,key:"video-spool-fixture",name:"Video spool fixture",version:"1.0.0",author:{name:"Test"},models:["video-spool-fixture"],fetchMode:"per_task"};
+export function buildSubmitRequest(ctx){return {url:ctx.baseUrl+"/videos",method:"POST",bodyType:"multipart",parts:[{name:"model",value:ctx.model},{name:"video",fileRef:ctx.files[0].ref}]};}
+export function parseSubmitResponse(ctx,response){return {taskId:response.body.id};}
+export function buildQueryRequest(ctx){return {url:ctx.baseUrl+"/query"};}
+export function parseTaskResult(){return {status:"QUEUED"};}
+`
+	db := setupRelayChannelDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Task{}))
+	spoolDir := t.TempDir()
+	t.Setenv("TASK_VIDEO_SPOOL_DIR", spoolDir)
+	t.Setenv("TMPDIR", spoolDir)
+	t.Setenv("TMP", spoolDir)
+	t.Setenv("TEMP", spoolDir)
+	previousPrices := ratio_setting.ModelPrice2JSONString()
+	previousPreConsume := operation_setting.GetQuotaSetting().EnableFreeModelPreConsume
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(previousPrices))
+		operation_setting.GetQuotaSetting().EnableFreeModelPreConsume = previousPreConsume
+	})
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"video-spool-fixture":0}`))
+	operation_setting.GetQuotaSetting().EnableFreeModelPreConsume = false
+	service.InitHttpClient()
+	c, info := newTaskSubmitContext(t, modelName, "")
+	info.OriginModelName, info.UserGroup, info.UsingGroup = modelName, "default", "default"
+	pinMappingOrderPlugin(t, c, source)
+	var input bytes.Buffer
+	writer := multipart.NewWriter(&input)
+	require.NoError(t, writer.WriteField("model", modelName))
+	_, err := writer.CreateFormFile("file", "fixture.mp4")
+	require.NoError(t, err)
+	fileOffset := input.Len()
+	require.NoError(t, writer.Close())
+	formReader := io.MultiReader(bytes.NewReader(input.Bytes()[:fileOffset]), strings.NewReader(prefix),
+		io.LimitReader(syntheticVideoBytes{}, fileSize-int64(len(prefix))), bytes.NewReader(input.Bytes()[fileOffset:]))
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", formReader)
+	c.Request.ContentLength = int64(input.Len()) + fileSize
+	c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+	t.Cleanup(func() { common.CleanupBodyStorage(c) })
+	t.Cleanup(func() { service.ReleaseVideoSubmissionFile(c) })
+	seen := make(chan struct{}, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- struct{}{}
+		var pending model.Task
+		if assert.NoError(t, db.Where("task_id = ?", info.PublicTaskID).First(&pending).Error) && assert.NotNil(t, pending.PrivateData.Submission) {
+			stored := pending.PrivateData.Submission
+			assert.Equal(t, model.TaskSubmissionPending, stored.Status)
+			assert.True(t, stored.NoRetry)
+			assert.Empty(t, stored.Body)
+			assert.Equal(t, stored.Headers["Content-Type"], r.Header.Get("Content-Type"))
+			assert.Equal(t, info.PublicTaskID, r.Header.Get("Idempotency-Key"))
+			_, referenced, err := service.OpenVideoSubmissionFile(pending.TaskID, stored)
+			assert.True(t, referenced)
+			assert.ErrorIs(t, err, service.ErrVideoSubmissionBusy)
+		}
+		form, err := r.MultipartReader()
+		if !assert.NoError(t, err) {
+			return
+		}
+		name, err := form.NextPart()
+		if !assert.NoError(t, err) {
+			return
+		}
+		assert.Equal(t, "model", name.FormName())
+		modelField, err := io.ReadAll(io.LimitReader(name, 1024))
+		assert.NoError(t, err)
+		assert.Equal(t, modelName, string(modelField))
+		file, err := form.NextPart()
+		if !assert.NoError(t, err) {
+			return
+		}
+		assert.Equal(t, "video", file.FormName())
+		assert.Equal(t, "fixture.mp4", file.FileName())
+		first := make([]byte, len(prefix))
+		_, err = io.ReadFull(file, first)
+		assert.NoError(t, err)
+		assert.Equal(t, prefix, string(first))
+		rest, err := io.Copy(io.Discard, file)
+		assert.NoError(t, err)
+		assert.EqualValues(t, fileSize, int64(len(first))+rest)
+		_, err = form.NextPart()
+		assert.ErrorIs(t, err, io.EOF)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"video-job"}`)
+	}))
+	t.Cleanup(server.Close)
+	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
+	result, taskErr := RelayTaskSubmit(c, info)
+	require.Nil(t, taskErr, "%+v", taskErr)
+	assert.Equal(t, "video-job", result.UpstreamTaskID)
+	assert.Len(t, seen, 1)
+	var pending model.Task
+	require.NoError(t, db.Where("task_id = ?", info.PublicTaskID).First(&pending).Error)
+	pending.PrivateData.Submission.Status = model.TaskSubmissionCompleted
+	require.NoError(t, db.Save(&pending).Error)
+	service.ReleaseVideoSubmissionFile(c)
+	paths, err := filepath.Glob(filepath.Join(spoolDir, "*", info.PublicTaskID+".*.multipart"))
+	require.NoError(t, err)
+	assert.Empty(t, paths)
+}
+
+func TestRelayTaskSubmitRejectsLongMappedUpscaleBeforePricing(t *testing.T) {
+	const alias = "upscale-alias"
+	c, info := newTaskSubmitContext(t, alias, `{"upscale-alias":"视频超分"}`)
+	info.OriginModelName = alias
+	pinMappingOrderPlugin(t, c, `
+export const meta = {apiVersion:1,key:"klong-video-partner",name:"Klong fixture",version:"1.0.0",author:{name:"Test"},models:["upscale-alias"],fetchMode:"per_task"};
+export function buildSubmitRequest(ctx){return {url:ctx.baseUrl+"/videos",method:"POST",body:{model:ctx.upstreamModel}};}
+export function extractUsage(){throw new Error("duration validation must run before pricing");}
+export function parseSubmitResponse(){throw new Error("must not submit");}
+export function buildQueryRequest(ctx){return {url:ctx.baseUrl+"/query"};}
+export function parseTaskResult(){return {status:"QUEUED"};}
+`)
+	var movie [36]byte
+	binary.BigEndian.PutUint32(movie[:4], uint32(len(movie)))
+	copy(movie[4:8], "moov")
+	binary.BigEndian.PutUint32(movie[8:12], uint32(len(movie)-8))
+	copy(movie[12:16], "mvhd")
+	binary.BigEndian.PutUint32(movie[28:32], 1)
+	binary.BigEndian.PutUint32(movie[32:36], 3601)
+	var input bytes.Buffer
+	writer := multipart.NewWriter(&input)
+	require.NoError(t, writer.WriteField("model", alias))
+	part, err := writer.CreateFormFile("file", "clip.mp4")
+	require.NoError(t, err)
+	_, err = part.Write(movie[:])
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", &input)
+	c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+	t.Cleanup(func() { common.CleanupBodyStorage(c) })
+	result, taskErr := RelayTaskSubmit(c, info)
+	assert.Nil(t, result)
+	require.NotNil(t, taskErr)
+	assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
+	assert.True(t, taskErr.LocalError)
+	assert.True(t, taskErr.NoRetry)
+	assert.Contains(t, taskErr.Message, "3600-second duration limit")
+	assert.Nil(t, info.Billing)
 }
 
 func setupRelayChannelDB(t *testing.T) *gorm.DB {

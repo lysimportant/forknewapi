@@ -634,6 +634,161 @@ func TestBuildTaskPluginRouteRequestRejectsUnsafeBodies(t *testing.T) {
 	})
 }
 
+// zeroUploadReader generates large synthetic file parts without allocating their contents.
+type zeroUploadReader struct{}
+
+func (zeroUploadReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+func TestTaskPluginVideoMultipartUploadLimits(t *testing.T) {
+	previousRequest, previousRequestExplicit := constant.MaxRequestBodyMB, constant.MaxRequestBodyMBExplicit
+	previousFile, previousFileExplicit := constant.MaxFileDownloadMB, constant.MaxFileDownloadMBExplicit
+	previousDisk := common.GetDiskCacheConfig()
+	t.Cleanup(func() {
+		constant.MaxRequestBodyMB, constant.MaxRequestBodyMBExplicit = previousRequest, previousRequestExplicit
+		constant.MaxFileDownloadMB, constant.MaxFileDownloadMBExplicit = previousFile, previousFileExplicit
+		common.SetDiskCacheConfig(previousDisk)
+	})
+	diskPath := t.TempDir()
+	t.Setenv("TMPDIR", diskPath)
+	t.Setenv("TMP", diskPath)
+	t.Setenv("TEMP", diskPath)
+	common.SetDiskCacheConfig(common.DiskCacheConfig{Enabled: true, ThresholdMB: 1, MaxSizeMB: 1024, Path: diskPath})
+
+	router := gin.New()
+	router.Use(DecompressRequestMiddleware(), BodyStorageCleanup())
+	readVideo := func(c *gin.Context) {
+		modelRequest, err := getModelFromRequest(c)
+		if err != nil {
+			c.String(invalidRequestStatus(err), "%v", err)
+			return
+		}
+		request, err := buildTaskPluginRouteRequest(c)
+		if err != nil {
+			c.String(invalidRequestStatus(err), "%v", err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"model": modelRequest.Model, "files": request.Files})
+	}
+	router.POST("/v1/videos", readVideo)
+	router.POST("/v1/images/edits", readVideo)
+
+	const mib = 1 << 20
+	const videoLimit = 200 * mib
+	for _, tc := range []struct {
+		name, path, field, filename, mimeType string
+		size                                  int64
+		requestLimit, fileLimit               int
+		status                                int
+		message                               string
+	}{
+		{"exact file limit", "/v1/videos", "video", "clip.mp4", "video/mp4", videoLimit, 0, 0, http.StatusOK, ""},
+		{"one byte over file limit", "/v1/videos", "video", "clip.mp4", "video/mp4", videoLimit + 1, 0, 0, http.StatusBadRequest, "multipart file exceeds 200 MB"},
+		{"file alias with generic MIME", "/v1/videos", "file", "clip.MOV", "application/octet-stream", 64*mib + 1, 0, 0, http.StatusOK, ""},
+		{"input_reference alias", "/v1/videos", "input_reference", "clip.webm", "video/webm", 64*mib + 1, 0, 0, http.StatusOK, ""},
+		{"input_video alias", "/v1/videos", "input_video", "clip.mp4", "video/mp4", 64*mib + 1, 0, 0, http.StatusOK, ""},
+		{"explicit request limit", "/v1/videos", "video", "clip.mp4", "video/mp4", mib, 1, 0, http.StatusRequestEntityTooLarge, "request body exceeds 1 MB"},
+		{"explicit file limit", "/v1/videos", "video", "clip.mp4", "video/mp4", mib + 1, 0, 1, http.StatusBadRequest, "multipart file exceeds 1 MB"},
+		{"image part stays capped", "/v1/videos", "input_reference", "frame.png", "image/png", 64*mib + 1, 0, 0, http.StatusBadRequest, "multipart file exceeds 64 MB"},
+		{"image endpoint stays capped", "/v1/images/edits", "video", "clip.mp4", "video/mp4", 64*mib + 1, 0, 0, http.StatusBadRequest, "multipart file exceeds 64 MB"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			constant.MaxRequestBodyMB, constant.MaxRequestBodyMBExplicit = 128, tc.requestLimit != 0
+			if tc.requestLimit != 0 {
+				constant.MaxRequestBodyMB = tc.requestLimit
+			}
+			constant.MaxFileDownloadMB, constant.MaxFileDownloadMBExplicit = 64, tc.fileLimit != 0
+			if tc.fileLimit != 0 {
+				constant.MaxFileDownloadMB = tc.fileLimit
+			}
+			var envelope bytes.Buffer
+			writer := multipart.NewWriter(&envelope)
+			require.NoError(t, writer.WriteField("model", "视频超分"))
+			headers := textproto.MIMEHeader{
+				"Content-Disposition": {multipart.FileContentDisposition(tc.field, tc.filename)},
+				"Content-Type":        {tc.mimeType},
+			}
+			_, err := writer.CreatePart(headers)
+			require.NoError(t, err)
+			fileOffset := envelope.Len()
+			require.NoError(t, writer.Close())
+			data := envelope.Bytes()
+			body := io.MultiReader(bytes.NewReader(data[:fileOffset]), io.LimitReader(zeroUploadReader{}, tc.size), bytes.NewReader(data[fileOffset:]))
+			request := httptest.NewRequest(http.MethodPost, tc.path, body)
+			request.ContentLength = int64(len(data)) + tc.size
+			request.Header.Set("Content-Type", writer.FormDataContentType())
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			require.Equal(t, tc.status, response.Code, response.Body.String())
+			if tc.message != "" {
+				assert.Contains(t, response.Body.String(), tc.message)
+				return
+			}
+			var decoded struct {
+				Model string `json:"model"`
+				Files []struct {
+					Field string `json:"field"`
+					Size  int64  `json:"size"`
+				} `json:"files"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &decoded))
+			assert.Equal(t, "视频超分", decoded.Model)
+			require.Len(t, decoded.Files, 1)
+			assert.Equal(t, tc.field, decoded.Files[0].Field)
+			assert.Equal(t, tc.size, decoded.Files[0].Size)
+		})
+	}
+}
+
+func TestKlongUpscaleUploadDurationUsesFinalPluginAndModel(t *testing.T) {
+	temp := t.TempDir()
+	t.Setenv("TMPDIR", temp)
+	t.Setenv("TMP", temp)
+	t.Setenv("TEMP", temp)
+	for _, test := range []struct {
+		name, pluginKey, model, field, filename, claimedSeconds string
+		body                                                    []byte
+		rejected                                                bool
+	}{
+		{"mapped alias is checked", "klong-video-partner", "视频超分", "input_video", "clip.mov", "1", videoDurationTestMovie(0, 1000, 3_600_001), true},
+		{"exact boundary ignores client seconds", "klong-video-partner", "视频超分", "video", "clip.mp4", "3699", videoDurationTestMovie(1, 1000, 3_600_000), false},
+		{"different plugin", "another-plugin", "视频超分", "video", "clip.mp4", "1", videoDurationTestMovie(0, 1000, 4_000_000), false},
+		{"different upstream model", "klong-video-partner", "视频超分-其他", "video", "clip.mp4", "1", videoDurationTestMovie(0, 1000, 4_000_000), false},
+		{"unknown container remains upstream's decision", "klong-video-partner", "视频超分", "file", "clip.webm", "9999", []byte("\x1a\x45\xdf\xa3unknown video"), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var body bytes.Buffer
+			writer := multipart.NewWriter(&body)
+			require.NoError(t, writer.WriteField("model", "public-alias"))
+			require.NoError(t, writer.WriteField("seconds", test.claimedSeconds))
+			file, err := writer.CreateFormFile(test.field, test.filename)
+			require.NoError(t, err)
+			_, err = file.Write(test.body)
+			require.NoError(t, err)
+			require.NoError(t, writer.Close())
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", bytes.NewReader(body.Bytes()))
+			c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+			t.Cleanup(func() { common.CleanupBodyStorage(c) })
+			err = ValidateKlongUpscaleDuration(c, test.pluginKey, test.model)
+			if test.rejected {
+				require.ErrorContains(t, err, "3600-second duration limit")
+			} else {
+				require.NoError(t, err)
+			}
+			request, err := buildTaskPluginRouteRequest(c)
+			require.NoError(t, err)
+			require.Len(t, request.Files, 1)
+			require.EqualValues(t, len(test.body), request.Files[0]["size"])
+		})
+	}
+	entries, err := os.ReadDir(temp)
+	require.NoError(t, err)
+	require.Empty(t, entries, "duration probe must release its temporary files")
+}
+
 func TestPrepareTaskPluginEndpointPinsGenerationBeforeParseAndDistribution(t *testing.T) {
 	const key = "endpoint-pin-test"
 	firstSource := taskProtocolPluginSource(

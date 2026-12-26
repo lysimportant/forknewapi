@@ -18,6 +18,9 @@ const MAX_TOTAL_UPLOAD_BYTES = 200 * 1024 * 1024;
 const MAX_INPUT_MEDIA = 128;
 const MAX_SECONDS = 3600; // pluginkit.MaxUsageSeconds
 const BILLING_RESOLUTIONS = ["360P", "480P", "720P", "768P", "1080P", "2K", "4K"];
+const VIDEO_UPSCALE_MODEL = "视频超分";
+const VIDEO_UPSCALE_BILLING = "per_second_only"; // Also used by previously submitted tasks.
+const VIDEO_UPSCALE_FILE_FIELDS = new Set(["video", "file", "input_reference", "input_video"]);
 
 const MODEL_SPECS = {
   "grok-imagine-video-1.5": {
@@ -187,14 +190,6 @@ const MODEL_SPECS = {
     maxSeconds: 15,
     resolutions: ["360p", "720p", "1080p", "4k"],
     defaultResolution: "720p",
-  },
-  "视频超分": {
-    billing: "per_second_only",
-    defaultSeconds: 1,
-    minSeconds: 1,
-    maxSeconds: MAX_SECONDS,
-    resolutions: [],
-    defaultResolution: "",
   },
 };
 
@@ -519,6 +514,28 @@ function decodeBody(body) {
   return out;
 }
 
+function upscaleVideoFile(files) {
+  if (!Array.isArray(files) || files.length !== 1) {
+    throw new Error("Video upscaling requires exactly one uploaded video file");
+  }
+  const file = files[0];
+  const field = typeof file?.field === "string" ? file.field.replace(/\[\]$/, "") : "";
+  if (!VIDEO_UPSCALE_FILE_FIELDS.has(field) || typeof file.ref !== "string" || !file.ref ||
+      typeof file.filename !== "string" || !file.filename.trim()) {
+    throw new Error("Upload a video file using video, file, input_reference, or input_video");
+  }
+  if (!Number.isSafeInteger(file.size) || file.size <= 0 || file.size > MAX_VIDEO_BYTES) {
+    throw new Error("Uploaded video must be non-empty and at most 200 MiB");
+  }
+  const mime = typeof file.mimeType === "string" ? file.mimeType.split(";")[0].trim().toLowerCase() : "";
+  const genericMime = !mime || mime === "application/octet-stream";
+  if (!/^video\/[a-z0-9][a-z0-9+.-]*$/.test(mime) &&
+      !(genericMime && /\.(mp4|mov|webm|avi|mpeg|mpg|mkv|m4v)$/i.test(file.filename))) {
+    throw new Error("The uploaded file must be a video");
+  }
+  return file;
+}
+
 function extractMediaUrl(item, nestedKey) {
   if (typeof item === "string") return item.trim();
   if (!isObject(item)) return "";
@@ -792,6 +809,17 @@ function countRefMedia(rawBody) {
 }
 
 function computeUsageFacts(rawBody, modelValue) {
+  if ((modelValue || rawBody?.model) === VIDEO_UPSCALE_MODEL) {
+    return {
+      billing: VIDEO_UPSCALE_BILLING,
+      count: 1,
+      seconds: 1,
+      input_images: 0,
+      input_videos: 1,
+      input_video_seconds: 0,
+      input_audios: 0,
+    };
+  }
   rawBody = sanitizeAndNormalizeRequest(rawBody, modelValue);
   const spec = modelSpec(rawBody.model);
   const media = countRefMedia(rawBody);
@@ -935,21 +963,35 @@ function inferAction(payload) {
 }
 
 export function buildSubmitRequest(ctx) {
-  const body = sanitizeAndNormalizeRequest(ctx.requestBody || {}, ctx.upstreamModel || ctx.model);
-  const headers = {
-    ...authHeaders(ctx),
-    "Content-Type": "application/json",
-  };
+  const model = ctx.upstreamModel || ctx.model || ctx.requestBody?.model;
+  const upscale = model === VIDEO_UPSCALE_MODEL;
+  const body = upscale ? null : sanitizeAndNormalizeRequest(ctx.requestBody || {}, model);
+  const headers = authHeaders(ctx);
   if (ctx && typeof ctx.publicTaskId === "string" && /^[A-Za-z0-9_-]{1,150}$/.test(ctx.publicTaskId)) {
     headers["Idempotency-Key"] = "klong-partner-" + ctx.publicTaskId;
   }
-  return {
+  const request = {
     url: endpoint(ctx, "/v1/videos"),
     method: "POST",
     noRetry: true,
     headers,
-    body,
   };
+  if (upscale) {
+    const file = upscaleVideoFile(ctx.files);
+    const idempotencyKey = headers["Idempotency-Key"];
+    if (!idempotencyKey) throw new Error("Video upscaling requires a stable task id");
+    return {
+      ...request,
+      bodyType: "multipart",
+      parts: [
+        {name: "model", value: model},
+        {name: "video", fileRef: file.ref},
+        {name: "idempotency_key", value: idempotencyKey},
+      ],
+    };
+  }
+  headers["Content-Type"] = "application/json";
+  return {...request, body};
 }
 
 export function parseSubmitResponse(ctx, response) {
@@ -999,6 +1041,10 @@ export function parseTaskResult(ctx, value, response) {
     taskData: body,
     state: ctx.state,
   };
+  if (status === "SUCCESS" && saved?.billing === VIDEO_UPSCALE_BILLING) {
+    // The host does not pass the selected model to the video renderer.
+    result.taskData = {...body, model: VIDEO_UPSCALE_MODEL};
+  }
   const pct = progressPercent(body, status);
   if (pct !== undefined) result.progress = pct;
   if (status === "FAILURE") result.reason = failureMessage(body);
@@ -1020,6 +1066,19 @@ export function extractUsage(ctx) {
   return out;
 }
 
+function measuredUpscaleDuration(body) {
+  const usage = isObject(body?.usage) && String(body.usage.state).toLowerCase() !== "provisional" ? body.usage : {};
+  let exceedsLimit = false;
+  for (const duration of [body?.duration_seconds, usage.duration_seconds]) {
+    const seconds = typeof duration === "string" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(duration.trim())
+      ? Number(duration) : duration;
+    if (!Number.isFinite(seconds) || seconds <= 0) continue;
+    if (seconds <= MAX_SECONDS) return {seconds, exceedsLimit: false};
+    exceedsLimit = true;
+  }
+  return {exceedsLimit};
+}
+
 export function extractUsageOnComplete(task, result, data) {
   if (!result || result.status !== "SUCCESS") return {};
   const saved = isObject(task) && isObject(task.state) && isObject(task.state.klong_partner)
@@ -1027,6 +1086,13 @@ export function extractUsageOnComplete(task, result, data) {
     : null;
 
   const body = unwrapBody(data || (task && task.data));
+  if (saved?.billing === VIDEO_UPSCALE_BILLING) {
+    const {seconds, exceedsLimit} = measuredUpscaleDuration(body);
+    // Use a fixed invalid sentinel so the host logs the rejected fact and keeps
+    // the frozen reservation without using the out-of-range upstream number.
+    if (exceedsLimit) return {seconds: MAX_SECONDS + 1};
+    return {seconds: seconds === undefined ? saved.seconds ?? 1 : Math.max(1, Math.round(seconds))};
+  }
   const usage = isObject(body) && isObject(body.usage) && String(body.usage.state).toLowerCase() !== "provisional"
     ? body.usage : {};
   const rawSeconds = usage.seconds ?? body?.seconds;
@@ -1091,6 +1157,20 @@ export const protocols = {
       if (ctx.operation !== "create" || ctx.stream) {
         throw new Error("Only asynchronous video creation is supported");
       }
+      if ((ctx.upstreamModel || ctx.model) === VIDEO_UPSCALE_MODEL) {
+        const body = ctx.body;
+        if (body?.kind !== "multipart" || !isObject(body.fields)) {
+          throw new Error("Video upscaling requires an uploaded video file in multipart/form-data");
+        }
+        upscaleVideoFile(body.files);
+        for (const field of Object.keys(body.fields)) {
+          const key = field.replace(/\[\]$/, "");
+          if (VIDEO_UPSCALE_FILE_FIELDS.has(key) || ["video_url", "videos", "reference_videos", "referenceVideos"].includes(key)) {
+            throw new Error("Video upscaling accepts one uploaded video and no video text fields");
+          }
+        }
+        return {kind: "submit", model: ctx.model, action: "reference_to_video", requestBody: {model: VIDEO_UPSCALE_MODEL}};
+      }
       const decoded = decodeBody(ctx.body);
       const normalized = sanitizeAndNormalizeRequest(decoded, ctx.upstreamModel || ctx.model);
       return {
@@ -1121,6 +1201,10 @@ export const protocols = {
       }
       if (data.seconds !== undefined) result.seconds = String(data.seconds);
       if (task.status === "SUCCESS") {
+        if (data.model === VIDEO_UPSCALE_MODEL) {
+          const {seconds} = measuredUpscaleDuration(data);
+          if (seconds !== undefined) result.duration_seconds = seconds;
+        }
         const origin = ctx && typeof ctx.serverAddress === "string" && /^https?:\/\//i.test(ctx.serverAddress.trim())
           ? ctx.serverAddress.trim().replace(/\/+$/, "")
           : "";

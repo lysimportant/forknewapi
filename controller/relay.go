@@ -611,6 +611,9 @@ func executeTaskSubmissionWith(
 	relayInfo *relaycommon.RelayInfo,
 	submit taskSubmitAttempt,
 ) (*taskSubmissionOutcome, *taskdto.TaskError) {
+	// Keep the command's video file locked until the success or failure
+	// transition below has finished persisting its final submission state.
+	defer service.ReleaseVideoSubmissionFile(c)
 	policy := service.RequestPolicy(c)
 	diagnostics := newTaskPluginSubmitDiagnostics(c)
 	diagnostics.start(relayInfo)
@@ -628,8 +631,8 @@ func executeTaskSubmissionWith(
 				return
 			}
 			if pending, ok := pendingSubmissionFromContext(c); ok {
-				if isDefinitiveSubmissionRejection(taskErr) && markPendingSubmissionRejected(pending, taskErr, stage) {
-					// A provider 4xx is proof that no paid task was accepted. Settle
+				if isDefinitiveTaskSubmissionRejection(pending, taskErr) && markPendingSubmissionRejected(pending, taskErr, stage) {
+					// A definitive provider rejection means no paid task was accepted. Settle
 					// to zero through the original billing session so the refund is
 					// idempotent and the Canvas receipt can be finalized as refunded.
 					if relayInfo.Billing != nil {
@@ -1216,6 +1219,19 @@ func isDefinitiveSubmissionRejection(taskErr *taskdto.TaskError) bool {
 		taskErr.StatusCode < http.StatusInternalServerError &&
 		taskErr.StatusCode != http.StatusRequestTimeout &&
 		taskErr.StatusCode != http.StatusTooManyRequests
+}
+
+func isDefinitiveTaskSubmissionRejection(task *model.Task, taskErr *taskdto.TaskError) bool {
+	if !isDefinitiveSubmissionRejection(taskErr) {
+		return false
+	}
+	if taskErr.StatusCode == http.StatusConflict && task != nil && task.PrivateData.Submission != nil &&
+		task.PrivateData.Submission.PluginKey == "klong-video-partner" && task.Properties.UpstreamModelName == "视频超分" {
+		// An idempotency conflict can indicate that the upload was accepted
+		// earlier. Keep the reservation until its provider outcome is known.
+		return false
+	}
+	return true
 }
 
 func markPendingSubmissionRejected(task *model.Task, taskErr *taskdto.TaskError, stage string) bool {

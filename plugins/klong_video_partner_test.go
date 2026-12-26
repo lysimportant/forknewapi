@@ -1,17 +1,25 @@
 package plugins_test
 
 import (
+	"bytes"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/controller"
+	"github.com/QuantumNous/new-api/middleware"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/plugins"
+	adaptors "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -292,8 +300,6 @@ func TestKlongPartnerV112NewModelsAndFields(t *testing.T) {
 		wantRes        string
 		wantSec        float64
 		wantImages     float64
-		wantVideos     float64
-		wantOmitRes    bool
 		wantBodyField  string
 		wantFieldValue any
 	}{
@@ -338,14 +344,6 @@ func TestKlongPartnerV112NewModelsAndFields(t *testing.T) {
 			},
 			wantRes: "360P", wantSec: 5, wantBodyField: "resolution", wantFieldValue: "360p",
 		},
-		{
-			name:  "video upscale with input_video",
-			model: "视频超分",
-			body: map[string]any{
-				"model": "视频超分", "prompt": "upscale", "seconds": 12, "input_video": "https://cdn.example/in.mp4",
-			},
-			wantOmitRes: true, wantSec: 12, wantVideos: 1, wantBodyField: "input_video", wantFieldValue: "https://cdn.example/in.mp4",
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			submit := klongCallObject(t, plugin, "buildSubmitRequest", map[string]any{
@@ -363,29 +361,258 @@ func TestKlongPartnerV112NewModelsAndFields(t *testing.T) {
 				"requestBody":   tc.body,
 			})
 			assert.Equal(t, tc.wantSec, usage["seconds"])
-			assert.Equal(t, tc.wantVideos, usage["input_videos"])
-			if tc.wantOmitRes {
-				assert.NotContains(t, usage, "resolution")
-			} else {
-				assert.Equal(t, tc.wantRes, usage["resolution"])
-			}
+			assert.Equal(t, float64(0), usage["input_videos"])
+			assert.Equal(t, tc.wantRes, usage["resolution"])
 		})
 	}
+}
 
-	// Verify 200 MiB multipart video upload limit for upscale.
-	decodedVal, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
-		"operation":     "create",
-		"model":         "视频超分",
-		"upstreamModel": "视频超分",
-		"body": map[string]any{
-			"kind":   "multipart",
-			"fields": map[string]any{"model": []string{"视频超分"}, "prompt": []string{"upscale"}, "seconds": []string{"10"}},
-			"files": []any{map[string]any{
-				"field": "input_video", "ref": "opaque-video-1", "filename": "clip.mp4", "mimeType": "video/mp4", "size": 150 * 1024 * 1024,
-			}},
-		},
-	})
+func TestKlongVideoUpscaleMultipart(t *testing.T) {
+	const upstreamModel = "视频超分"
+	const publicTaskID = "task_upscale"
+	const baseURL = "https://klong.invalid/v1"
+	videoBytes := []byte("\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom\xff")
+	registry := jsplugin.NewRegistry()
+	source, err := plugins.Source("klong-video-partner")
 	require.NoError(t, err)
-	decoded := klongObject(t, decodedVal)
-	assert.Equal(t, "reference_to_video", decoded["action"])
+	plugin, err := registry.RegisterFactory(source, jsplugin.Options{})
+	require.NoError(t, err)
+	generation := registry.Generation()
+	binding, ok := generation.LookupPluginEndpoint(http.MethodPost, "/v1/videos", plugin.Meta.Key)
+	require.True(t, ok)
+
+	for _, tc := range []struct{ field, model, mapped string }{
+		{"video", upstreamModel, ""},
+		{"file", upstreamModel, ""},
+		{"input_reference", "Upscale-Alias", upstreamModel},
+		{"input_video", upstreamModel, ""},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			var input bytes.Buffer
+			writer := multipart.NewWriter(&input)
+			require.NoError(t, writer.WriteField("model", tc.model))
+			if tc.field == "input_video" {
+				for name, value := range map[string]string{
+					"prompt": "ignored prompt", "seconds": "9000", "resolution": "4K", "ratio": "16:9", "n": "2", "enhance": "true",
+					"idempotency_key": "untrusted-form-key",
+				} {
+					require.NoError(t, writer.WriteField(name, value))
+				}
+			}
+			mimeType := "video/mp4"
+			if tc.field == "file" {
+				mimeType = "application/octet-stream"
+			}
+			partHeaders := textproto.MIMEHeader{
+				"Content-Disposition": {mime.FormatMediaType("form-data", map[string]string{"name": tc.field, "filename": "clip.mp4"})},
+				"Content-Type":        {mimeType},
+			}
+			part, err := writer.CreatePart(partHeaders)
+			require.NoError(t, err)
+			_, err = part.Write(videoBytes)
+			require.NoError(t, err)
+			require.NoError(t, writer.Close())
+
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", bytes.NewReader(input.Bytes()))
+			c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+			c.Request.Header.Set("Idempotency-Key", "untrusted-header-key")
+			t.Cleanup(func() { common.CleanupBodyStorage(c) })
+			c.Set(jsplugin.ContextKeyPinnedEndpoint, jsplugin.PinnedEndpoint{
+				Generation: generation, Plugin: plugin, Protocol: binding.Protocol, Operation: binding.Operation,
+				Model: tc.model, MappedModel: tc.mapped, ChannelScoped: true,
+			})
+			middleware.PrepareTaskPluginEndpoint()(c)
+			require.False(t, c.IsAborted(), recorder.Body.String())
+			assert.Equal(t, "reference_to_video", c.GetString("task_action"))
+
+			adaptor := adaptors.New(plugin)
+			info := &relaycommon.RelayInfo{
+				OriginModelName: tc.model,
+				ChannelMeta: &relaycommon.ChannelMeta{ChannelBaseUrl: baseURL, UpstreamModelName: upstreamModel,
+					ChannelType: constant.ChannelTypeTaskPlugin, ApiKey: "fixture-only"},
+				TaskRelayInfo: &relaycommon.TaskRelayInfo{PublicTaskID: publicTaskID},
+			}
+			adaptor.Init(info)
+			require.Nil(t, adaptor.ValidateRequestAndSetAction(c, info))
+			facts, err := adaptor.ExtractUsageFactsValidated(c, info)
+			require.NoError(t, err)
+			assert.Equal(t, float64(1), facts["seconds"])
+			assert.Equal(t, float64(1), facts["input_videos"])
+			assert.Equal(t, float64(0), facts["input_video_seconds"])
+			assert.NotContains(t, facts, "resolution")
+
+			body, err := adaptor.BuildRequestBody(c, info)
+			require.NoError(t, err)
+			snapshot, err := adaptor.SubmissionSnapshot()
+			require.NoError(t, err)
+			assert.Equal(t, http.MethodPost, snapshot.Method)
+			assert.Equal(t, baseURL+"/videos", snapshot.URL)
+			assert.True(t, snapshot.NoRetry)
+			request := httptest.NewRequest(snapshot.Method, snapshot.URL, body)
+			require.NoError(t, adaptor.BuildRequestHeader(c, request, info))
+			assert.Equal(t, "klong-partner-"+publicTaskID, request.Header.Get("Idempotency-Key"))
+			assert.Equal(t, "Bearer fixture-only", request.Header.Get("Authorization"))
+			assert.NotEqual(t, writer.FormDataContentType(), request.Header.Get("Content-Type"))
+			require.NoError(t, request.ParseMultipartForm(1024))
+			t.Cleanup(func() { require.NoError(t, request.MultipartForm.RemoveAll()) })
+			assert.Equal(t, map[string][]string{
+				"model":           {upstreamModel},
+				"idempotency_key": {"klong-partner-" + publicTaskID},
+			}, request.MultipartForm.Value)
+			require.Len(t, request.MultipartForm.File, 1)
+			require.Len(t, request.MultipartForm.File["video"], 1)
+			header := request.MultipartForm.File["video"][0]
+			assert.Equal(t, "clip.mp4", header.Filename)
+			assert.Equal(t, mimeType, header.Header.Get("Content-Type"))
+			video, err := header.Open()
+			require.NoError(t, err)
+			content, err := io.ReadAll(video)
+			require.NoError(t, video.Close())
+			require.NoError(t, err)
+			assert.Equal(t, videoBytes, content)
+		})
+	}
+}
+
+func TestKlongVideoUpscaleUploadValidation(t *testing.T) {
+	plugin := loadKlongPartnerPlugin(t)
+	upload := func(field, mimeType string, size int) map[string]any {
+		return map[string]any{"field": field, "ref": "request_file:" + field, "filename": "clip.mp4", "mimeType": mimeType, "size": size}
+	}
+	valid := upload("video", "video/mp4", 32)
+	for _, tc := range []struct {
+		name  string
+		body  map[string]any
+		error string
+	}{
+		{"JSON URL", map[string]any{"kind": "json", "value": map[string]any{"input_video": "https://cdn.example/in.mp4"}}, "multipart/form-data"},
+		{"JSON file reference", map[string]any{"kind": "json", "value": map[string]any{"video": map[string]any{"__fileRef": "request_file:video"}}}, "multipart/form-data"},
+		{"multipart URL", map[string]any{"kind": "multipart", "fields": map[string][]string{"video": {"https://cdn.example/in.mp4"}}}, "exactly one"},
+		{"multiple uploads", map[string]any{"kind": "multipart", "fields": map[string][]string{}, "files": []any{valid, upload("file", "video/mp4", 32)}}, "exactly one"},
+		{"upload and URL", map[string]any{"kind": "multipart", "fields": map[string][]string{"input_video": {"https://cdn.example/in.mp4"}}, "files": []any{valid}}, "no video text fields"},
+		{"unsupported field", map[string]any{"kind": "multipart", "fields": map[string][]string{}, "files": []any{upload("image", "video/mp4", 32)}}, "using video"},
+		{"non-video MIME", map[string]any{"kind": "multipart", "fields": map[string][]string{}, "files": []any{upload("file", "text/plain", 32)}}, "must be a video"},
+		{"empty upload", map[string]any{"kind": "multipart", "fields": map[string][]string{}, "files": []any{upload("video", "video/mp4", 0)}}, "non-empty"},
+		{"at plugin upload limit", map[string]any{"kind": "multipart", "fields": map[string][]string{}, "files": []any{upload("video", "video/mp4", 200<<20)}}, ""},
+		{"oversized upload", map[string]any{"kind": "multipart", "fields": map[string][]string{}, "files": []any{upload("video", "video/mp4", (200<<20)+1)}}, "at most 200 MiB"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
+				"operation": "create", "model": "视频超分", "body": tc.body,
+			})
+			if tc.error == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.error)
+		})
+	}
+}
+
+func TestKlongVideoUpscaleSettlesMeasuredSeconds(t *testing.T) {
+	plugin := loadKlongPartnerPlugin(t)
+	ctx := map[string]any{"model": "Upscale-Alias", "upstreamModel": "视频超分", "requestBody": map[string]any{"seconds": 55}}
+	submit := klongCallObject(t, plugin, "parseSubmitResponse", ctx, map[string]any{"statusCode": 202, "body": map[string]any{"id": "upstream_job"}})
+	task := map[string]any{"state": submit["state"]}
+	for _, tc := range []struct {
+		name string
+		data map[string]any
+		want float64
+	}{
+		{"round down", map[string]any{"duration_seconds": 4.49, "seconds": 20}, 4},
+		{"round half up", map[string]any{"duration_seconds": 4.5, "usage": map[string]any{"seconds": 20}}, 5},
+		{"minimum billable second", map[string]any{"duration_seconds": 0.25}, 1},
+		{"numeric string", map[string]any{"duration_seconds": "19.7"}, 20},
+		{"within host bound", map[string]any{"duration_seconds": 3600}, 3600},
+		{"over host bound is rejected by host", map[string]any{"duration_seconds": 3600.1}, 3601},
+		{"over host bound yields to valid usage", map[string]any{"duration_seconds": 3600.1, "usage": map[string]any{"duration_seconds": 7.2}}, 7},
+		{"provisional usage does not replace over-limit duration", map[string]any{"duration_seconds": 3600.1, "usage": map[string]any{"state": "provisional", "duration_seconds": 7.2}}, 3601},
+		{"absurd upstream number uses fixed rejected fact", map[string]any{"usage": map[string]any{"duration_seconds": 1e100}}, 3601},
+		{"non-positive", map[string]any{"duration_seconds": -2}, 1},
+		{"boolean", map[string]any{"duration_seconds": true}, 1},
+		{"invalid", map[string]any{"duration_seconds": "NaN"}, 1},
+		{"hexadecimal is not a duration", map[string]any{"duration_seconds": "0x100"}, 1},
+		{"invalid but not final", map[string]any{"usage": map[string]any{"state": "provisional", "duration_seconds": 55}}, 1},
+		{"valid duration in usage", map[string]any{"duration_seconds": "invalid", "usage": map[string]any{"duration_seconds": 2.5}}, 3},
+		{"wrapped measured result", map[string]any{"data": map[string]any{"id": "upstream_job", "usage": map[string]any{"duration_seconds": 65.8}}}, 66},
+		{"missing duration", map[string]any{"id": "upstream_job"}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := klongCallObject(t, plugin, "extractUsageOnComplete", task, map[string]any{"status": "SUCCESS"}, tc.data)
+			assert.Equal(t, map[string]any{"seconds": tc.want}, result)
+		})
+	}
+	assert.Empty(t, klongCallObject(t, plugin, "extractUsageOnComplete", task, map[string]any{"status": "FAILURE"}, map[string]any{"duration_seconds": 9}))
+}
+
+func TestKlongVideoUpscaleHostRejectsOutOfRangeCompletionFacts(t *testing.T) {
+	plugin := loadKlongPartnerPlugin(t)
+	adaptor := adaptors.New(plugin)
+	adaptor.Init(&relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{ChannelBaseUrl: "https://klong.invalid/v1"},
+	})
+	task := &model.Task{
+		TaskID:     "public_upscale",
+		Properties: model.Properties{OriginModelName: "Upscale-Alias", UpstreamModelName: "视频超分"},
+		PrivateData: model.TaskPrivateData{
+			UpstreamTaskID: "upstream_job",
+			PluginState:    []byte(`{"klong_partner":{"usage":{"billing":"per_second_only","seconds":1}}}`),
+		},
+	}
+	response := &http.Response{StatusCode: http.StatusOK}
+	aboveLimit := []byte(`{"id":"upstream_job","status":"completed","duration_seconds":3600.1}`)
+	completed, err := adaptor.ParseTaskResult(task, response, aboveLimit)
+	require.NoError(t, err)
+	assert.Equal(t, string(model.TaskStatusSuccess), completed.Status)
+	assert.Empty(t, completed.UsageFacts, "host must retain frozen usage after rejecting the completion fact")
+
+	validAlternative := []byte(`{"id":"upstream_job","status":"completed","duration_seconds":3600.1,"usage":{"duration_seconds":7.2}}`)
+	completed, err = adaptor.ParseTaskResult(task, response, validAlternative)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"seconds": float64(7)}, completed.UsageFacts)
+}
+
+func TestKlongVideoUpscaleRendersMeasuredSeconds(t *testing.T) {
+	const jobID = "upstream_job"
+	plugin := loadKlongPartnerPlugin(t)
+	for _, tc := range []struct {
+		name, model        string
+		duration, expected any
+	}{
+		{name: "unrounded upstream duration", model: "视频超分", duration: 4.75, expected: 4.75},
+		{name: "missing duration", model: "视频超分"},
+		{name: "invalid duration", model: "视频超分", duration: 3600.5},
+		{name: "ordinary model", model: "Future-MiX", duration: 4.75},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := map[string]any{"model": "Alias", "upstreamModel": tc.model, "requestBody": map[string]any{}}
+			submit := klongCallObject(t, plugin, "parseSubmitResponse", ctx, map[string]any{"body": map[string]any{"id": jobID}})
+			data := map[string]any{"id": jobID, "status": "completed"}
+			if tc.duration != nil {
+				data["duration_seconds"] = tc.duration
+			}
+			result := klongCallObject(t, plugin, "parseTaskResult", map[string]any{"taskId": jobID, "state": submit["state"]}, data)
+			assert.Equal(t, "SUCCESS", result["status"])
+			encoded, err := common.Marshal(result["taskData"])
+			require.NoError(t, err)
+			response, err := adaptors.New(plugin).ConvertToOpenAIVideo(&model.Task{
+				TaskID: "task_public", Status: model.TaskStatusSuccess, Data: encoded,
+				Properties: model.Properties{OriginModelName: "Alias", UpstreamModelName: tc.model},
+			})
+			require.NoError(t, err)
+			var rendered map[string]any
+			require.NoError(t, common.Unmarshal(response, &rendered))
+			assert.Equal(t, "Alias", rendered["model"])
+			assert.Equal(t, "/v1/videos/task_public/content", rendered["video_url"])
+			if tc.expected == nil {
+				assert.NotContains(t, rendered, "duration_seconds")
+				return
+			}
+			assert.Equal(t, tc.expected, rendered["duration_seconds"])
+			settled := klongCallObject(t, plugin, "extractUsageOnComplete", map[string]any{"state": submit["state"]}, result, rendered)
+			assert.Equal(t, float64(5), settled["seconds"])
+		})
+	}
 }

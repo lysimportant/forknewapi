@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +38,28 @@ func IsRequestBodyTooLargeError(err error) bool {
 	var mbe *http.MaxBytesError
 	return errors.As(err, &mbe)
 }
+
+// IsVideoMultipartUpload reports whether the request uses the video upload endpoint.
+func IsVideoMultipartUpload(r *http.Request) bool {
+	if r.Method != http.MethodPost || r.URL.Path != "/v1/videos" {
+		return false
+	}
+	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && mediaType == gin.MIMEMultipartPOSTForm && params["boundary"] != ""
+}
+
+// RequestBodyLimitMB returns the request body limit after decompression.
+func RequestBodyLimitMB(r *http.Request, fallback int) int {
+	if !constant.MaxRequestBodyMBExplicit && IsVideoMultipartUpload(r) {
+		return constant.DefaultVideoMultipartBodyMB
+	}
+	if constant.MaxRequestBodyMB > 0 {
+		return constant.MaxRequestBodyMB
+	}
+	return fallback
+}
+
+func TaskVideoSpoolDir() string { return strings.TrimSpace(os.Getenv("TASK_VIDEO_SPOOL_DIR")) }
 
 func GetRequestBody(c *gin.Context) (io.Seeker, error) {
 	// 首先检查是否有 BodyStorage 缓存
@@ -68,16 +91,18 @@ func GetRequestBody(c *gin.Context) (io.Seeker, error) {
 		return nil, readErr.(error)
 	}
 
-	maxMB := constant.MaxRequestBodyMB
-	if maxMB <= 0 {
-		maxMB = 128 // 默认 128MB
-	}
+	maxMB := RequestBodyLimitMB(c.Request, 128)
 	maxBytes := int64(maxMB) << 20
 
 	contentLength := c.Request.ContentLength
 
-	// 使用新的存储系统
-	storage, err := CreateBodyStorageFromReader(c.Request.Body, contentLength, maxBytes)
+	var storage BodyStorage
+	var err error
+	if dir := TaskVideoSpoolDir(); dir != "" && IsVideoMultipartUpload(c.Request) {
+		storage, err = createVideoUploadBodyStorage(c.Request.Body, maxBytes, dir)
+	} else {
+		storage, err = CreateBodyStorageFromReader(c.Request.Body, contentLength, maxBytes)
+	}
 	_ = c.Request.Body.Close()
 
 	if err != nil {

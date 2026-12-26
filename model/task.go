@@ -563,29 +563,78 @@ func (Task *Task) InsertWithContext(ctx context.Context, omitColumns ...string) 
 	return tx.Create(Task).Error
 }
 
-// GetPendingSubmissionTasks returns task rows written before an upstream
-// submission. Filtering the JSON state in Go keeps this portable across the
-// SQLite, MySQL and PostgreSQL deployments supported by New API.
+// GetPendingSubmissionTasks returns the oldest recoverable submission records.
+// Apply the result limit after checking the submission state, and read the
+// complete task only for a candidate selected for recovery.
 func GetPendingSubmissionTasks(limit int) ([]*Task, error) {
+	const pageSize = 100
 	if limit <= 0 {
-		limit = 100
+		limit = pageSize
 	}
-	var tasks []*Task
-	err := DB.Where("status NOT IN ?", []TaskStatus{TaskStatusFailure, TaskStatusSuccess}).
-		Order("id").Limit(limit).Find(&tasks).Error
-	if err != nil {
+	active := DB.Where("status NOT IN ?", []TaskStatus{TaskStatusFailure, TaskStatusSuccess}).Session(&gorm.Session{})
+	var newest []int64
+	if err := active.Model(&Task{}).Order("id DESC").Limit(1).Pluck("id", &newest).Error; err != nil {
 		return nil, err
 	}
-	filtered := make([]*Task, 0, len(tasks))
-	for _, task := range tasks {
-		if task != nil && task.PrivateData.Submission != nil &&
-			(task.PrivateData.Submission.Status == TaskSubmissionPending ||
-				task.PrivateData.Submission.Status == TaskSubmissionRecovering &&
-					task.PrivateData.Submission.UpdatedAt < time.Now().Add(-5*time.Minute).UnixMilli()) {
-			filtered = append(filtered, task)
+	tasks := make([]*Task, 0, min(limit, pageSize))
+	if len(newest) == 0 {
+		return tasks, nil
+	}
+	staleBefore := time.Now().Add(-5 * time.Minute).UnixMilli()
+	var lastID int64
+	for lastID < newest[0] && len(tasks) < limit {
+		var candidates []struct {
+			ID          int64
+			PrivateData []byte `gorm:"column:private_data"`
+		}
+		if err := active.Model(&Task{}).Select("id", "private_data").Where("id > ? AND id <= ?", lastID, newest[0]).
+			Order("id").Limit(pageSize).Find(&candidates).Error; err != nil {
+			return nil, err
+		}
+		if len(candidates) == 0 {
+			break
+		}
+		ids := make([]int64, 0, min(len(candidates), limit-len(tasks)))
+		for _, candidate := range candidates {
+			lastID = candidate.ID
+			if len(candidate.PrivateData) == 0 {
+				continue
+			}
+			var state struct {
+				Submission *struct {
+					Status    string `json:"status"`
+					UpdatedAt int64  `json:"updated_at"`
+				} `json:"submission"`
+			}
+			if err := common.Unmarshal(candidate.PrivateData, &state); err != nil {
+				return nil, err
+			}
+			if state.Submission == nil || !isRecoverableSubmission(state.Submission.Status, state.Submission.UpdatedAt, staleBefore) {
+				continue
+			}
+			ids = append(ids, candidate.ID)
+			if len(tasks)+len(ids) == limit {
+				break
+			}
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		var selected []*Task
+		if err := active.Where("id IN ?", ids).Order("id").Find(&selected).Error; err != nil {
+			return nil, err
+		}
+		for _, task := range selected {
+			if submission := task.PrivateData.Submission; submission != nil && isRecoverableSubmission(submission.Status, submission.UpdatedAt, staleBefore) {
+				tasks = append(tasks, task)
+			}
 		}
 	}
-	return filtered, nil
+	return tasks, nil
+}
+
+func isRecoverableSubmission(status string, updatedAt, staleBefore int64) bool {
+	return status == TaskSubmissionPending || status == TaskSubmissionRecovering && updatedAt < staleBefore
 }
 
 type taskSnapshot struct {

@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	taskjsplugin "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/requestplugin"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -1201,10 +1203,7 @@ func buildTaskPluginRouteRequest(c *gin.Context) (pluginruntime.RouteRequestCont
 		partCount := 0
 		fileCount := 0
 		fieldCount := 0
-		fileLimitMB := constant.MaxFileDownloadMB
-		if fileLimitMB <= 0 {
-			fileLimitMB = 64
-		}
+		videoUpload := common.IsVideoMultipartUpload(c.Request)
 		for {
 			part, nextErr := reader.NextPart()
 			if nextErr == io.EOF {
@@ -1258,6 +1257,7 @@ func buildTaskPluginRouteRequest(c *gin.Context) (pluginruntime.RouteRequestCont
 				part.Close()
 				return requestContext, fmt.Errorf("invalid multipart filename")
 			}
+			fileLimitMB := taskPluginMultipartFileLimitMB(videoUpload, name, filename, partMediaType)
 			written, copyErr := io.Copy(io.Discard, io.LimitReader(part, (int64(fileLimitMB)<<20)+1))
 			part.Close()
 			if copyErr != nil {
@@ -1310,6 +1310,7 @@ func buildTaskPluginRouteRequest(c *gin.Context) (pluginruntime.RouteRequestCont
 				if strings.HasPrefix(strings.ToLower(partMediaType), "multipart/") {
 					return requestContext, fmt.Errorf("nested multipart is not supported")
 				}
+				fileLimitMB := taskPluginMultipartFileLimitMB(videoUpload, field, header.Filename, partMediaType)
 				if header.Size < 0 || header.Size > int64(fileLimitMB)<<20 {
 					return requestContext, fmt.Errorf("multipart file exceeds %d MB", fileLimitMB)
 				}
@@ -1323,6 +1324,76 @@ func buildTaskPluginRouteRequest(c *gin.Context) (pluginruntime.RouteRequestCont
 		return requestContext, fmt.Errorf("%w %q", errTaskPluginUnsupportedMediaType, mediaType)
 	}
 	return requestContext, nil
+}
+
+func taskPluginMultipartFileLimitMB(videoUpload bool, field, filename, mediaType string) int {
+	if videoUpload && !constant.MaxFileDownloadMBExplicit {
+		switch strings.TrimSuffix(field, "[]") {
+		case "video", "file", "input_reference", "input_video":
+			if strings.HasPrefix(mediaType, "video/") {
+				return constant.DefaultVideoMultipartFileMB
+			}
+			if mediaType == "" || mediaType == "application/octet-stream" {
+				switch strings.ToLower(filepath.Ext(filename)) {
+				case ".mp4", ".mov", ".webm", ".avi", ".mpeg", ".mpg", ".mkv", ".m4v":
+					return constant.DefaultVideoMultipartFileMB
+				}
+			}
+		}
+	}
+	if constant.MaxFileDownloadMB > 0 {
+		return constant.MaxFileDownloadMB
+	}
+	return 64
+}
+
+// ValidateKlongUpscaleDuration checks the upload only after the final plugin
+// and mapped model have been selected for the current submission attempt.
+func ValidateKlongUpscaleDuration(c *gin.Context, pluginKey, upstreamModel string) error {
+	if pluginKey != "klong-video-partner" || upstreamModel != "视频超分" {
+		return nil
+	}
+	mediaType, params, _ := mime.ParseMediaType(c.Request.Header.Get("Content-Type"))
+	if mediaType != "multipart/form-data" {
+		return nil // The plugin's decoder owns the expected request shape.
+	}
+	storage, err := common.GetBodyStorage(c)
+	if err != nil {
+		return errors.New("cannot read the uploaded video")
+	}
+	body, err := storage.NewReader()
+	if err != nil {
+		return errors.New("cannot read the uploaded video")
+	}
+	defer body.Close()
+	reader := multipart.NewReader(body, params["boundary"])
+	for partIndex := 0; ; partIndex++ {
+		part, err := reader.NextPart()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return errors.New("cannot read the uploaded video")
+		}
+		if partIndex == maxTaskPluginMultipartParts {
+			return fmt.Errorf("multipart body exceeds %d parts", maxTaskPluginMultipartParts)
+		}
+		if part.FileName() == "" {
+			continue // NextPart skips text fields without buffering them.
+		}
+		switch strings.TrimSuffix(part.FormName(), "[]") {
+		case "video", "file", "input_reference", "input_video":
+			maxFileBytes := int64(constant.DefaultVideoMultipartFileMB) << 20
+			tooLong, err := videoUploadPartExceedsDuration(part, maxFileBytes, relaycommon.MaxTaskDurationSeconds)
+			if err != nil {
+				return errors.New("cannot read the uploaded video within the file size limit")
+			}
+			if tooLong {
+				return fmt.Errorf("uploaded video exceeds the %d-second duration limit", relaycommon.MaxTaskDurationSeconds)
+			}
+			return nil // The plugin accepts exactly one file.
+		}
+	}
 }
 
 func validateTaskPluginFields(fields url.Values) error {

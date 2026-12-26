@@ -2,10 +2,13 @@ package common
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -188,6 +191,34 @@ func newDiskStorageFromReader(reader io.Reader, maxBytes int64, cachePath string
 	if err != nil {
 		return nil, err
 	}
+	return writeDiskBodyStorage(reader, maxBytes, filePath, file)
+}
+
+func createVideoUploadBodyStorage(reader io.Reader, maxBytes int64, dir string) (BodyStorage, error) {
+	inputDir := filepath.Join(dir, "newapi-video-input-v1")
+	if err := os.MkdirAll(inputDir, 0700); err != nil {
+		return nil, errors.New("video upload storage is unavailable")
+	}
+	info, err := os.Lstat(inputDir)
+	if err != nil || !info.IsDir() || runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
+		return nil, errors.New("video upload storage is unavailable")
+	}
+	file, err := os.CreateTemp(inputDir, "input-*.multipart")
+	if err != nil {
+		return nil, errors.New("video upload storage is unavailable")
+	}
+	storage, err := writeDiskBodyStorage(reader, maxBytes, file.Name(), file)
+	if err != nil {
+		if IsRequestBodyTooLargeError(err) {
+			return nil, err
+		}
+		return nil, errors.New("failed to store video upload")
+	}
+	IncrementDiskCacheHits()
+	return storage, nil
+}
+
+func writeDiskBodyStorage(reader io.Reader, maxBytes int64, filePath string, file *os.File) (*diskStorage, error) {
 
 	// 从 reader 读取并写入文件
 	written, err := io.Copy(file, io.LimitReader(reader, maxBytes+1))

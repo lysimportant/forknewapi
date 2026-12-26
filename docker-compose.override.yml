@@ -2,6 +2,8 @@ services:
   new-api:
     environment:
       LOG_IMAGE_PREVIEW_DIR: /data/log-image-previews
+      TASK_VIDEO_SPOOL_DIR: ${TASK_VIDEO_SPOOL_DIR-/data/video-spool}
+      TASK_PLUGIN_PROTOCOL_TIMEOUT_SECONDS: ${TASK_PLUGIN_PROTOCOL_TIMEOUT_SECONDS:-1800}
     networks:
       new-api-network: {}
       canvas-newapi-link:

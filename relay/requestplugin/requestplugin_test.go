@@ -30,6 +30,7 @@ import (
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/request_plugin_setting"
 
@@ -1998,6 +1999,31 @@ func TestTaskSubmissionStages(t *testing.T) {
 	_, steps, _, apiErr = SubmitIngress(c, types.RelayFormatMjProxy, "mj_upscale")
 	require.NotNil(t, apiErr)
 	assert.Equal(t, errorGuard, steps[0].Error)
+}
+
+func TestTaskEgressKeepsSpooledMultipartBody(t *testing.T) {
+	setupPlugins(t, `[{"id":"spool","name":"Spool","plugin":"rp-form","enabled":true,"global":true}]`)
+	registerFormPlugin(t)
+	t.Setenv("TASK_VIDEO_SPOOL_DIR", t.TempDir())
+	c := newContext(`{"model":"video"}`, "default")
+	c.Request.URL.Path = "/v1/videos"
+	_, _, _, apiErr := SubmitIngress(c, types.RelayFormatTask, "video")
+	require.Nil(t, apiErr)
+	body, err := service.CreateVideoSubmissionFile("task_egress_fixture", 1024)
+	require.NoError(t, err)
+	t.Cleanup(body.Discard)
+	writer := multipart.NewWriter(body)
+	require.NoError(t, writer.WriteField("model", "video"))
+	require.NoError(t, writer.Close())
+	require.NoError(t, body.Seal(writer.FormDataContentType()))
+	info := newInfo()
+	returned, apiErr := TaskEgress(c, info, body)
+	require.Nil(t, apiErr)
+	assert.Same(t, body, returned)
+	assert.Equal(t, "unchecked", stepOf(t, info.RequestPluginSteps, "spool", StageEgress).Action)
+	part, err := multipart.NewReader(returned, writer.Boundary()).NextPart()
+	require.NoError(t, err)
+	assert.Equal(t, "model", part.FormName())
 }
 
 func TestUnavailablePlugin(t *testing.T) {

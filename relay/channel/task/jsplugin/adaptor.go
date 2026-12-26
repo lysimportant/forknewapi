@@ -77,10 +77,14 @@ type TaskAdaptor struct {
 	// multipartContentType is the Content-Type, with its boundary, of a
 	// multipart submit body.
 	multipartContentType string
+	spooledMultipart     bool
 }
 
 func New(plugin *pluginruntime.LoadedPlugin) *TaskAdaptor { return &TaskAdaptor{plugin: plugin} }
 func (a *TaskAdaptor) Init(info *relaycommon.RelayInfo)   { a.info = info }
+
+// HasBuiltMultipartBody reports whether the host encoded an upstream multipart body.
+func (a *TaskAdaptor) HasBuiltMultipartBody() bool { return a.multipartContentType != "" }
 
 func (a *TaskAdaptor) SubmissionSnapshot() (*channel.TaskSubmissionSnapshot, error) {
 	if a.submit == nil {
@@ -89,6 +93,23 @@ func (a *TaskAdaptor) SubmissionSnapshot() (*channel.TaskSubmissionSnapshot, err
 	// Every replayable task gets one stable provider idempotency key. Plugins
 	// may provide their own key, but the public task ID is a safe fallback and
 	// is available before the first request is sent.
+	if a.spooledMultipart {
+		key := a.submit.Headers["Idempotency-Key"]
+		for name, value := range a.submit.Headers {
+			if strings.EqualFold(name, "Idempotency-Key") && name != "Idempotency-Key" {
+				if key != "" && value != key {
+					return nil, errors.New("video upload has conflicting idempotency keys")
+				}
+				key = value
+				delete(a.submit.Headers, name)
+			}
+		}
+		if key != "" {
+			a.submit.Headers["Idempotency-Key"] = key
+		} else {
+			delete(a.submit.Headers, "Idempotency-Key")
+		}
+	}
 	if _, exists := a.submit.Headers["Idempotency-Key"]; !exists && a.info != nil && a.info.TaskRelayInfo != nil {
 		if a.submit.Headers == nil {
 			a.submit.Headers = make(map[string]string)
@@ -96,12 +117,23 @@ func (a *TaskAdaptor) SubmissionSnapshot() (*channel.TaskSubmissionSnapshot, err
 		a.submit.Headers["Idempotency-Key"] = a.info.TaskRelayInfo.PublicTaskID
 	}
 	contextValue := a.submitContext(nil, a.info)
+	headers := maps.Clone(a.submit.Headers)
+	if a.spooledMultipart && headers["Idempotency-Key"] == "" {
+		return nil, errors.New("video upload has no idempotency key")
+	}
+	if a.multipartContentType != "" {
+		if headers == nil {
+			headers = make(map[string]string)
+		}
+		maps.DeleteFunc(headers, func(name, _ string) bool { return strings.EqualFold(name, "Content-Type") })
+		headers["Content-Type"] = a.multipartContentType
+	}
 	return &channel.TaskSubmissionSnapshot{
 		PluginKey:     a.plugin.Meta.Key,
 		PluginVersion: a.plugin.Meta.Version,
 		URL:           a.submit.URL,
 		Method:        strings.ToUpper(strings.TrimSpace(a.submit.Method)),
-		Headers:       maps.Clone(a.submit.Headers),
+		Headers:       headers,
 		ResponseType:  a.submit.ResponseType,
 		NoRetry:       a.submit.NoRetry,
 		Context:       contextValue,
@@ -383,6 +415,9 @@ func (a *TaskAdaptor) BuildRequestHeader(_ *gin.Context, req *http.Request, _ *r
 	if a.multipartContentType != "" {
 		req.Header.Set("Content-Type", a.multipartContentType)
 	}
+	if a.spooledMultipart {
+		req.Header.Set("Idempotency-Key", a.submit.Headers["Idempotency-Key"])
+	}
 	applyTaskCredential(a.credential, &url.URL{}, req.Header)
 	return nil
 }
@@ -395,7 +430,23 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 	if descriptor.BodyType == "multipart" {
 		var form *multipart.Form
 		var body bytes.Buffer
-		writer := multipart.NewWriter(&body)
+		var output io.Writer = &body
+		var spool *service.VideoSubmissionFile
+		if common.TaskVideoSpoolDir() != "" && common.IsVideoMultipartUpload(c.Request) &&
+			slices.ContainsFunc(descriptor.Parts, func(part pluginkit.RequestPart) bool { return part.FileRef != "" }) {
+			limitMB := min(common.RequestBodyLimitMB(c.Request, 128), constant.DefaultVideoMultipartBodyMB)
+			spool, err = service.CreateVideoSubmissionFile(info.PublicTaskID, int64(limitMB)<<20)
+			if err != nil {
+				return nil, err
+			}
+			defer func() {
+				if spool != nil {
+					spool.Discard()
+				}
+			}()
+			output = spool
+		}
+		writer := multipart.NewWriter(output)
 		for _, part := range descriptor.Parts {
 			if part.FileRef == "" {
 				header := make(textproto.MIMEHeader)
@@ -455,6 +506,17 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 			return nil, err
 		}
 		a.multipartContentType = writer.FormDataContentType()
+		if spool != nil {
+			if err := spool.Seal(a.multipartContentType); err != nil {
+				return nil, err
+			}
+			a.spooledMultipart = true
+			// Once a durable video body exists, never retry on another channel.
+			descriptor.NoRetry = true
+			built := spool
+			spool = nil
+			return built, nil
+		}
 		return bytes.NewReader(body.Bytes()), nil
 	}
 	if descriptor.Body == nil {
@@ -511,7 +573,13 @@ func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, bod
 	wasStream := info.IsStream
 	info.IsStream = false
 	defer func() { info.IsStream = wasStream }()
-	if info.ChannelType == constant.ChannelTypeTaskPlugin && a.plugin.HasProviderHook("signRequest") {
+	var sender channel.TaskAdaptor = a
+	if spool, ok := body.(*service.VideoSubmissionFile); ok {
+		a.spooledMultipart = true
+		a.multipartContentType = spool.ContentType()
+		a.bodySHA256 = spool.SHA256()
+		sender = &spooledVideoTaskAdaptor{TaskAdaptor: a}
+	} else if info.ChannelType == constant.ChannelTypeTaskPlugin && a.plugin.HasProviderHook("signRequest") {
 		var raw []byte
 		if body != nil {
 			var err error
@@ -552,7 +620,7 @@ func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, bod
 		c.Request.Method = strings.ToUpper(a.submit.Method)
 		defer func() { c.Request.Method = originalMethod }()
 	}
-	resp, err := channel.DoTaskApiRequest(a, c, info, body)
+	resp, err := channel.DoTaskApiRequest(sender, c, info, body)
 	if release != nil {
 		if err != nil || resp == nil {
 			release()
@@ -561,6 +629,19 @@ func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, bod
 		}
 	}
 	return resp, err
+}
+
+type spooledVideoTaskAdaptor struct{ *TaskAdaptor }
+
+func (a *spooledVideoTaskAdaptor) SignUpstreamRequest(c *gin.Context, info *relaycommon.RelayInfo, method string, target *url.URL, header http.Header) error {
+	if err := a.TaskAdaptor.SignUpstreamRequest(c, info, method, target, header); err != nil {
+		return err
+	}
+	if header.Get("Content-Type") != a.multipartContentType || header.Get("Idempotency-Key") == "" ||
+		header.Get("Idempotency-Key") != a.submit.Headers["Idempotency-Key"] {
+		return errors.New("video upload headers conflict with its submission snapshot")
+	}
+	return nil
 }
 
 // SkipSubmitRetry 读取已验证的提交描述；true 禁止发送后换渠道或重发同一付费任务。

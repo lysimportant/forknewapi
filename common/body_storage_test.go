@@ -7,6 +7,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -66,6 +68,37 @@ func TestReplayableBodiesOverOneStorageKeepOwnCursors(t *testing.T) {
 			assert.ErrorIs(t, err, ErrStorageClosed)
 		})
 	}
+}
+
+func TestVideoSpoolUsesDiskOnlyForVideoMultipart(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TASK_VIDEO_SPOOL_DIR", dir)
+	previousDisk := GetDiskCacheConfig()
+	SetDiskCacheConfig(DiskCacheConfig{Enabled: false})
+	t.Cleanup(func() { SetDiskCacheConfig(previousDisk) })
+	for _, tc := range []struct {
+		path, contentType string
+		disk              bool
+	}{
+		{"/v1/videos", "multipart/form-data; boundary=fixture", true},
+		{"/v1/videos", "application/json", false},
+		{"/v1/images/edits", "multipart/form-data; boundary=fixture", false},
+	} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader("fixture"))
+		c.Request.ContentLength = -1
+		c.Request.Header.Set("Content-Type", tc.contentType)
+		storage, err := GetBodyStorage(c)
+		require.NoError(t, err)
+		assert.Equal(t, tc.disk, storage.IsDisk())
+		data, err := storage.Bytes()
+		require.NoError(t, err)
+		assert.Equal(t, "fixture", string(data))
+		CleanupBodyStorage(c)
+	}
+	items, err := os.ReadDir(filepath.Join(dir, "newapi-video-input-v1"))
+	require.NoError(t, err)
+	assert.Empty(t, items)
 }
 
 func TestUnmarshalBodyReusableNoCopySurvivesBodyReplacement(t *testing.T) {

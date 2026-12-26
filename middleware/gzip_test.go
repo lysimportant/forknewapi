@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/binary"
 	"io"
 	"net/http"
@@ -166,4 +167,63 @@ func TestDecompressRequestZstdEarlyRejectionDoesNotReadBody(t *testing.T) {
 	require.NoError(t, request.Body.Close())
 	assert.Equal(t, http.StatusUnauthorized, response.Code)
 	assert.Zero(t, body.reads.Load(), "an early rejection must not consume the request body")
+}
+
+func TestDecompressRequestVideoMultipartLimit(t *testing.T) {
+	previous, previousExplicit := constant.MaxRequestBodyMB, constant.MaxRequestBodyMBExplicit
+	t.Cleanup(func() { constant.MaxRequestBodyMB, constant.MaxRequestBodyMBExplicit = previous, previousExplicit })
+	const mib = 1 << 20
+	var compressed bytes.Buffer
+	writer, err := gzip.NewWriterLevel(&compressed, gzip.BestSpeed)
+	require.NoError(t, err)
+	_, err = io.CopyN(writer, zeroUploadReader{}, 201*mib)
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+	exactLimit := compressed.Len()
+	writer.Reset(&compressed)
+	_, err = writer.Write([]byte{0})
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+
+	for _, tc := range []struct {
+		name, path, contentType string
+		body                    []byte
+		explicitBodyMB          int
+		bytesRead               int64
+		oversized               bool
+	}{
+		{"video multipart at limit", "/v1/videos", "multipart/form-data; boundary=fixture", compressed.Bytes()[:exactLimit], 0, 201 * mib, false},
+		{"video multipart above limit", "/v1/videos", "multipart/form-data; boundary=fixture", compressed.Bytes(), 0, 201 * mib, true},
+		{"video multipart explicit lower limit", "/v1/videos", "multipart/form-data; boundary=fixture", compressed.Bytes()[:exactLimit], 1, mib, true},
+		{"video JSON ordinary limit", "/v1/videos", "application/json", compressed.Bytes()[:exactLimit], 0, 128 * mib, true},
+		{"image multipart ordinary limit", "/v1/images/edits", "multipart/form-data; boundary=fixture", compressed.Bytes()[:exactLimit], 0, 128 * mib, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			constant.MaxRequestBodyMB, constant.MaxRequestBodyMBExplicit = 128, tc.explicitBodyMB != 0
+			if tc.explicitBodyMB != 0 {
+				constant.MaxRequestBodyMB = tc.explicitBodyMB
+			}
+			router := gin.New()
+			router.POST(tc.path, DecompressRequestMiddleware(), func(c *gin.Context) {
+				assert.Empty(t, c.GetHeader("Content-Encoding"))
+				count, readErr := io.Copy(io.Discard, c.Request.Body)
+				assert.Equal(t, tc.bytesRead, count)
+				if tc.oversized {
+					var sizeErr *http.MaxBytesError
+					require.ErrorAs(t, readErr, &sizeErr)
+					assert.Equal(t, tc.bytesRead, sizeErr.Limit)
+				} else {
+					require.NoError(t, readErr)
+				}
+				c.Status(http.StatusNoContent)
+			})
+			request := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewReader(tc.body))
+			request.Header.Set("Content-Type", tc.contentType)
+			request.Header.Set("Content-Encoding", "gzip")
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			require.NoError(t, request.Body.Close())
+			assert.Equal(t, http.StatusNoContent, response.Code)
+		})
+	}
 }

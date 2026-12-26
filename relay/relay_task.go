@@ -21,6 +21,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay/channel"
+	taskplugin "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -273,6 +274,11 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (_ *TaskSubmit
 	if pinnedPlugin.Plugin != nil {
 		pluginKey = pinnedPlugin.Plugin.Meta.Key
 	}
+	if err := middleware.ValidateKlongUpscaleDuration(c, pluginKey, info.UpstreamModelName); err != nil {
+		failure := service.TaskErrorWrapperLocal(err, "plugin_request_invalid", http.StatusBadRequest)
+		failure.NoRetry = true
+		return nil, failure
+	}
 	exprStr, overridden, exists := billing_setting.ResolveTaskBillingExpr(pluginKey, modelName, info.UpstreamModelName)
 	useTiered := exists || billing_setting.GetBillingMode(modelName) == billing_setting.BillingModeTieredExpr
 	// A plugin that also relays the model charges its chat requests with the
@@ -371,7 +377,19 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (_ *TaskSubmit
 	// 8. 构建请求体
 	requestBody, err := adaptor.BuildRequestBody(c, info)
 	if err != nil {
+		if errors.Is(err, common.ErrRequestBodyTooLarge) {
+			return nil, service.TaskErrorWrapperLocal(errors.New("task submission body exceeds size limit"), "build_request_failed", http.StatusRequestEntityTooLarge)
+		}
 		return nil, service.TaskErrorWrapper(err, "build_request_failed", http.StatusInternalServerError, common.UpstreamAddresses(c)...)
+	}
+	spooled, _ := requestBody.(*service.VideoSubmissionFile)
+	ownedByController := false
+	if spooled != nil {
+		defer func() {
+			if !ownedByController {
+				spooled.Discard()
+			}
+		}()
 	}
 	// The egress request plugins check the body the attempt sends; the
 	// reservation of a stopped attempt is refunded.
@@ -384,13 +402,14 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (_ *TaskSubmit
 	// before the response reaches the controller, so this is the durable
 	// idempotency barrier for plugin-backed async tasks.
 	var requestBytes []byte
-	if requestBody != nil {
-		requestBytes, err = io.ReadAll(io.LimitReader(requestBody, 64<<20))
+	if requestBody != nil && spooled == nil {
+		pluginAdaptor, isPlugin := adaptor.(*taskplugin.TaskAdaptor)
+		requestBytes, err = readTaskSubmissionBody(c.Request, requestBody, isPlugin && pluginAdaptor.HasBuiltMultipartBody())
+		if errors.Is(err, common.ErrRequestBodyTooLarge) {
+			return nil, service.TaskErrorWrapperLocal(errors.New("task submission body exceeds size limit"), "build_request_failed", http.StatusRequestEntityTooLarge)
+		}
 		if err != nil {
 			return nil, service.TaskErrorWrapper(err, "build_request_failed", http.StatusInternalServerError)
-		}
-		if len(requestBytes) == 64<<20 {
-			return nil, service.TaskErrorWrapperLocal(errors.New("task submission body exceeds size limit"), "build_request_failed", http.StatusRequestEntityTooLarge)
 		}
 		requestBody = bytes.NewReader(requestBytes)
 	}
@@ -399,8 +418,20 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (_ *TaskSubmit
 		if snapshotErr != nil {
 			return nil, service.TaskErrorWrapper(snapshotErr, "build_request_failed", http.StatusInternalServerError)
 		}
-		if err := persistPendingTask(c, info, platform, snapshot, requestBytes); err != nil {
-			return nil, service.TaskErrorWrapper(err, "task_insert_failed", http.StatusInternalServerError)
+		if spooled != nil {
+			if model.DB == nil {
+				return nil, service.TaskErrorWrapperLocal(errors.New("video submission persistence is unavailable"), "task_insert_failed", http.StatusInternalServerError)
+			}
+			spooled.AddSnapshotReference(snapshot.Context)
+			// An uncertain insert may have committed. Keep the file for recovery
+			// even when the database cannot confirm the write to this process.
+			service.HoldVideoSubmissionFile(c, spooled)
+			ownedByController = true
+		}
+		if err := persistPendingTask(c, info, platform, snapshot, requestBytes, spooled != nil); err != nil {
+			failure := service.TaskErrorWrapper(err, "task_insert_failed", http.StatusInternalServerError)
+			failure.NoRetry = spooled != nil
+			return nil, failure
 		}
 	}
 
@@ -498,7 +529,32 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (_ *TaskSubmit
 	}, nil
 }
 
-func persistPendingTask(c *gin.Context, info *relaycommon.RelayInfo, platform constant.TaskPlatform, snapshot *channel.TaskSubmissionSnapshot, body []byte) error {
+// readTaskSubmissionBody gathers the exact upstream request for durable replay.
+func readTaskSubmissionBody(request *http.Request, body io.Reader, upstreamMultipart bool) ([]byte, error) {
+	limit := int64((64 << 20) - 1)
+	if upstreamMultipart && common.IsVideoMultipartUpload(request) {
+		limitMB := min(common.RequestBodyLimitMB(request, 128), constant.DefaultVideoMultipartBodyMB)
+		limit = int64(limitMB) << 20
+	}
+	if buffered, ok := body.(*bytes.Reader); ok {
+		if int64(buffered.Len()) > limit {
+			return nil, common.ErrRequestBodyTooLarge
+		}
+		data := make([]byte, buffered.Len())
+		_, err := io.ReadFull(buffered, data)
+		return data, err
+	}
+	data, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, common.ErrRequestBodyTooLarge
+	}
+	return data, nil
+}
+
+func persistPendingTask(c *gin.Context, info *relaycommon.RelayInfo, platform constant.TaskPlatform, snapshot *channel.TaskSubmissionSnapshot, body []byte, spooled bool) error {
 	if info == nil || info.TaskRelayInfo == nil || snapshot == nil {
 		return errors.New("missing task submission identity")
 	}
@@ -542,6 +598,9 @@ func persistPendingTask(c *gin.Context, info *relaycommon.RelayInfo, platform co
 	if found {
 		if existing.UserId != task.UserId || existing.PrivateData.Submission == nil {
 			return errors.New("task identity conflict")
+		}
+		if spooled {
+			return errors.New("video submission identity already exists")
 		}
 		task = existing
 	}

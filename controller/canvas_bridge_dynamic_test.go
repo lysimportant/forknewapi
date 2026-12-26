@@ -136,3 +136,147 @@ func TestCanvasDynamicPluginCatalog(t *testing.T) {
 	}
 	assert.Zero(t, transport.requests.Load(), "catalog must not call an upstream provider")
 }
+
+func TestCanvasDynamicKlongUpscale(t *testing.T) {
+	const (
+		upscale = "视频超分"
+		normal  = "Canvas-Klong-Normal"
+		alias   = "Canvas-Klong-Upscale-Alias"
+		hidden  = "Canvas-Klong-Hidden"
+		plugin  = "klong-video-partner"
+	)
+	db := setupCanvasBridgeDB(t, "sqlite")
+	transport := blockCanvasEstimateNetwork(t)
+	user := model.User{Username: "canvas-klong-fixture", Password: "placeholder", AffCode: "canvasklong", Status: common.UserStatusEnabled, Group: "default", Quota: 900000}
+	require.NoError(t, db.Create(&user).Error)
+	token := model.Token{
+		UserId: user.Id, Key: strings.Repeat("k", 48), Status: common.TokenStatusEnabled, RemainQuota: 700000, ExpiredTime: -1,
+		ModelLimitsEnabled: true, ModelLimits: strings.Join([]string{upscale, normal, alias}, ","),
+	}
+	require.NoError(t, db.Create(&token).Error)
+	channel := canvasFixtureChannel(t, db, "default", upscale, normal, alias, hidden)
+	channel.SetSetting(dto.ChannelSettings{TaskPluginKey: plugin})
+	mapping, err := common.Marshal(map[string]string{alias: upscale})
+	require.NoError(t, err)
+	require.NoError(t, db.Model(channel).Updates(map[string]any{
+		"type": constant.ChannelTypeTaskPlugin, "setting": *channel.Setting, "model_mapping": string(mapping),
+	}).Error)
+	modes := map[string]string{upscale: "tiered_expr", normal: "tiered_expr", alias: "tiered_expr"}
+	prices := map[string]string{upscale: `u("seconds") * 0.125 + u("input_videos") * 0.025`, normal: `u("seconds") * 0.125`, alias: "0.125"}
+	withTieredBillingConfig(t, modes, prices)
+	model.InitChannelCache()
+
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		defer common.CleanupBodyStorage(c)
+		c.Next()
+	})
+	router.GET("/v1/canvas/catalog", middleware.TokenAuth(), GetCanvasCatalog)
+	router.POST("/v1/canvas/estimate", middleware.TokenAuth(), EstimateCanvasPrice)
+	router.POST("/v1/videos", middleware.TokenAuth(), middleware.PinTaskPluginEndpoint(), middleware.PrepareTaskPluginEndpoint(), func(c *gin.Context) {
+		t.Error("JSON must not reach the real upscale submission handler")
+		c.Status(http.StatusInternalServerError)
+	})
+	loadCatalog := func(t *testing.T) map[string]canvasCatalogModel {
+		t.Helper()
+		response := canvasBridgeRequest(t, router, http.MethodGet, "/v1/canvas/catalog", token.Key, nil)
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		var catalog struct {
+			Models []canvasCatalogModel `json:"models"`
+		}
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &catalog))
+		byID := make(map[string]canvasCatalogModel, len(catalog.Models))
+		for _, item := range catalog.Models {
+			byID[item.ID] = item
+		}
+		return byID
+	}
+	byID := loadCatalog(t)
+	require.Len(t, byID, 3)
+	assert.True(t, byID[upscale].Available, byID[upscale].UnavailableReason)
+	assert.Equal(t, "video", byID[upscale].MediaType)
+	assert.Equal(t, "newapi-video-v1", byID[upscale].Contract)
+	assert.Equal(t, []string{"video"}, byID[upscale].InputMediaTypes)
+	assert.Equal(t, []any{"video"}, byID[upscale].Capabilities["mentionMediaTypes"])
+	assert.NotContains(t, byID[upscale].Capabilities, "videoReferences")
+	assert.NotContains(t, byID, hidden)
+	for _, name := range []string{normal, alias} {
+		assert.True(t, byID[name].Available, byID[name].UnavailableReason)
+		assert.Equal(t, []string{"text"}, byID[name].InputMediaTypes)
+	}
+
+	upscaleEstimate := canvasEstimateRequest{Model: upscale, Contract: "newapi-video-v1", InputMedia: canvasReferenceInputs(0, 1, 0)}
+	response := canvasBridgeRequest(t, router, http.MethodPost, "/v1/canvas/estimate", token.Key, upscaleEstimate)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.Contains(t, response.Body.String(), `"estimated_quota":"75000"`)
+	assert.Contains(t, response.Body.String(), `"estimate_only":true`)
+	assert.Contains(t, response.Body.String(), byID[upscale].PricingVersion)
+	response = canvasBridgeRequest(t, router, http.MethodPost, "/v1/canvas/estimate", token.Key, canvasEstimateRequest{
+		Model: normal, Contract: "newapi-video-v1", InputText: "A still landscape", Parameters: map[string]any{"seconds": 6},
+	})
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.Contains(t, response.Body.String(), `"estimated_quota":"375000"`)
+	for _, tc := range []struct {
+		name    string
+		changes map[string]any
+		status  int
+		code    string
+	}{
+		{"no video", nil, http.StatusBadRequest, "invalid_estimate"},
+		{"two videos", map[string]any{"input_media": canvasReferenceInputs(0, 2, 0)}, http.StatusBadRequest, "invalid_estimate"},
+		{"image", map[string]any{"input_media": canvasReferenceInputs(1, 0, 0)}, http.StatusBadRequest, "invalid_estimate"},
+		{"audio", map[string]any{"input_media": canvasReferenceInputs(0, 0, 1)}, http.StatusBadRequest, "invalid_estimate"},
+		{"video URL", map[string]any{"input_media": []any{map[string]any{"type": "video", "role": "reference_video", "url": "https://canvas.invalid/video.mp4"}}}, http.StatusBadRequest, "invalid_estimate"},
+		{"generation prompt", map[string]any{"input_media": upscaleEstimate.InputMedia, "input_text": "Generate a video"}, http.StatusBadRequest, "invalid_estimate"},
+		{"generation parameters", map[string]any{"input_media": upscaleEstimate.InputMedia, "parameters": map[string]any{"seconds": 12}}, http.StatusBadRequest, "invalid_estimate"},
+		{"another public model", map[string]any{"model": alias, "input_media": upscaleEstimate.InputMedia}, http.StatusUnprocessableEntity, "media_input_unsupported"},
+		{"token model restriction", map[string]any{"model": hidden, "input_media": upscaleEstimate.InputMedia}, http.StatusForbidden, "model_not_allowed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := map[string]any{"model": upscale, "contract": upscaleEstimate.Contract}
+			for key, value := range tc.changes {
+				body[key] = value
+			}
+			response := canvasBridgeRequest(t, router, http.MethodPost, "/v1/canvas/estimate", token.Key, body)
+			assert.Equal(t, tc.status, response.Code, response.Body.String())
+			assert.Contains(t, response.Body.String(), `"code":"`+tc.code+`"`)
+		})
+	}
+	response = canvasBridgeRequest(t, router, http.MethodPost, "/v1/videos", token.Key, map[string]any{"model": upscale, "video": "https://canvas.invalid/video.mp4"})
+	assert.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+	assert.Contains(t, response.Body.String(), "multipart/form-data")
+
+	t.Run("missing price", func(t *testing.T) {
+		withTieredBillingConfig(t, map[string]string{}, map[string]string{})
+		item := loadCatalog(t)[upscale]
+		assert.False(t, item.Available)
+		assert.Equal(t, "missing_pricing", item.UnavailableReason)
+		assert.NotContains(t, item.InputMediaTypes, "video")
+		response := canvasBridgeRequest(t, router, http.MethodPost, "/v1/canvas/estimate", token.Key, upscaleEstimate)
+		assert.Equal(t, http.StatusUnprocessableEntity, response.Code, response.Body.String())
+	})
+	t.Run("conflicting upstream mapping", func(t *testing.T) {
+		other := canvasFixtureChannel(t, db, "default", upscale)
+		mapping, err := common.Marshal(map[string]string{upscale: normal})
+		require.NoError(t, err)
+		require.NoError(t, db.Model(other).Updates(map[string]any{
+			"type": constant.ChannelTypeTaskPlugin, "setting": *channel.Setting, "model_mapping": string(mapping),
+		}).Error)
+		model.InitChannelCache()
+		item := loadCatalog(t)[upscale]
+		assert.True(t, item.Available, item.UnavailableReason)
+		assert.Equal(t, []string{"text"}, item.InputMediaTypes)
+		response := canvasBridgeRequest(t, router, http.MethodPost, "/v1/canvas/estimate", token.Key, upscaleEstimate)
+		assert.Equal(t, http.StatusUnprocessableEntity, response.Code, response.Body.String())
+		assert.Contains(t, response.Body.String(), `"code":"media_input_unsupported"`)
+	})
+	var savedUser model.User
+	var savedToken model.Token
+	require.NoError(t, db.First(&savedUser, user.Id).Error)
+	require.NoError(t, db.First(&savedToken, token.Id).Error)
+	assert.Equal(t, user.Quota, savedUser.Quota)
+	assert.Equal(t, token.RemainQuota, savedToken.RemainQuota)
+	assert.Zero(t, savedUser.UsedQuota)
+	assert.Zero(t, savedToken.UsedQuota)
+	assert.Zero(t, transport.requests.Load())
+}

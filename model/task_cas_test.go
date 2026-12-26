@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"sync"
 	"testing"
@@ -174,6 +175,85 @@ func TestUnfinishedTaskQueriesDatabaseMatrix(t *testing.T) {
 						assert.Empty(t, GetTimedOutUnfinishedTasks(cutoff, 1), "the timeout cutoff is exclusive")
 						assert.Equal(t, unfinished, HasUnfinishedSyncTasks())
 					})
+				}
+			}
+		})
+	}
+}
+
+func TestGetPendingSubmissionTasksPaginatesBeforeFiltering(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			var driver gorm.Dialector
+			switch dialect {
+			case "sqlite":
+				driver = sqlite.Open(":memory:")
+			case "mysql":
+				dsn := os.Getenv("TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("TEST_MYSQL_DSN is not configured")
+				}
+				driver = mysql.Open(dsn)
+			case "postgres":
+				dsn := os.Getenv("TEST_POSTGRES_DSN")
+				if dsn == "" {
+					t.Skip("TEST_POSTGRES_DSN is not configured")
+				}
+				driver = postgres.Open(dsn)
+			}
+			prefix := fmt.Sprintf("task_recovery_%d_", time.Now().UnixNano())
+			db, err := gorm.Open(driver, &gorm.Config{NamingStrategy: schema.NamingStrategy{TablePrefix: prefix}})
+			require.NoError(t, err)
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			sqlDB.SetMaxOpenConns(1)
+			previous := DB
+			DB = db
+			t.Cleanup(func() {
+				DB = previous
+				assert.NoError(t, db.Migrator().DropTable(&Task{}))
+				assert.NoError(t, sqlDB.Close())
+			})
+			require.NoError(t, db.AutoMigrate(&Task{}))
+			const idleRows = 115
+			var tasks []Task
+			for i := range idleRows {
+				tasks = append(tasks, Task{TaskID: fmt.Sprintf("unrelated-%d", i), Status: TaskStatusInProgress,
+					PrivateData: TaskPrivateData{Submission: &TaskSubmissionState{Status: TaskSubmissionCompleted}}})
+			}
+			now := time.Now()
+			for _, fixture := range []struct {
+				id, submission string
+				status         TaskStatus
+				age            time.Duration
+			}{
+				{"pending", TaskSubmissionPending, TaskStatusNotStart, time.Minute},
+				{"live-recovery", TaskSubmissionRecovering, TaskStatusSubmitted, time.Minute},
+				{"stale-recovery", TaskSubmissionRecovering, TaskStatusSubmitted, 10 * time.Minute},
+				{"terminal", TaskSubmissionPending, TaskStatusFailure, 10 * time.Minute},
+				{"review", TaskSubmissionNeedsReview, TaskStatusNotStart, 10 * time.Minute},
+				{"later-pending", TaskSubmissionPending, TaskStatusNotStart, time.Minute},
+			} {
+				tasks = append(tasks, Task{TaskID: fixture.id, Status: fixture.status, ChannelId: 17, Data: json.RawMessage(`{"fixture":true}`),
+					PrivateData: TaskPrivateData{Submission: &TaskSubmissionState{Status: fixture.submission, UpdatedAt: now.Add(-fixture.age).UnixMilli(), Body: []byte("fixture body")}}})
+			}
+			require.NoError(t, db.CreateInBatches(&tasks, 50).Error)
+			for _, tc := range []struct {
+				limit int
+				want  []string
+			}{
+				{1, []string{"pending"}},
+				{2, []string{"pending", "stale-recovery"}},
+				{0, []string{"pending", "stale-recovery", "later-pending"}},
+			} {
+				got, err := GetPendingSubmissionTasks(tc.limit)
+				require.NoError(t, err)
+				require.Len(t, got, len(tc.want))
+				for i, task := range got {
+					assert.Equal(t, tc.want[i], task.TaskID)
+					assert.Equal(t, 17, task.ChannelId)
+					assert.JSONEq(t, `{"fixture":true}`, string(task.Data))
+					assert.Equal(t, []byte("fixture body"), task.PrivateData.Submission.Body)
 				}
 			}
 		})

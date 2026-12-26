@@ -181,7 +181,9 @@ func TaskEgress(c *gin.Context, info *relaycommon.RelayInfo, body io.Reader) (io
 		return body, nil
 	}
 	var raw []byte
-	if body != nil {
+	// The host already encoded a spooled video as multipart. Run the same
+	// unchecked-body egress hooks without copying that file into memory.
+	if _, multipartVideo := body.(*service.VideoSubmissionFile); body != nil && !multipartVideo {
 		var err error
 		if raw, err = io.ReadAll(body); err != nil {
 			return nil, types.NewError(err, types.ErrorCodeReadRequestBodyFailed, types.ErrOptionWithSkipRetry())

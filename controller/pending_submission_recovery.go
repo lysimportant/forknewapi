@@ -3,6 +3,7 @@ package controller
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/constant"
+	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -71,7 +73,19 @@ func RecoverPendingTaskSubmissions(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		submission := task.PrivateData.Submission
+		if submission == nil || submission.UpdatedAt >= time.Now().Add(-pendingSubmissionInFlightGrace).UnixMilli() {
+			continue
+		}
+		body, spooled, openErr := service.OpenVideoSubmissionFile(task.TaskID, submission)
+		if errors.Is(openErr, service.ErrVideoSubmissionBusy) {
+			// The original sender or another recovery worker still owns it.
+			continue
+		}
 		claimed, ok, claimErr := claimPendingSubmission(task.ID)
+		if body != nil && (claimErr != nil || !ok) {
+			body.Release()
+		}
 		if claimErr != nil {
 			logger.LogError(ctx, fmt.Sprintf("claim pending task submission %d failed: %v", task.ID, claimErr))
 			continue
@@ -79,8 +93,9 @@ func RecoverPendingTaskSubmissions(ctx context.Context) {
 		if !ok {
 			continue
 		}
-		recoverPendingTaskSubmission(ctx, claimed)
+		recoverPendingTaskSubmission(ctx, claimed, body, spooled, openErr)
 	}
+	service.CleanupTerminalVideoSubmissions(ctx)
 }
 
 func claimPendingSubmission(id int64) (*model.Task, bool, error) {
@@ -124,11 +139,25 @@ func claimPendingSubmission(id int64) (*model.Task, bool, error) {
 	return claimed, claimed != nil, err
 }
 
-func recoverPendingTaskSubmission(ctx context.Context, task *model.Task) {
+func recoverPendingTaskSubmission(ctx context.Context, task *model.Task, video *service.VideoSubmissionFile, spooled bool, videoErr error) {
+	if video != nil {
+		defer video.Release()
+	}
 	if task == nil || task.PrivateData.Submission == nil {
 		return
 	}
 	submission := task.PrivateData.Submission
+	var body io.Reader = bytes.NewReader(submission.Body)
+	if spooled {
+		if videoErr != nil || video == nil || !video.MatchesSnapshot(submission) {
+			markSubmissionNeedsReview(ctx, task, "video submission body missing or inconsistent during recovery")
+			return
+		}
+		body = video
+	} else if len(submission.Body) == 0 && (submission.NoRetry || strings.HasPrefix(submission.Headers["Content-Type"], "multipart/form-data")) {
+		markSubmissionNeedsReview(ctx, task, "submission body missing during recovery")
+		return
+	}
 	adaptor := relay.GetTaskAdaptorByPluginKey(submission.PluginKey)
 	if adaptor == nil {
 		markSubmissionNeedsReview(ctx, task, "task plugin unavailable during recovery")
@@ -194,7 +223,7 @@ func recoverPendingTaskSubmission(ctx context.Context, task *model.Task) {
 		requestPath = "/v1/videos"
 	}
 	recoveryCtx := newTaskRecoveryContext(ctx, submission.Method, requestPath)
-	resp, err := recoverable.DoRequest(recoveryCtx, info, bytes.NewReader(submission.Body))
+	resp, err := recoverable.DoRequest(recoveryCtx, info, body)
 	if err != nil {
 		markSubmissionNeedsReview(ctx, task, "recovery request outcome unknown: "+err.Error())
 		return
@@ -209,7 +238,7 @@ func recoverPendingTaskSubmission(ctx context.Context, task *model.Task) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusTooManyRequests {
+		if isDefinitiveTaskSubmissionRejection(task, &taskdto.TaskError{StatusCode: resp.StatusCode}) {
 			markSubmissionRejected(ctx, task, fmt.Sprintf("provider rejected recovered submission (HTTP %d)", resp.StatusCode))
 			return
 		}
