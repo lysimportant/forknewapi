@@ -229,7 +229,7 @@ func TestInviteRewardRegistrationPersistsInviter(t *testing.T) {
 					_, err := Redeem(code.Key, invitee.Id)
 					require.NoError(t, err)
 					afterTopUp := reloadInviteRewardTestUser(t, inviter.Id)
-					assert.Equal(t, 1000, afterTopUp.AffQuota)
+					assert.Equal(t, 500, afterTopUp.AffQuota)
 					assert.Equal(t, 1, afterTopUp.AffCount)
 				})
 			}
@@ -253,8 +253,10 @@ func TestInviteRewardTopUpCreditsOnce(t *testing.T) {
 					initialQuota := reloadInviteRewardTestUser(t, invitee.Id).Quota
 					order := &TopUp{UserId: invitee.Id, Amount: 10, Money: 2, TradeNo: "reward-" + common.GetRandomString(16), PaymentProvider: provider, PaymentMethod: "test", Status: common.TopUpStatusPending}
 					wantQuota := 5_000_000
+					wantReward := 250_000
 					if provider == PaymentProviderStripe {
 						wantQuota = 1_000_000
+						wantReward = 50_000
 					}
 					if provider == PaymentProviderCreem {
 						order.Amount = int64(wantQuota)
@@ -265,7 +267,7 @@ func TestInviteRewardTopUpCreditsOnce(t *testing.T) {
 					var settle func() error
 					var sourceKey string
 					if provider == "redemption" {
-						wantQuota = 5_000_009
+						wantQuota = 5_000_019
 						code := &Redemption{Key: common.GetRandomString(32), Name: "referral", Quota: wantQuota, Status: common.RedemptionCodeStatusEnabled}
 						require.NoError(t, code.Insert())
 						sourceKey = fmt.Sprintf("redemption:%d", code.Id)
@@ -296,8 +298,8 @@ func TestInviteRewardTopUpCreditsOnce(t *testing.T) {
 					_ = settle()
 					assert.Equal(t, initialQuota+wantQuota, reloadInviteRewardTestUser(t, invitee.Id).Quota)
 					inviterAfter := reloadInviteRewardTestUser(t, inviter.Id)
-					assert.Equal(t, wantQuota/10, inviterAfter.AffQuota)
-					assert.Equal(t, wantQuota/10, inviterAfter.AffHistoryQuota)
+					assert.Equal(t, wantReward, inviterAfter.AffQuota)
+					assert.Equal(t, wantReward, inviterAfter.AffHistoryQuota)
 					assert.Equal(t, 1, inviterAfter.AffCount, "充值不增加邀请人数")
 					assert.Zero(t, inviterAfter.Quota, "冻结奖励不能直接进入可消费余额")
 					var rewards []InviteReward
@@ -305,18 +307,19 @@ func TestInviteRewardTopUpCreditsOnce(t *testing.T) {
 					require.Len(t, rewards, 1)
 					assert.Equal(t, sourceKey, rewards[0].SourceKey)
 					assert.Equal(t, InviteRewardKindTopUp, rewards[0].Kind)
+					assert.Equal(t, wantReward, rewards[0].Quota)
 					assert.Equal(t, rewards[0].CreatedAt+172800, rewards[0].AvailableAt)
 					summary, err := GetInviteRewardSummary(inviter.Id)
 					require.NoError(t, err)
-					assert.Equal(t, wantQuota/10, summary.FrozenQuota)
+					assert.Equal(t, wantReward, summary.FrozenQuota)
 					assert.Zero(t, summary.WithdrawableQuota)
 					common.QuotaPerUnit = 1
-					_, err = WithdrawInviteRewardsAt(inviter.Id, "too-early", wantQuota/10, rewards[0].AvailableAt-1)
+					_, err = WithdrawInviteRewardsAt(inviter.Id, "too-early", wantReward, rewards[0].AvailableAt-1)
 					var frozenErr *InviteRewardFrozenError
 					require.ErrorAs(t, err, &frozenErr)
-					withdrawn, err := WithdrawInviteRewardsAt(inviter.Id, "mature", wantQuota/10, rewards[0].AvailableAt)
+					withdrawn, err := WithdrawInviteRewardsAt(inviter.Id, "mature", wantReward, rewards[0].AvailableAt)
 					require.NoError(t, err)
-					assert.Equal(t, wantQuota/10, withdrawn)
+					assert.Equal(t, wantReward, withdrawn)
 					assert.Equal(t, withdrawn, reloadInviteRewardTestUser(t, inviter.Id).Quota)
 					common.QuotaPerUnit = inviteRewardTestQuotaPerUnit
 				})
@@ -325,17 +328,19 @@ func TestInviteRewardTopUpCreditsOnce(t *testing.T) {
 	}
 }
 
-// TestInviteRewardTopUpExclusions 验证缺失、禁用、自邀请及未确认条款不会产生返佣，
-// 同时保护最小额度向下取整，不因零返佣拒绝合法充值。
-func TestInviteRewardTopUpExclusions(t *testing.T) {
+// TestInviteRewardTopUpEligibility 验证缺失、禁用、自邀请及未确认条款不会产生返佣，
+// 并覆盖到账额度为 19 和 20 时的最小返佣边界。
+func TestInviteRewardTopUpEligibility(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
 			openInviteRewardTestDB(t, dialect)
-			for _, reason := range []string{"none", "deleted", "disabled", "self", "compliance", "rounding"} {
+			for _, reason := range []string{"none", "deleted", "disabled", "self", "compliance", "below-minimum", "minimum"} {
 				t.Run(reason, func(t *testing.T) {
 					inviter := newInviteRewardTestUser(t, 0, 0)
 					invitee := newInviteRewardTestUser(t, 0, 0)
 					inviterID := inviter.Id
+					quota := 500000
+					var wantRewardQuotas []int
 					switch reason {
 					case "none":
 						inviterID = 0
@@ -348,21 +353,22 @@ func TestInviteRewardTopUpExclusions(t *testing.T) {
 					case "compliance":
 						operation_setting.GetPaymentSetting().ComplianceConfirmed = false
 						t.Cleanup(func() { operation_setting.GetPaymentSetting().ComplianceConfirmed = true })
+					case "below-minimum":
+						quota = 19
+					case "minimum":
+						quota = 20
+						wantRewardQuotas = []int{1}
 					}
 					require.NoError(t, DB.Model(invitee).Update("inviter_id", inviterID).Error)
-					quota := 500000
-					if reason == "rounding" {
-						quota = 9
-					}
 					code := &Redemption{Key: common.GetRandomString(32), Name: reason, Quota: quota, Status: common.RedemptionCodeStatusEnabled}
 					require.NoError(t, code.Insert())
 					got, err := Redeem(code.Key, invitee.Id)
 					require.NoError(t, err)
 					assert.Equal(t, quota, got)
 					assert.Equal(t, quota, reloadInviteRewardTestUser(t, invitee.Id).Quota)
-					var count int64
-					require.NoError(t, DB.Model(&InviteReward{}).Where("source_key = ?", fmt.Sprintf("redemption:%d", code.Id)).Count(&count).Error)
-					assert.Zero(t, count)
+					var rewardQuotas []int
+					require.NoError(t, DB.Model(&InviteReward{}).Where("source_key = ?", fmt.Sprintf("redemption:%d", code.Id)).Pluck("quota", &rewardQuotas).Error)
+					assert.ElementsMatch(t, wantRewardQuotas, rewardQuotas)
 				})
 			}
 		})
@@ -435,12 +441,12 @@ func TestInviteRewardMultipleTopUpsAndConcurrentReplay(t *testing.T) {
 			}
 			assert.Equal(t, initialQuota+15_000_100, reloadInviteRewardTestUser(t, invitee.Id).Quota)
 			after := reloadInviteRewardTestUser(t, inviter.Id)
-			assert.Equal(t, 1_500_000, after.AffQuota)
-			assert.Equal(t, 1_500_000, after.AffHistoryQuota)
+			assert.Equal(t, 750_000, after.AffQuota)
+			assert.Equal(t, 750_000, after.AffHistoryQuota)
 			assert.Equal(t, 1, after.AffCount)
-			var count int64
-			require.NoError(t, DB.Model(&InviteReward{}).Where("user_id = ? AND quota > 0", inviter.Id).Count(&count).Error)
-			assert.Equal(t, int64(2), count)
+			var rewardQuotas []int
+			require.NoError(t, DB.Model(&InviteReward{}).Where("user_id = ? AND quota > 0", inviter.Id).Order("quota ASC").Pluck("quota", &rewardQuotas).Error)
+			assert.Equal(t, []int{250_000, 500_000}, rewardQuotas)
 		})
 	}
 }

@@ -84,7 +84,7 @@ export function AffiliateRewardsCard({
             </h3>
             <p className='text-muted-foreground text-xs'>
               {t(
-                'Earn 10% of the balance credited by every top-up from invited users, including redemption codes.'
+                'Earn 5% of the balance credited by every top-up from invited users, including redemption codes.'
               )}
             </p>
             <p className='text-muted-foreground mt-1 text-xs'>

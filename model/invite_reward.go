@@ -21,7 +21,7 @@ import (
 const (
 	// InviteRewardKindInviter 保留旧注册奖励；新注册仅用其零额度来源记录去重邀请计数。
 	InviteRewardKindInviter = "inviter"
-	// InviteRewardKindTopUp 充值返佣：按到账额度的 10% 发放，固定冻结 48 小时。
+	// InviteRewardKindTopUp 充值返佣：按到账额度的 5% 发放，固定冻结 48 小时。
 	InviteRewardKindTopUp = "topup"
 	// inviteTopUpRewardFreezeSeconds 是充值返佣不可配置的冻结秒数。
 	inviteTopUpRewardFreezeSeconds = 48 * 60 * 60
@@ -169,7 +169,7 @@ func inviteRewardStatusFor(remaining int, withdrawableAfter, now int64) string {
 	return inviteRewardStatusAvailable
 }
 
-// grantTopUpInviteReward 在充值事务内按到账额度返还 10% 给直接邀请人，最小额度向下取整。
+// grantTopUpInviteReward 在充值事务内按到账额度返还 5% 给直接邀请人，返佣向下取整到最小额度单位。
 // sourceKey 必须标识唯一订单或兑换码；重复来源不再记账。奖励固定冻结 48 小时，不增加
 // 邀请人数；未绑定、已删除、禁用或自邀请用户不获奖。额度超限或落库失败返回错误，调用方
 // 必须回滚充值事务，禁止只提交其中一方。未确认支付条款时沿用原有的不发奖励规则。
@@ -180,7 +180,7 @@ func grantTopUpInviteReward(tx *gorm.DB, userId int, sourceKey string, creditedQ
 	if err := common.ValidateWalletQuota(creditedQuota); err != nil {
 		return err
 	}
-	quota := creditedQuota / 10
+	quota := creditedQuota / 20
 	if quota <= 0 {
 		return nil
 	}

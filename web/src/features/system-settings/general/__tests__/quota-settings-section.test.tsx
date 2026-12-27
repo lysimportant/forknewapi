@@ -129,7 +129,7 @@ test('额度页展示充值返佣规则，移除邀请人固定奖励输入并�
   ).toBeVisible()
   expect(
     screen.getByText(
-      'Inviters earn 10% of each invited user’s credited top-up balance, including redemption codes. Each commission is frozen for 48 hours.'
+      'Inviters earn 5% of each invited user’s credited top-up balance, including redemption codes. Each commission is frozen for 48 hours.'
     )
   ).toBeVisible()
 })

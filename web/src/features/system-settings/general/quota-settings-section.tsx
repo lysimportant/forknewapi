@@ -18,8 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Link } from '@tanstack/react-router'
-import { ArrowRight } from 'lucide-react'
 import i18next from 'i18next'
+import { ArrowRight } from 'lucide-react'
 import type { ChangeEvent } from 'react'
 import type { Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -260,7 +260,7 @@ export function QuotaSettingsSection({
               <p className='text-sm font-medium'>{t('Referral Program')}</p>
               <p className='text-muted-foreground text-sm'>
                 {t(
-                  'Inviters earn 10% of each invited user’s credited top-up balance, including redemption codes. Each commission is frozen for 48 hours.'
+                  'Inviters earn 5% of each invited user’s credited top-up balance, including redemption codes. Each commission is frozen for 48 hours.'
                 )}
               </p>
             </SettingsFormGridItem>

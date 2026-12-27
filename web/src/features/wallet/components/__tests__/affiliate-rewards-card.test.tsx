@@ -49,7 +49,7 @@ const frozenUser = {
   },
 } satisfies UserWalletData
 
-it('推荐计划说明每笔到账余额返佣 10%，包含兑换码且冻结 48 小时', () => {
+it('推荐计划说明每笔到账余额返佣 5%，包含兑换码且冻结 48 小时', () => {
   render(
     <AffiliateRewardsCard
       user={frozenUser}
@@ -61,7 +61,7 @@ it('推荐计划说明每笔到账余额返佣 10%，包含兑换码且冻结 48
 
   expect(
     screen.getByText(
-      'Earn 10% of the balance credited by every top-up from invited users, including redemption codes.'
+      'Earn 5% of the balance credited by every top-up from invited users, including redemption codes.'
     )
   ).toBeVisible()
   expect(
