@@ -35,6 +35,7 @@ import { translateServerText } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import { formatDuration } from '../../lib/format'
+import { formatTaskFailureReason } from '../../lib/task-details'
 import { FailReasonDialog } from '../dialogs/fail-reason-dialog'
 
 /**
@@ -56,7 +57,7 @@ export function CacheTooltip({
       <Tooltip>
         <TooltipTrigger
           render={<Zap className={`size-3 flex-shrink-0 ${color}`} />}
-        ></TooltipTrigger>
+        />
         <TooltipContent side='top'>
           <p className='text-xs'>
             {label}: {formatTokens(tokens)}
@@ -213,16 +214,16 @@ export function createFailReasonColumn<T>(config: {
     ),
     cell: function FailReasonCell({ row }) {
       const { t } = useTranslation()
-      const failReason = translateServerText(
-        t,
-        row.getValue(accessorKey) as string
+      const failureReason = formatTaskFailureReason(
+        row.getValue<string | null | undefined>(accessorKey)
       )
       const [dialogOpen, setDialogOpen] = useState(false)
 
-      if (!failReason) {
+      if (!failureReason) {
         return <span className='text-muted-foreground/60 text-xs'>-</span>
       }
 
+      const failReason = translateServerText(t, failureReason)
       return (
         <>
           <button

@@ -18,8 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, test } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
+import { LOG_TYPE_ENUM } from '../../constants'
 import type { UsageLog } from '../../data/schema'
 import type { LogOtherData } from '../../types'
 import { DetailsDialog } from '../dialogs/details-dialog'
@@ -52,7 +54,14 @@ function makeLog(other: LogOtherData): UsageLog {
   }
 }
 
-function renderDetails(isAdmin: boolean): void {
+function renderDetails(
+  isAdmin: boolean,
+  log = makeLog({
+    admin_info: {
+      reject_reason: 'blocked by channel policy',
+    },
+  })
+): void {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -63,11 +72,7 @@ function renderDetails(isAdmin: boolean): void {
   render(
     <QueryClientProvider client={queryClient}>
       <DetailsDialog
-        log={makeLog({
-          admin_info: {
-            reject_reason: 'blocked by channel policy',
-          },
-        })}
+        log={log}
         isAdmin={isAdmin}
         isRoot={false}
         open
@@ -85,9 +90,14 @@ afterEach(() => {
 })
 
 describe('usage log reject reason', () => {
-  test('shows the nested admin reject reason to admins', () => {
+  test('shows the nested admin reject reason to admins', async () => {
+    const user = userEvent.setup()
     renderDetails(true)
 
+    await user.click(screen.getByRole('tab', { name: 'Request processing' }))
+    expect(
+      screen.getByRole('tabpanel', { name: 'Request processing' })
+    ).toBeVisible()
     expect(screen.getByText('Reject Reason')).toBeInTheDocument()
     expect(screen.getByText('blocked by channel policy')).toBeInTheDocument()
   })
@@ -95,7 +105,31 @@ describe('usage log reject reason', () => {
   test('hides the nested admin reject reason from non-admin users', () => {
     renderDetails(false)
 
+    expect(screen.queryByRole('tab', { name: 'Request processing' })).toBeNull()
     expect(screen.queryByText('Reject Reason')).toBeNull()
     expect(screen.queryByText('blocked by channel policy')).toBeNull()
   })
+})
+
+test('displays and copies the same cleaned task failure reason on a consume log', async () => {
+  const user = userEvent.setup()
+  const writeText = vi
+    .spyOn(navigator.clipboard, 'writeText')
+    .mockResolvedValue()
+  const reason = '时长必须为 5 秒，内容审核未通过'
+  const failReason = `fail_to_fetch_task: ${JSON.stringify({
+    error: { message: `${reason}，原扣298积分已退还` },
+  })}`
+  renderDetails(false, {
+    ...makeLog({ fail_reason: failReason }),
+    type: LOG_TYPE_ENUM.CONSUME,
+    content: '',
+  })
+
+  expect(screen.getByText('Fail Reason')).toBeVisible()
+  expect(screen.getByText(reason)).toBeVisible()
+  expect(screen.queryByText(/fail_to_fetch_task|原扣298积分已退还/)).toBeNull()
+
+  await user.click(screen.getByRole('button', { name: 'Copy to clipboard' }))
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(reason)
 })

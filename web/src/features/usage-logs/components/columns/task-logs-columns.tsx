@@ -31,6 +31,7 @@ import { translateServerText } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import { taskActionMapper, taskStatusMapper } from '../../lib/mappers'
+import { formatTaskFailureReason } from '../../lib/task-details'
 import type { TaskLog } from '../../types'
 import { TaskDetailsDialog } from '../dialogs/task-details-dialog'
 import { PluginAuthorLink } from '../plugin-author-link'
@@ -49,6 +50,7 @@ function TaskDetailsCell(props: {
 }) {
   const { t } = useTranslation()
   const [dialogOpen, setDialogOpen] = useState(false)
+  const failureReason = formatTaskFailureReason(props.log.fail_reason)
 
   return (
     <>
@@ -66,9 +68,9 @@ function TaskDetailsCell(props: {
           />
           {t('View details')}
         </button>
-        {props.log.fail_reason ? (
+        {failureReason ? (
           <span className='max-w-full truncate text-xs text-red-600 dark:text-red-400'>
-            {translateServerText(t, props.log.fail_reason)}
+            {translateServerText(t, failureReason)}
           </span>
         ) : null}
       </div>

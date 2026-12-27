@@ -54,6 +54,7 @@ import {
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { CopyButton } from '@/components/copy-button'
 import { Dialog } from '@/components/dialog'
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
@@ -95,6 +96,7 @@ import {
 } from '../../lib/format'
 import { latencyTextColors } from '../../lib/latency-health'
 import { buildQuotaAuditOperation } from '../../lib/quota-audit-operation'
+import { formatTaskFailureReason } from '../../lib/task-details'
 import {
   getLogTypeConfig,
   isPerCallBilling,
@@ -540,6 +542,11 @@ export function DetailsDialog(props: DetailsDialogProps) {
 
   const isViolation = isViolationFeeLog(other)
   const isRefund = props.log.type === 6
+  const formattedFailureReason = isRefund
+    ? ''
+    : formatTaskFailureReason(other?.fail_reason)
+  const failureReason =
+    formattedFailureReason && translateServerText(t, formattedFailureReason)
   const isConsume = props.log.type === 2
   const isTopup = props.log.type === 1
   const isManage = props.log.type === 3
@@ -682,9 +689,9 @@ export function DetailsDialog(props: DetailsDialogProps) {
     other?.reasoning_effort
   )
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'billing' | 'request'>(
-    'overview'
-  )
+  const [activeTab, setActiveTab] = useState<
+    'overview' | 'billing' | 'request'
+  >('overview')
   useEffect(() => {
     if (props.open) setActiveTab('overview')
   }, [props.open, props.log.id])
@@ -692,53 +699,56 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const hasPotentialMedia = Boolean(
     (Array.isArray(other?.generated_media) &&
       other.generated_media.length > 0) ||
-      (other?.is_task === true &&
-        Boolean(other?.task_id) &&
-        other?.result_discarded !== true)
+    (other?.is_task === true &&
+      Boolean(other?.task_id) &&
+      other?.result_discarded !== true)
   )
+  let dialogWidth = 'sm:max-w-lg'
+  if (isTieredBilling) {
+    dialogWidth = 'sm:max-w-4xl lg:max-w-5xl'
+  } else if (hasPotentialMedia) {
+    dialogWidth = 'sm:max-w-2xl lg:max-w-3xl'
+  }
   const hasBillingTab = Boolean(
     (isDisplayableType(props.log.type) &&
       other &&
       ((props.log.prompt_tokens || 0) > 0 ||
         (props.log.completion_tokens || 0) > 0)) ||
-      (isConsume && other && !isViolation) ||
-      (isTieredBilling && other?.expr_b64) ||
-      hasAudioTokens ||
-      isSubscription ||
-      (props.isAdmin &&
-        !isConsume &&
-        props.log.type !== 6 &&
-        other?.admin_info)
+    (isConsume && other && !isViolation) ||
+    (isTieredBilling && other?.expr_b64) ||
+    hasAudioTokens ||
+    isSubscription ||
+    (props.isAdmin && !isConsume && props.log.type !== 6 && other?.admin_info)
   )
   const hasRequestTab = Boolean(
     showConversion ||
-      (props.isAdmin && adminInfo?.request_policy?.length) ||
-      (props.isAdmin && other?.admin_info?.quota_saturation) ||
-      (props.isAdmin && adminInfo?.reject_reason) ||
-      (props.isAdmin && adminInfo?.task_plugin) ||
-      (props.isAdmin && adminInfo?.request_plugins?.length) ||
-      (props.isRoot && other?.root_info) ||
-      other?.request_plugins?.length ||
-      (other?.po && Array.isArray(other.po) && other.po.length > 0) ||
-      other?.reasoning_effort ||
-      other?.is_system_prompt_overwritten ||
-      other?.response_model ||
-      modelInfo.isMapped ||
-      modelInfo.responseModel ||
-      (other?.is_model_mapped && other?.upstream_model_name)
+    (props.isAdmin && adminInfo?.request_policy?.length) ||
+    (props.isAdmin && other?.admin_info?.quota_saturation) ||
+    (props.isAdmin && adminInfo?.reject_reason) ||
+    (props.isAdmin && adminInfo?.task_plugin) ||
+    (props.isAdmin && adminInfo?.request_plugins?.length) ||
+    (props.isRoot && other?.root_info) ||
+    other?.request_plugins?.length ||
+    (other?.po && Array.isArray(other.po) && other.po.length > 0) ||
+    other?.reasoning_effort ||
+    other?.is_system_prompt_overwritten ||
+    other?.response_model ||
+    modelInfo.isMapped ||
+    modelInfo.responseModel ||
+    (other?.is_model_mapped && other?.upstream_model_name)
   )
   const hasMultipleTabs = hasBillingTab || hasRequestTab
 
   const hasBasicInfoRows = Boolean(
     props.log.request_id ||
-      props.log.upstream_request_id ||
-      (props.isAdmin && props.log.channel > 0) ||
-      (channelChain && props.isAdmin) ||
-      props.log.token_name ||
-      props.log.group ||
-      other?.group ||
-      showAdminIp ||
-      (showTiming && props.log.use_time > 0)
+    props.log.upstream_request_id ||
+    (props.isAdmin && props.log.channel > 0) ||
+    (channelChain && props.isAdmin) ||
+    props.log.token_name ||
+    props.log.group ||
+    other?.group ||
+    showAdminIp ||
+    (showTiming && props.log.use_time > 0)
   )
 
   const overviewContent = (
@@ -852,7 +862,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
       )}
 
       {/* Backfilled task failure reason on consume logs */}
-      {!isRefund && other?.fail_reason && (
+      {failureReason && (
         <DetailSection
           icon={<AlertTriangle className='size-3.5' aria-hidden='true' />}
           label={t('Fail Reason')}
@@ -860,22 +870,14 @@ export function DetailsDialog(props: DetailsDialogProps) {
         >
           <div className='flex items-start justify-between gap-2'>
             <p className='min-w-0 text-xs leading-relaxed break-all whitespace-pre-wrap sm:wrap-break-word'>
-              {translateServerText(t, other.fail_reason)}
+              {failureReason}
             </p>
-            <Button
-              variant='ghost'
-              size='sm'
-              className='h-5 w-5 shrink-0 p-0'
-              onClick={() => copyToClipboard(other.fail_reason ?? '')}
-              title={t('Copy to clipboard')}
-              aria-label={t('Copy to clipboard')}
-            >
-              {copiedText === other.fail_reason ? (
-                <Check className='size-3 text-green-600' />
-              ) : (
-                <Copy className='size-3' />
-              )}
-            </Button>
+            <CopyButton
+              value={failureReason}
+              className='size-5 p-0'
+              iconClassName='size-3'
+              tooltip={t('Copy to clipboard')}
+            />
           </div>
         </DetailSection>
       )}
@@ -1017,10 +1019,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
             />
           )}
           {changedFieldsText !== '' && (
-            <DetailRow
-              label={t('Changed Fields')}
-              value={changedFieldsText}
-            />
+            <DetailRow label={t('Changed Fields')} value={changedFieldsText} />
           )}
           {auditRoute?.method && auditRoute?.route && (
             <DetailRow
@@ -1192,11 +1191,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
       contentClassName={cn(
         'min-w-0 overflow-hidden',
         'max-sm:max-h-(--dialog-available-height) max-sm:w-[calc(100vw-1.5rem)] max-sm:max-w-[calc(100vw-1.5rem)] max-sm:p-4',
-        isTieredBilling
-          ? 'sm:max-w-4xl lg:max-w-5xl'
-          : hasPotentialMedia
-            ? 'sm:max-w-2xl lg:max-w-3xl'
-            : 'sm:max-w-lg'
+        dialogWidth
       )}
       headerClassName='max-sm:gap-1'
       titleClassName='flex flex-wrap items-center gap-2 text-base'
@@ -1215,7 +1210,9 @@ export function DetailsDialog(props: DetailsDialogProps) {
             <TabsList className='mb-2'>
               <TabsTrigger value='overview'>{t('Overview')}</TabsTrigger>
               {hasBillingTab && (
-                <TabsTrigger value='billing'>{t('Billing Details')}</TabsTrigger>
+                <TabsTrigger value='billing'>
+                  {t('Billing Details')}
+                </TabsTrigger>
               )}
               {hasRequestTab && (
                 <TabsTrigger value='request'>
@@ -1227,10 +1224,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
             <TabsContent value='overview'>{overviewContent}</TabsContent>
 
             {hasBillingTab && (
-              <TabsContent
-                value='billing'
-                className='space-y-2.5 sm:space-y-3'
-              >
+              <TabsContent value='billing' className='space-y-2.5 sm:space-y-3'>
                 {/* Audio/WebSocket token breakdown */}
                 {hasAudioTokens && other && (
                   <DetailSection
@@ -1382,10 +1376,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
             )}
 
             {hasRequestTab && (
-              <TabsContent
-                value='request'
-                className='space-y-2.5 sm:space-y-3'
-              >
+              <TabsContent value='request' className='space-y-2.5 sm:space-y-3'>
                 {/* Request conversion (admin only, not for refund) */}
                 {showConversion && (
                   <DetailSection label={t('Request Conversion')}>
@@ -1520,7 +1511,9 @@ export function DetailsDialog(props: DetailsDialogProps) {
 
                 {props.isAdmin && adminInfo?.request_plugins?.length ? (
                   <DetailSection label={t('Request processing steps')}>
-                    <RequestPluginAdminSteps steps={adminInfo.request_plugins} />
+                    <RequestPluginAdminSteps
+                      steps={adminInfo.request_plugins}
+                    />
                   </DetailSection>
                 ) : null}
 

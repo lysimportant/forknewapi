@@ -32,8 +32,12 @@ import { translateServerText } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import { refundNeedsReviewTask } from '../../api'
+import { TASK_STATUS } from '../../constants'
 import { taskActionMapper, taskStatusMapper } from '../../lib/mappers'
-import { resolveTaskDetailAccess } from '../../lib/task-details'
+import {
+  formatTaskFailureReason,
+  resolveTaskDetailAccess,
+} from '../../lib/task-details'
 import type { TaskLog } from '../../types'
 import { PluginAuthorLink } from '../plugin-author-link'
 
@@ -96,6 +100,7 @@ export function TaskDetailsDialog(props: TaskDetailsDialogProps) {
   const plugin = access.plugin
   const runtime = access.runtime
   const properties = props.log.properties
+  const failureReason = formatTaskFailureReason(props.log.fail_reason)
   const needsReview =
     props.isAdmin &&
     !refundedLocally &&
@@ -183,10 +188,10 @@ export function TaskDetailsDialog(props: TaskDetailsDialogProps) {
               mono
             />
           ) : null}
-          {props.log.fail_reason ? (
+          {failureReason ? (
             <DetailRow
               label={t('Fail Reason')}
-              value={translateServerText(t, props.log.fail_reason)}
+              value={translateServerText(t, failureReason)}
             />
           ) : null}
         </DetailSection>
@@ -226,11 +231,13 @@ export function TaskDetailsDialog(props: TaskDetailsDialogProps) {
                 mono
               />
             ) : null}
-            <DetailRow
-              label={t('Quota')}
-              value={formatLogQuota(refundedLocally ? 0 : props.log.quota)}
-              mono
-            />
+            {props.log.status !== TASK_STATUS.FAILURE && (
+              <DetailRow
+                label={t('Quota')}
+                value={formatLogQuota(refundedLocally ? 0 : props.log.quota)}
+                mono
+              />
+            )}
             {needsReview ? (
               <DetailRow
                 label={t('提交核查')}
