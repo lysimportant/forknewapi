@@ -17,6 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 /* eslint-disable react/iframe-missing-sandbox -- shop iframe needs scripts and same-origin together */
+import { ArrowRight02Icon } from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/react'
 import { Gift, ExternalLink, Loader2, Receipt, WalletCards } from 'lucide-react'
 import { useState, useEffect } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
@@ -24,10 +26,12 @@ import { Trans, useTranslation } from 'react-i18next'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
+import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { TitledCard } from '@/components/ui/titled-card'
 import {
@@ -228,58 +232,79 @@ export function RechargeFormCard({
       contentClassName='space-y-4 sm:space-y-6'
     >
       {redemptionEnabled ? (
-        <div className='space-y-2.5 sm:space-y-3'>
-          <div className='flex items-center gap-2'>
-            <IconBadge tone='warning' size='xs'>
-              <Gift />
-            </IconBadge>
-            <Label
+        <FieldGroup className='border-warning/35 bg-warning/5 rounded-xl border p-3 sm:p-4'>
+          <Field className='gap-3'>
+            <FieldLabel
               htmlFor='redemption-code'
-              className='text-muted-foreground text-xs font-medium tracking-wider uppercase'
+              className='gap-2.5 font-semibold'
             >
-              {t('Have a Code?')}
-            </Label>
-          </div>
-          <div className='grid grid-cols-[minmax(0,1fr)_auto] gap-2'>
-            <Input
-              id='redemption-code'
-              value={redemptionCode}
-              onChange={(e) => onRedemptionCodeChange(e.target.value)}
-              onPaste={(event) => {
-                const text = event.clipboardData.getData('text/plain')
-                if (!/[\r\n\t]/.test(text)) return
-                // 单行输入会先移除换行，须在默认粘贴前提取第一条兑换码。
-                event.preventDefault()
-                onRedemptionCodeChange(extractRedemptionKey(text))
-              }}
-              placeholder={t('Enter your redemption code')}
-              className='h-9 min-w-0'
-            />
-            <Button
-              onClick={onRedeem}
-              disabled={redeeming}
-              variant='outline'
-              className='h-9 px-4'
-            >
-              {redeeming && <Loader2 className='mr-2 h-4 w-4 animate-spin' />}
-              {t('Redeem')}
-            </Button>
-          </div>
-          {topupLink && (
-            <p className='text-muted-foreground text-xs'>
-              {t('Need a redemption code?')}{' '}
-              <a
-                href={topupLink}
-                target='_blank'
-                rel='noopener noreferrer'
-                className='inline-flex items-center gap-1 underline-offset-4 hover:underline'
+              <IconBadge tone='warning' size='md' className='bg-warning/20'>
+                <Gift />
+              </IconBadge>
+              <span className='min-w-0 wrap-anywhere'>
+                {t('Redemption Code')}
+              </span>
+            </FieldLabel>
+            <div className='grid grid-cols-1 gap-2 @sm/field-group:grid-cols-[minmax(0,1fr)_fit-content(45%)]'>
+              <Input
+                id='redemption-code'
+                value={redemptionCode}
+                onChange={(e) => onRedemptionCodeChange(e.target.value)}
+                onPaste={(event) => {
+                  const text = event.clipboardData.getData('text/plain')
+                  if (!/[\r\n\t]/.test(text)) return
+                  // 单行输入会先移除换行，须在默认粘贴前提取第一条兑换码。
+                  event.preventDefault()
+                  onRedemptionCodeChange(extractRedemptionKey(text))
+                }}
+                placeholder={t('Enter your redemption code')}
+                className='border-warning/50 bg-background focus-visible:border-warning focus-visible:ring-warning focus-visible:shadow-warning/25 h-11 px-3 transition-[border-color,box-shadow] focus-visible:shadow-[0_0_14px] motion-reduce:transition-none'
+              />
+              <Button
+                onClick={onRedeem}
+                disabled={redeeming}
+                aria-busy={redeeming}
+                className='bg-warning text-warning-foreground hover:bg-warning/90 hover:shadow-warning/40 focus-visible:border-warning-foreground focus-visible:ring-warning h-auto min-h-11 min-w-0 px-4 py-2 font-semibold whitespace-normal shadow-sm transition-[background-color,box-shadow,translate] hover:shadow-lg motion-reduce:transition-none motion-reduce:active:not-aria-[haspopup]:translate-y-0'
               >
-                {t('Get one here')}
-                <ExternalLink className='h-3 w-3' />
-              </a>
-            </p>
-          )}
-        </div>
+                <span className='min-w-0 wrap-anywhere'>{t('Redeem')}</span>
+                <span
+                  aria-hidden='true'
+                  data-icon='inline-end'
+                  className='grid size-4 shrink-0 place-items-center'
+                >
+                  {redeeming ? (
+                    <Spinner className='motion-reduce:animate-none' />
+                  ) : (
+                    <HugeiconsIcon
+                      icon={ArrowRight02Icon}
+                      strokeWidth={2}
+                      className='motion-safe:transition-transform motion-safe:group-hover/button:translate-x-0.5'
+                    />
+                  )}
+                </span>
+              </Button>
+            </div>
+            {topupLink && (
+              <p className='text-muted-foreground text-xs'>
+                {t('Need a redemption code?')}{' '}
+                <a
+                  href={topupLink}
+                  target='_blank'
+                  rel='noopener noreferrer'
+                  className='text-foreground decoration-warning focus-visible:outline-warning inline-flex max-w-full items-center gap-1 rounded-sm font-semibold underline decoration-2 underline-offset-4 hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2'
+                >
+                  <span className='min-w-0 wrap-anywhere'>
+                    {t('Get one here')}
+                  </span>
+                  <ExternalLink
+                    className='size-3 shrink-0'
+                    aria-hidden='true'
+                  />
+                </a>
+              </p>
+            )}
+          </Field>
+        </FieldGroup>
       ) : (
         <Alert>
           <AlertDescription>
