@@ -137,6 +137,105 @@ func TestCanvasDynamicPluginCatalog(t *testing.T) {
 	assert.Zero(t, transport.requests.Load(), "catalog must not call an upstream provider")
 }
 
+func TestCanvasDynamicKlongStaticOverlap(t *testing.T) {
+	const (
+		modelID = "gemini-omni-1.2-flash"
+		plugin  = "klong-video-partner"
+	)
+	db := setupCanvasBridgeDB(t, "sqlite")
+	require.NoError(t, db.AutoMigrate(&model.CanvasManagedToken{}))
+	transport := blockCanvasEstimateNetwork(t)
+	generation := jsplugin.DefaultRegistry.Generation()
+	vertex, found := generation.Get("vertex-ai")
+	require.True(t, found, "fixture requires the built-in Vertex AI plugin")
+	require.Contains(t, vertex.Meta.Models, modelID)
+	binding, found := generation.LookupPluginEndpoint(http.MethodPost, "/v1/videos", plugin)
+	require.True(t, found, "fixture requires the built-in Klong video endpoint")
+	require.Equal(t, "channel", binding.Plugin.Meta.ModelRouting)
+	require.Equal(t, "openai_video", binding.Protocol)
+
+	user := model.User{
+		Username: "canvas-klong-overlap", Password: "placeholder", AffCode: "canvasklongoverlap",
+		Status: common.UserStatusEnabled, Group: "default", Quota: 900000,
+	}
+	require.NoError(t, db.Create(&user).Error)
+	authorizedToken := model.Token{
+		UserId: user.Id, Key: strings.Repeat("k", 48), Status: common.TokenStatusEnabled,
+		RemainQuota: 700000, ExpiredTime: -1, Group: "vip",
+	}
+	otherGroupToken := model.Token{
+		UserId: user.Id, Key: strings.Repeat("d", 48), Status: common.TokenStatusEnabled,
+		RemainQuota: 700000, ExpiredTime: -1, Group: "default",
+	}
+	require.NoError(t, db.Create(&authorizedToken).Error)
+	require.NoError(t, db.Create(&otherGroupToken).Error)
+	channel := canvasFixtureChannel(t, db, "vip", modelID)
+	channel.SetSetting(dto.ChannelSettings{TaskPluginKey: plugin})
+	require.NoError(t, db.Model(channel).Updates(map[string]any{
+		"type": constant.ChannelTypeTaskPlugin, "setting": *channel.Setting,
+	}).Error)
+	model.InitChannelCache()
+
+	router := gin.New()
+	router.GET("/v1/canvas/catalog", middleware.TokenAuth(), GetCanvasCatalog)
+	for _, test := range []struct {
+		name    string
+		token   model.Token
+		priced  bool
+		visible bool
+	}{
+		{"priced authorized channel", authorizedToken, true, true},
+		{"unpriced authorized channel", authorizedToken, false, true},
+		{"priced channel outside token group", otherGroupToken, true, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			modes, prices := map[string]string{}, map[string]string{}
+			if test.priced {
+				modes[modelID] = "tiered_expr"
+				prices[modelID] = `u("seconds") * 0.125`
+			}
+			withTieredBillingConfig(t, modes, prices)
+			response := canvasBridgeRequest(t, router, http.MethodGet, "/v1/canvas/catalog", test.token.Key, nil)
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			var catalog struct {
+				Models []canvasCatalogModel `json:"models"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &catalog))
+			if !test.visible {
+				assert.Empty(t, catalog.Models)
+				return
+			}
+			require.Len(t, catalog.Models, 1)
+			item := catalog.Models[0]
+			assert.Equal(t, modelID, item.ID)
+			assert.Equal(t, "video", item.MediaType)
+			assert.Equal(t, "newapi-video-v1", item.Contract)
+			assert.Equal(t, test.priced, item.Available, item.UnavailableReason)
+			if test.priced {
+				assert.Empty(t, item.UnavailableReason)
+				router.POST("/v1/videos", func(c *gin.Context) {
+					defer common.CleanupBodyStorage(c)
+					c.Next()
+				}, middleware.TokenAuth(), middleware.RouteTaskPluginEndpoint(), middleware.PrepareTaskPluginEndpoint(), middleware.Distribute(), func(c *gin.Context) {
+					assert.Equal(t, channel.Id, common.GetContextKeyInt(c, constant.ContextKeyChannelId))
+					pinned, found := common.GetContextKeyType[jsplugin.PinnedEndpoint](c, jsplugin.ContextKeyPinnedEndpoint)
+					require.True(t, found)
+					assert.Same(t, binding.Plugin, pinned.Plugin)
+					assert.Equal(t, modelID, pinned.Model)
+					c.Status(http.StatusNoContent)
+				})
+				prepared := canvasBridgeRequest(t, router, http.MethodPost, "/v1/videos", test.token.Key, map[string]any{
+					"model": item.ID, "prompt": "A still landscape", "seconds": 5, "resolution": "360p",
+				})
+				require.Equal(t, http.StatusNoContent, prepared.Code, prepared.Body.String())
+			} else {
+				assert.Equal(t, "missing_pricing", item.UnavailableReason)
+			}
+		})
+	}
+	assert.Zero(t, transport.requests.Load(), "catalog must not call an upstream provider")
+}
+
 func TestCanvasDynamicKlongUpscale(t *testing.T) {
 	const (
 		upscale = "视频超分"

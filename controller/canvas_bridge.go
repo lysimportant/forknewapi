@@ -104,14 +104,15 @@ var canvasYuanVideoInputs = map[string]canvasVideoInputProfile{
 
 // canvasCandidate 保存授权范围内的一条路由；Channel 从数据库读取时排除渠道凭据。
 type canvasCandidate struct {
-	ChannelSetting dto.ChannelSettings
-	Group          string
-	Channel        *model.Channel
-	OtherSettings  dto.ChannelOtherSettings
-	Plugin         *jsplugin.LoadedPlugin
-	PluginManaged  bool
-	Generation     *jsplugin.RoutingGeneration
-	UpstreamModel  string
+	ChannelSetting             dto.ChannelSettings
+	Group                      string
+	Channel                    *model.Channel
+	OtherSettings              dto.ChannelOtherSettings
+	Plugin                     *jsplugin.LoadedPlugin
+	PluginManaged              bool
+	Generation                 *jsplugin.RoutingGeneration
+	UpstreamModel              string
+	UnpricedStaticVideoOverlap bool
 }
 
 // canvasProfile 表示明确端点对应的 Canvas 合同；不通过模型名称推断媒体能力。
@@ -131,11 +132,13 @@ type canvasEstimateFailure struct {
 // Error 返回面向调用方的有界错误说明。
 func (failure *canvasEstimateFailure) Error() string { return failure.Message }
 
+var canvasVideoProfile = canvasProfile{MediaType: "video", Contract: "newapi-video-v1", Path: "/v1/videos"}
+
 // canvasProfiles 是宿主已实现且 Canvas 可直接调用的固定路径，不允许自定义请求地址。
 var canvasProfiles = []canvasProfile{
 	{MediaType: "text", Contract: "openai-chat-completions", Path: "/v1/chat/completions"},
 	{MediaType: "image", Contract: "openai-images", Path: "/v1/images/generations"},
-	{MediaType: "video", Contract: "newapi-video-v1", Path: "/v1/videos"},
+	canvasVideoProfile,
 	{MediaType: "audio", Contract: "openai-audio", Path: "/v1/audio/speech"},
 }
 
@@ -308,8 +311,23 @@ func canvasAuthorizedModels(c *gin.Context) (modelListGroups, map[string][]canva
 		}
 	}
 	names := make([]string, 0, len(byModel))
-	for name := range byModel {
+	for name, candidates := range byModel {
 		names = append(names, name)
+		if len(candidates) < 2 {
+			continue
+		}
+		if canonical, declared := generation.CanonicalModel(name); !declared || canonical != name {
+			continue
+		}
+		// 目录和估价只考虑当前 Key 可选的静态视频渠道，避免动态插件掩盖同名渠道的定价冲突。
+		if slices.ContainsFunc(candidates, func(candidate canvasCandidate) bool {
+			return candidate.Plugin != nil && candidate.Plugin.Meta.ModelRouting != "channel" &&
+				candidate.supports(name, canvasVideoProfile) && !candidate.priced(name)
+		}) {
+			for i := range candidates {
+				candidates[i].UnpricedStaticVideoOverlap = true
+			}
+		}
 	}
 	if len(names) != 0 {
 		var records []model.Model
@@ -350,15 +368,20 @@ func (candidate canvasCandidate) supports(name string, profile canvasProfile) bo
 		return false
 	}
 	if candidate.Channel.Type == constant.ChannelTypeTaskPlugin && candidate.Plugin.Meta.ModelRouting == "channel" {
-		// 渠道模式不注册全局模型；只开放真实入口能够固定到同一插件的精确渠道名。
-		if _, declared := candidate.Generation.CanonicalModel(name); declared {
-			return false
+		pluginKey := candidate.Plugin.Meta.Key
+		if canonical, declared := candidate.Generation.CanonicalModel(name); declared {
+			// 视频入口会合并精确同名的静态声明与已启用的渠道插件。
+			if protocol != "openai_video" || canonical != name || candidate.UnpricedStaticVideoOverlap ||
+				!slices.Contains(model.ChannelScopedTaskPluginKeys(candidate.Generation, name), pluginKey) {
+				return false
+			}
+		} else {
+			target, resolved := model.ResolveTaskModelAlias(candidate.Generation, name)
+			if !resolved || !target.ChannelScoped || target.Alias != name || target.PluginKey != pluginKey {
+				return false
+			}
 		}
-		target, resolved := model.ResolveTaskModelAlias(candidate.Generation, name)
-		if !resolved || !target.ChannelScoped || target.Alias != name || target.PluginKey != candidate.Plugin.Meta.Key {
-			return false
-		}
-		binding, found := candidate.Generation.LookupPluginEndpoint(http.MethodPost, profile.Path, target.PluginKey)
+		binding, found := candidate.Generation.LookupPluginEndpoint(http.MethodPost, profile.Path, pluginKey)
 		return found && binding.Plugin == candidate.Plugin && binding.Protocol == protocol
 	}
 	if !slices.Contains(candidate.Plugin.Meta.Models, candidate.UpstreamModel) {

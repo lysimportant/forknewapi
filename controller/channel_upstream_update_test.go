@@ -31,7 +31,7 @@ func registerModelDiscoveryTestPlugin(t *testing.T, manifestFields string) strin
 	t.Helper()
 	const key = "model-discovery-test"
 	source := fmt.Sprintf(`
-export const meta = {apiVersion: 1, key: %q, name: "Discovery", version: "1.0.0", author: {name: "Test"}, models: ["wan3.0-video", "minimax-h3", "seedance-2-0-official"], fetchMode: "per_task"%s};
+export const meta = {apiVersion: 1, key: %q, name: "Discovery", version: "1.0.0", author: {name: "Test"}, models: ["wan3.0-video", "discovery-case-video", "seedance-2-0-official"], fetchMode: "per_task"%s};
 export function buildSubmitRequest() { return {}; }
 export function parseSubmitResponse() { return {}; }
 export function buildQueryRequest() { return {}; }
@@ -182,7 +182,7 @@ func TestFetchTaskPluginModelsUsesDeclaredCatalogWithoutDiscovery(t *testing.T) 
 	response := previewTaskPluginModels(t, map[string]any{"type": constant.ChannelTypeTaskPlugin, "task_plugin_key": key})
 	require.True(t, response.Success, response.Message)
 	assert.Equal(t, "plugin", response.Source)
-	assert.Equal(t, []string{"wan3.0-video", "minimax-h3", "seedance-2-0-official"}, response.Data)
+	assert.Equal(t, []string{"wan3.0-video", "discovery-case-video", "seedance-2-0-official"}, response.Data)
 	assert.Empty(t, response.UnsupportedModels)
 
 	unknown := previewTaskPluginModels(t, map[string]any{"type": constant.ChannelTypeTaskPlugin, "task_plugin_key": "unknown-plugin"})
@@ -346,7 +346,7 @@ func TestFetchTaskPluginModelAliases(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/openapi/v1/models", r.URL.Path)
 		assert.Equal(t, "Bearer fixture-key", r.Header.Get("Authorization"))
-		_, _ = w.Write([]byte(`{"data":[{"id":"wan3.0-video"},{"id":"minimax-h3"},{"id":"unknown-new-model"}]}`))
+		_, _ = w.Write([]byte(`{"data":[{"id":"wan3.0-video"},{"id":"discovery-case-video"},{"id":"unknown-new-model"}]}`))
 	}))
 	defer server.Close()
 	response := previewTaskPluginModels(t, map[string]any{
@@ -354,7 +354,7 @@ func TestFetchTaskPluginModelAliases(t *testing.T) {
 		"base_url": server.URL + "/openapi/v1", "key": "fixture-key",
 	})
 	require.True(t, response.Success, response.Message)
-	assert.Equal(t, []string{"Yuan-Wan", "minimax-h3"}, response.Data)
+	assert.Equal(t, []string{"Yuan-Wan", "discovery-case-video"}, response.Data)
 	assert.Equal(t, map[string]string{"Yuan-Wan": "wan3.0-video"}, response.ModelMapping)
 	assert.Equal(t, []string{"unknown-new-model"}, response.UnsupportedModels)
 	baseURL := server.URL + "/openapi/v1"
@@ -362,7 +362,7 @@ func TestFetchTaskPluginModelAliases(t *testing.T) {
 	channel := &model.Channel{Type: constant.ChannelTypeTaskPlugin, Key: "fixture-key", BaseURL: &baseURL, Setting: &setting}
 	ids, err := fetchChannelUpstreamModelIDs(channel)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"wan3.0-video", "minimax-h3"}, ids)
+	assert.Equal(t, []string{"wan3.0-video", "discovery-case-video"}, ids)
 
 	db := setupModelListControllerTestDB(t)
 	existingMapping := `{"custom":"wan3.0-video"}`
@@ -829,7 +829,7 @@ func TestFetchTaskPluginModelsCreatePreviewFiltersCatalogAndJoinsBasePath(t *tes
 			received := make(chan *http.Request, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				received <- r.Clone(r.Context())
-				_, _ = w.Write([]byte(`{"data":[{"id":"wan3.0-video"},{"id":"seedance-2.5"},{"id":"minimax-h3"},{"id":"MiniMax-H3"},{"id":"wan3.0-video"},{"id":""}]}`))
+				_, _ = w.Write([]byte(`{"data":[{"id":"wan3.0-video"},{"id":"seedance-2.5"},{"id":"discovery-case-video"},{"id":"Discovery-Case-Video"},{"id":"wan3.0-video"},{"id":""}]}`))
 			}))
 			defer server.Close()
 			response := previewTaskPluginModels(t, map[string]any{
@@ -839,8 +839,8 @@ func TestFetchTaskPluginModelsCreatePreviewFiltersCatalogAndJoinsBasePath(t *tes
 			})
 			require.True(t, response.Success, response.Message)
 			require.Equal(t, "upstream", response.Source)
-			assert.Equal(t, []string{"wan3.0-video", "minimax-h3"}, response.Data)
-			assert.Equal(t, []string{"seedance-2.5", "MiniMax-H3"}, response.UnsupportedModels)
+			assert.Equal(t, []string{"wan3.0-video", "discovery-case-video"}, response.Data)
+			assert.Equal(t, []string{"seedance-2.5", "Discovery-Case-Video"}, response.UnsupportedModels)
 			request := <-received
 			wantPath := "/v1/models"
 			if basePath == "/proxy/v1" {
@@ -1227,7 +1227,7 @@ func TestFailedTaskPluginDetectionPreservesChannelModels(t *testing.T) {
 				_, _ = w.Write([]byte(test.body))
 			}))
 			defer server.Close()
-			channel := &model.Channel{Type: constant.ChannelTypeTaskPlugin, Name: test.name, Key: "sync-key", BaseURL: &server.URL, Models: "wan3.0-video,minimax-h3"}
+			channel := &model.Channel{Type: constant.ChannelTypeTaskPlugin, Name: test.name, Key: "sync-key", BaseURL: &server.URL, Models: "wan3.0-video,discovery-case-video"}
 			channel.SetSetting(dto.ChannelSettings{TaskPluginKey: key})
 			settings := dto.ChannelOtherSettings{UpstreamModelUpdateCheckEnabled: true, UpstreamModelUpdateAutoSyncEnabled: true}
 			channel.SetOtherSettings(settings)
@@ -1238,7 +1238,7 @@ func TestFailedTaskPluginDetectionPreservesChannelModels(t *testing.T) {
 			assert.Zero(t, autoAdded)
 			reloaded, err := model.GetChannelById(channel.Id, true)
 			require.NoError(t, err)
-			assert.Equal(t, "wan3.0-video,minimax-h3", reloaded.Models)
+			assert.Equal(t, "wan3.0-video,discovery-case-video", reloaded.Models)
 			assert.Empty(t, reloaded.GetOtherSettings().UpstreamModelUpdateLastDetectedModels)
 			assert.Empty(t, reloaded.GetOtherSettings().UpstreamModelUpdateLastRemovedModels)
 			if test.name == "no supported models" {
@@ -1378,14 +1378,14 @@ func TestFetchTaskPluginGeminiModelsPaginatesAndPreservesExactIDs(t *testing.T) 
 			return
 		}
 		if r.URL.Query().Get("pageToken") == "last-page" {
-			_, _ = w.Write([]byte(`{"models":[{"name":"models/minimax-h3"}],"nextPageToken":"terminal-page"}`))
+			_, _ = w.Write([]byte(`{"models":[{"name":"models/discovery-case-video"}],"nextPageToken":"terminal-page"}`))
 			return
 		}
 		if r.URL.Query().Get("pageToken") == "terminal-page" {
 			_, _ = w.Write([]byte(`{}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"models":[{"name":"models/wan3.0-video"},{"name":"models/MiniMax-H3"}],"nextPageToken":"next-page"}`))
+		_, _ = w.Write([]byte(`{"models":[{"name":"models/wan3.0-video"},{"name":"models/Discovery-Case-Video"}],"nextPageToken":"next-page"}`))
 	}))
 	defer server.Close()
 	response := previewTaskPluginModels(t, map[string]any{
@@ -1393,8 +1393,8 @@ func TestFetchTaskPluginGeminiModelsPaginatesAndPreservesExactIDs(t *testing.T) 
 		"base_url": server.URL + "/v1beta", "key": "gemini-key",
 	})
 	require.True(t, response.Success, response.Message)
-	assert.Equal(t, []string{"wan3.0-video", "minimax-h3"}, response.Data)
-	assert.Equal(t, []string{"MiniMax-H3"}, response.UnsupportedModels)
+	assert.Equal(t, []string{"wan3.0-video", "discovery-case-video"}, response.Data)
+	assert.Equal(t, []string{"Discovery-Case-Video"}, response.UnsupportedModels)
 	assert.Equal(t, int32(4), requests.Load())
 }
 
@@ -1463,7 +1463,7 @@ func TestFetchTaskPluginBailianModelsUsesNativePathAndPaginates(t *testing.T) {
 		assert.Equal(t, "Bearer bailian-key", r.Header.Get("Authorization"))
 		assert.Equal(t, "20", r.URL.Query().Get("page_size"))
 		if r.URL.Query().Get("page_no") == "2" {
-			_, _ = w.Write([]byte(`{"success":true,"output":{"total":21,"page_no":2,"page_size":20,"models":[{"model":"minimax-h3"}]}}`))
+			_, _ = w.Write([]byte(`{"success":true,"output":{"total":21,"page_no":2,"page_size":20,"models":[{"model":"discovery-case-video"}]}}`))
 			return
 		}
 		models := []map[string]string{{"model": "wan3.0-video"}}
@@ -1484,7 +1484,7 @@ func TestFetchTaskPluginBailianModelsUsesNativePathAndPaginates(t *testing.T) {
 		"base_url": server.URL + "/compatible-mode/v1", "key": "bailian-key",
 	})
 	require.True(t, response.Success, response.Message)
-	assert.Equal(t, []string{"wan3.0-video", "minimax-h3"}, response.Data)
+	assert.Equal(t, []string{"wan3.0-video", "discovery-case-video"}, response.Data)
 	assert.Len(t, response.UnsupportedModels, 19)
 	assert.Equal(t, int32(2), requests.Load())
 }
@@ -1508,7 +1508,7 @@ func TestFetchTaskPluginBailianModelsValidatesResponse(t *testing.T) {
 		}, wantError: "repeated model ID"},
 		{name: "total changed", bodies: []string{
 			`{"success":true,"output":{"total":2,"page_no":1,"page_size":20,"models":[{"model":"wan3.0-video"}]}}`,
-			`{"success":true,"output":{"total":1,"page_no":2,"page_size":20,"models":[{"model":"minimax-h3"}]}}`,
+			`{"success":true,"output":{"total":1,"page_no":2,"page_size":20,"models":[{"model":"discovery-case-video"}]}}`,
 		}, wantError: "total changed"},
 	}
 	for _, test := range tests {

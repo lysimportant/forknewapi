@@ -254,7 +254,11 @@ function UsersPage() {
   )
 }
 
-async function renderUsersList(emptyInvitation = false) {
+async function renderUsersList(
+  emptyInvitation = false,
+  frozenQuota?: number,
+  inviterId = emptyInvitation ? 0 : 42
+) {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 100 })
   const usersResponse = {
     data: {
@@ -275,7 +279,8 @@ async function renderUsersList(emptyInvitation = false) {
             group: 'default',
             aff_count: emptyInvitation ? 0 : 2,
             aff_history_quota: emptyInvitation ? 0 : 500000,
-            inviter_id: emptyInvitation ? 0 : 42,
+            ...(frozenQuota !== undefined && { aff_frozen_quota: frozenQuota }),
+            inviter_id: inviterId,
           },
         ],
         total: 1,
@@ -334,7 +339,88 @@ it('sends balance sorting to the server and keeps invitation details on two line
     screen.queryByRole('button', { name: 'Total Used' })
   ).not.toBeInTheDocument()
   expect(screen.getByText('Inviter ID: 42')).toBeInTheDocument()
-  expect(screen.getByText(/Invited 2 users · Earnings:/)).toBeInTheDocument()
+  const earnings = screen.getByText(/Invited 2 users · Earnings:/)
+  expect(earnings).toBeInTheDocument()
+  await userEvent.hover(earnings)
+  expect(screen.queryByText('Frozen')).not.toBeInTheDocument()
+})
+
+it('shows frozen invitation rewards on hover without increasing total earnings', async () => {
+  await renderUsersList(false, 125000)
+  const row = screen.getByRole('row', {
+    name: /long-user-name-for-table-layout/,
+  })
+  const earnings = within(row).getByText(/Invited 2 users · Earnings:/)
+  expect(earnings).toHaveTextContent(/^Invited 2 users · Earnings: \$1$/)
+  expect(within(row).getByText('Inviter ID: 42')).toBeInTheDocument()
+
+  const trigger = earnings.closest<HTMLElement>('[data-slot="tooltip-trigger"]')
+  if (!trigger) throw new Error('Invitation tooltip trigger was not rendered')
+  expect(trigger).toHaveAttribute('tabindex', '0')
+  await userEvent.hover(trigger)
+  expect(await screen.findByText('Frozen: $0.25')).toBeVisible()
+  expect(earnings).toHaveTextContent(/^Invited 2 users · Earnings: \$1$/)
+})
+
+it('shows a known zero frozen invitation reward when focused with the keyboard', async () => {
+  await renderUsersList(false, 0)
+  const earnings = screen.getByText(/Invited 2 users · Earnings:/)
+  const trigger = earnings.closest<HTMLElement>('[data-slot="tooltip-trigger"]')
+  if (!trigger) throw new Error('Invitation tooltip trigger was not rendered')
+  expect(trigger).toHaveAttribute('tabindex', '0')
+  const user = userEvent.setup()
+  for (let step = 0; step < 40 && document.activeElement !== trigger; step++) {
+    await user.tab()
+  }
+  expect(trigger).toHaveFocus()
+  expect(await screen.findByText('Frozen: $0')).toBeVisible()
+  await user.keyboard('{Escape}')
+  await waitFor(() =>
+    expect(screen.queryByText('Frozen: $0')).not.toBeInTheDocument()
+  )
+})
+
+it('keeps an inviter-only row as plain text even when the response includes zero frozen quota', async () => {
+  await renderUsersList(true, 0, 42)
+  const inviter = screen.getByText('Inviter ID: 42')
+  expect(inviter).toBeVisible()
+  expect(inviter.closest('[tabindex], button')).toBeNull()
+  await userEvent.hover(inviter)
+  expect(screen.queryByText('Frozen: $0')).not.toBeInTheDocument()
+  expect(screen.queryByText(/Earnings:/)).not.toBeInTheDocument()
+})
+
+it('opens translated frozen invitation rewards by tapping the mobile card', async () => {
+  const originalMatchMedia = window.matchMedia
+  const matchMedia = vi
+    .spyOn(window, 'matchMedia')
+    .mockImplementation((query) => ({
+      ...originalMatchMedia(query),
+      matches: query.includes('max-width'),
+    }))
+  i18n.addResourceBundle('zh', 'translation', zh.translation)
+  await i18n.changeLanguage('zh')
+  try {
+    await renderUsersList(false, 125000)
+    const trigger = screen.getByRole('button', {
+      name: '邀请 2 人 · 收益: $1',
+    })
+    await userEvent.click(trigger)
+    const detail = await screen.findByRole('dialog', {
+      name: i18n.t('Invite Info'),
+    })
+    expect(within(detail).getByText('冻结中')).toBeInTheDocument()
+    expect(within(detail).getByText('$0.25')).toBeInTheDocument()
+    expect(within(detail).getByText('$1')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    expect(trigger).toHaveFocus()
+  } finally {
+    await i18n.changeLanguage('en')
+    matchMedia.mockRestore()
+  }
 })
 
 it('shows balance above usage on mobile cards in Chinese', async () => {
@@ -366,7 +452,7 @@ it('shows balance above usage on mobile cards in Chinese', async () => {
 
 it('combines creation and last login into one column with full dates visible directly', async () => {
   vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 8, 8, 12))
-  await renderUsersList(true)
+  await renderUsersList(true, 0)
   expect(screen.getByRole('columnheader', { name: /Time/ })).toBeInTheDocument()
   expect(
     screen.queryByRole('columnheader', { name: /Last Login/ })

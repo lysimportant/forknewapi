@@ -17,13 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef } from '@tanstack/react-table'
-import { useMemo } from 'react'
+import { type ReactNode, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ActivityTimeCell } from '@/components/activity-time-cell'
-import { BadgeCell } from '@/components/data-table'
+import { BadgeCell, TruncatedCell } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
 import { LongText } from '@/components/long-text'
+import { QuotaDetailsPopover } from '@/components/quota-details-popover'
 import { StatusBadge } from '@/components/status-badge'
 import { TableId } from '@/components/table-id'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -32,6 +33,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { useMediaQuery } from '@/hooks'
 import { getCurrencyDisplay } from '@/lib/currency'
 import { formatQuota } from '@/lib/format'
 import { useSystemConfigStore } from '@/stores/system-config-store'
@@ -48,6 +50,7 @@ import { UserQuotaCell } from './user-quota-cell'
 
 export function useUsersColumns(): ColumnDef<User>[] {
   const { t } = useTranslation()
+  const isMobile = useMediaQuery('(max-width: 640px)')
   const currencyConfig = useSystemConfigStore((state) => state.config.currency)
   const { meta: currency } = getCurrencyDisplay()
   const quotaUnit = currency.kind === 'tokens' ? t('Tokens') : currency.symbol
@@ -242,26 +245,69 @@ export function useUsersColumns(): ColumnDef<User>[] {
           const user = row.original
           const affCount = user.aff_count || 0
           const affHistoryQuota = user.aff_history_quota || 0
+          const frozenQuota = user.aff_frozen_quota
           const inviterId = user.inviter_id || 0
+          const hasEarnings = affCount > 0 || affHistoryQuota !== 0
 
-          if (affCount === 0 && affHistoryQuota === 0 && inviterId === 0) {
+          if (!hasEarnings && inviterId === 0) {
             return <span className='text-muted-foreground text-sm'>—</span>
           }
 
+          let earningsLine: ReactNode = null
+          if (hasEarnings) {
+            const invited = t('Invited {{count}} users', { count: affCount })
+            const earnings = t('Earnings')
+            const totalEarnings = formatQuota(affHistoryQuota)
+            const earningsText = (
+              <>
+                {invited} · {earnings}:{' '}
+                <span className='tabular-nums'>{totalEarnings}</span>
+              </>
+            )
+
+            if (typeof frozenQuota !== 'number') {
+              earningsLine = <LongText>{earningsText}</LongText>
+            } else {
+              const label = `${invited} · ${earnings}: ${totalEarnings}`
+              const frozen = t('Frozen')
+              const frozenValue = formatQuota(frozenQuota)
+              earningsLine = isMobile ? (
+                <QuotaDetailsPopover
+                  title={t('Invite Info')}
+                  triggerLabel={label}
+                  triggerClassName='text-xs'
+                  description={invited}
+                  details={[
+                    { label: earnings, value: totalEarnings },
+                    { label: frozen, value: frozenValue },
+                  ]}
+                >
+                  <span className='min-w-0 truncate'>{earningsText}</span>
+                </QuotaDetailsPopover>
+              ) : (
+                <TruncatedCell
+                  className='cursor-help'
+                  tabIndex={0}
+                  tooltipContent={
+                    <div className='space-y-1'>
+                      <div>{label}</div>
+                      <div>
+                        {frozen}: {frozenValue}
+                      </div>
+                    </div>
+                  }
+                >
+                  {earningsText}
+                </TruncatedCell>
+              )
+            }
+          }
           return (
             <div
               data-table-text='secondary'
               className='min-w-0 space-y-1 text-xs font-normal'
             >
-              {(affCount > 0 || affHistoryQuota !== 0) && (
-                <LongText>
-                  {t('Invited {{count}} users', { count: affCount })} ·{' '}
-                  {t('Earnings')}:{' '}
-                  <span className='tabular-nums'>
-                    {formatQuota(affHistoryQuota)}
-                  </span>
-                </LongText>
-              )}
+              {earningsLine}
               {inviterId > 0 && (
                 <LongText className='text-muted-foreground'>
                   {t('Inviter ID: {{id}}', { id: inviterId })}
@@ -272,7 +318,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
         },
         size: 240,
         enableSorting: false,
-        meta: { mobileHidden: true },
+        meta: { mobileOrder: 50 },
       },
       {
         accessorKey: 'created_at',
@@ -298,6 +344,6 @@ export function useUsersColumns(): ColumnDef<User>[] {
     ],
     // formatQuota reads the currency configuration from the store.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, quotaUnit, currencyConfig]
+    [t, quotaUnit, currencyConfig, isMobile]
   )
 }

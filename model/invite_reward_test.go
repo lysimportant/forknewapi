@@ -485,6 +485,56 @@ func TestInviteRewardSummaryIncludesBeyondDetailPage(t *testing.T) {
 	}
 }
 
+func TestInviteRewardFrozenQuotasByUser(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			openInviteRewardTestDB(t, dialect)
+			now := common.GetTimestamp()
+			owner := newInviteRewardTestUser(t, 0, 0)
+			other := newInviteRewardTestUser(t, 0, 0)
+			empty := newInviteRewardTestUser(t, 0, 0)
+			giftOnly := newInviteRewardTestUser(t, 0, 0)
+			common.InviteRewardFreezeHours = 1
+
+			for i := range 51 {
+				seedInviteReward(t, owner.Id, InviteRewardKindTopUp, 100, now-5000-int64(i))
+			}
+			seedInviteReward(t, owner.Id, InviteRewardKindHistory, 800, now)
+			seedInviteReward(t, owner.Id, InviteRewardKindTopUp, 700, now-inviteRewardTestFreeze)
+			seedInviteReward(t, owner.Id, InviteRewardKindInviter, 600, now-3600)
+			seedInviteReward(t, owner.Id, InviteRewardKindInviter, 200, now)
+			partial := seedInviteReward(t, owner.Id, InviteRewardKindTopUp, 300, now)
+			require.NoError(t, DB.Model(partial).Update("remaining_quota", 120).Error)
+			require.NoError(t, DB.Model(&User{}).Where("id = ?", owner.Id).Update("aff_quota", gorm.Expr("aff_quota - ?", 180)).Error)
+			withdrawn := seedInviteReward(t, owner.Id, InviteRewardKindTopUp, 400, now)
+			require.NoError(t, DB.Model(withdrawn).Update("remaining_quota", 0).Error)
+			require.NoError(t, DB.Model(&User{}).Where("id = ?", owner.Id).Update("aff_quota", gorm.Expr("aff_quota - ?", 400)).Error)
+			claimed, err := ClaimInviteReward(DB, owner.Id, "count-only", InviteRewardKindInviter, 0, now)
+			require.NoError(t, err)
+			require.True(t, claimed)
+			for _, userID := range []int{owner.Id, giftOnly.Id} {
+				claimed, err := ClaimInviteReward(DB, userID, "gift", InviteRewardKindInvitee, 500, now)
+				require.NoError(t, err)
+				require.True(t, claimed)
+			}
+			seedInviteReward(t, other.Id, InviteRewardKindTopUp, 900, now)
+
+			quotas, err := GetInviteRewardFrozenQuotas([]int{owner.Id, empty.Id, giftOnly.Id})
+			require.NoError(t, err)
+			assert.Equal(t, 5420, quotas[owner.Id])
+			assert.Zero(t, quotas[empty.Id])
+			assert.Zero(t, quotas[giftOnly.Id])
+			assert.NotContains(t, quotas, other.Id)
+			ownerSummary, err := GetInviteRewardSummary(owner.Id)
+			require.NoError(t, err)
+			assert.Equal(t, quotas[owner.Id], ownerSummary.FrozenQuota)
+			quotas, err = GetInviteRewardFrozenQuotas([]int{other.Id, owner.Id})
+			require.NoError(t, err)
+			assert.Equal(t, map[int]int{owner.Id: 5420, other.Id: 900}, quotas)
+		})
+	}
+}
+
 // TestInviteRewardFreezeBoundary 覆盖 47:59:59 拒绝、48:00:00 允许，以及改变本地时间
 // 不能提前提现（服务端时间才是唯一判据）。
 func TestInviteRewardFreezeBoundary(t *testing.T) {

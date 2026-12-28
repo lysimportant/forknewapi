@@ -221,6 +221,10 @@ function isNavItemVisible(
     return userChat.chat !== false
   }
 
+  if (item.type === 'daily-check-in') {
+    return adminConfig.chat.enabled && userConfig?.chat?.enabled !== false
+  }
+
   // Handle direct link type
   if ('url' in item && item.url) {
     const configUrls = item.configUrls ?? [item.url]

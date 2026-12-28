@@ -25,6 +25,7 @@ import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react'
 import {
   Activity,
   Box,
+  CalendarDays,
   ClipboardList,
   CreditCard,
   FileText,
@@ -50,6 +51,8 @@ import { useTranslation } from 'react-i18next'
 import type { SidebarBadges, SidebarData } from '@/components/layout/types'
 import { ROLE } from '@/lib/roles'
 
+import { useStatus } from './use-status'
+
 function createSidebarIcon(icon: IconSvgElement) {
   return function SidebarIcon(props: { className?: string }) {
     return createElement(HugeiconsIcon, {
@@ -72,6 +75,7 @@ const StudioVideoIcon = createSidebarIcon(Video01Icon)
  */
 export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
   const { t } = useTranslation()
+  const { status } = useStatus()
 
   return {
     navGroups: [
@@ -104,6 +108,15 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             url: '/studio/video',
             icon: StudioVideoIcon,
           },
+          ...(status?.checkin_enabled === true
+            ? [
+                {
+                  title: t('Daily Check-in'),
+                  icon: CalendarDays,
+                  type: 'daily-check-in' as const,
+                },
+              ]
+            : []),
         ],
       },
       {

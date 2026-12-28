@@ -17,14 +17,30 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { lazy, Suspense, useRef, useState, type MouseEvent } from 'react'
+import { useTranslation } from 'react-i18next'
 
-import { Sidebar, SidebarContent, SidebarRail } from '@/components/ui/sidebar'
+import { Dialog } from '@/components/dialog'
+import { LoadingState } from '@/components/loading-state'
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarRail,
+  useSidebar,
+} from '@/components/ui/sidebar'
 import { useLayout } from '@/context/layout-provider'
 import { useSidebarView } from '@/hooks/use-sidebar-view'
+import { useStatus } from '@/hooks/use-status'
 import { MOTION_TRANSITION, MOTION_VARIANTS } from '@/lib/motion'
 
 import { NavGroup } from './nav-group'
 import { SidebarViewHeader } from './sidebar-view-header'
+
+const CheckinCalendarCard = lazy(() =>
+  import('@/features/profile/components/checkin-calendar-card').then(
+    (module) => ({ default: module.CheckinCalendarCard })
+  )
+)
 
 /**
  * Application sidebar.
@@ -44,34 +60,84 @@ import { SidebarViewHeader } from './sidebar-view-header'
  * in the registry; this component requires no changes.
  */
 export function AppSidebar() {
+  const { t } = useTranslation()
   const { collapsible, variant } = useLayout()
+  const { isMobile, setOpenMobile } = useSidebar()
   const { key, view, navGroups } = useSidebarView()
+  const { status } = useStatus()
   const shouldReduce = useReducedMotion()
+  const [checkinOpen, setCheckinOpen] = useState(false)
+  const returnFocus = useRef<HTMLButtonElement | null>(null)
+  const checkinEnabled = status?.checkin_enabled === true
+
+  function openCheckin(event: MouseEvent<HTMLButtonElement>) {
+    returnFocus.current = isMobile
+      ? document.querySelector<HTMLButtonElement>(
+          '[data-slot="sidebar-trigger"]'
+        )
+      : event.currentTarget
+    if (isMobile) setOpenMobile(false)
+    setCheckinOpen(true)
+  }
 
   return (
-    <Sidebar collapsible={collapsible} variant={variant}>
-      {view && <SidebarViewHeader view={view} />}
+    <>
+      <Sidebar collapsible={collapsible} variant={variant}>
+        {view && <SidebarViewHeader view={view} />}
 
-      <SidebarContent className='py-2'>
-        <AnimatePresence mode='wait' initial={false}>
-          <motion.div
-            key={key}
-            initial={
-              shouldReduce ? false : MOTION_VARIANTS.sidebarSlide.initial
-            }
-            animate={MOTION_VARIANTS.sidebarSlide.animate}
-            exit={shouldReduce ? undefined : MOTION_VARIANTS.sidebarSlide.exit}
-            transition={MOTION_TRANSITION.fast}
-            className='flex flex-col'
-          >
-            {navGroups.map((props) => (
-              <NavGroup key={props.id || props.title} {...props} />
-            ))}
-          </motion.div>
-        </AnimatePresence>
-      </SidebarContent>
+        <SidebarContent className='py-2'>
+          <AnimatePresence mode='wait' initial={false}>
+            <motion.div
+              key={key}
+              initial={
+                shouldReduce ? false : MOTION_VARIANTS.sidebarSlide.initial
+              }
+              animate={MOTION_VARIANTS.sidebarSlide.animate}
+              exit={
+                shouldReduce ? undefined : MOTION_VARIANTS.sidebarSlide.exit
+              }
+              transition={MOTION_TRANSITION.fast}
+              className='flex flex-col'
+            >
+              {navGroups.map((props) => (
+                <NavGroup
+                  key={props.id || props.title}
+                  {...props}
+                  checkinOpen={checkinOpen}
+                  onCheckinOpen={openCheckin}
+                />
+              ))}
+            </motion.div>
+          </AnimatePresence>
+        </SidebarContent>
 
-      <SidebarRail />
-    </Sidebar>
+        <SidebarRail />
+      </Sidebar>
+      <Dialog
+        open={checkinOpen && checkinEnabled}
+        onOpenChange={setCheckinOpen}
+        onOpenChangeComplete={(open) => {
+          if (open) return
+          returnFocus.current?.focus()
+          returnFocus.current = null
+          setCheckinOpen(false)
+        }}
+        title={t('Daily Check-in')}
+        headerClassName='sr-only'
+        contentClassName='pt-11 sm:pt-11'
+      >
+        {checkinOpen && checkinEnabled && (
+          <Suspense fallback={<LoadingState />}>
+            <CheckinCalendarCard
+              checkinEnabled={checkinEnabled}
+              turnstileEnabled={Boolean(
+                status?.turnstile_check && status?.turnstile_site_key
+              )}
+              turnstileSiteKey={status?.turnstile_site_key || ''}
+            />
+          </Suspense>
+        )}
+      </Dialog>
+    </>
   )
 }

@@ -1028,6 +1028,7 @@ func TestCanvasBridgeHailuoMappedH3(t *testing.T) {
 			"type": constant.ChannelTypeTaskPlugin, "setting": `{"task_plugin_key":"hailuo"}`,
 			"model_mapping": `{"canvas-h3-alias":"h3"}`,
 		}).Error)
+		model.InitChannelCache()
 		withTieredBillingConfig(t, map[string]string{"canvas-h3-alias": "tiered_expr"}, map[string]string{
 			"canvas-h3-alias": `u("seconds") * 0.2 + u("input_images") * 0.001`,
 		})

@@ -31,8 +31,8 @@ func TestCanvasYuanDynamicPricing(t *testing.T) {
 		map[string]string{"future-yuan-call": "tiered_expr", "future-yuan-seconds": "tiered_expr", "Yuan-Seedance-2.5-LW": "tiered_expr"},
 		map[string]string{
 			"future-yuan-call":     `tier("base", u("count") * 0.2)`,
-			"future-yuan-seconds":  `tier("base", u("seconds") * (u("resolution") == "1080p" ? 0.3 : 0.1))`,
-			"Yuan-Seedance-2.5-LW": `u("seconds") * (u("resolution") == "720p" ? 0.2 : 0.3)`,
+			"future-yuan-seconds":  `tier("base", u("seconds") * (u("resolution") == "1080P" ? 0.3 : 0.1))`,
+			"Yuan-Seedance-2.5-LW": `u("seconds") * (u("resolution") == "720P" ? 0.2 : 0.3)`,
 		},
 	)
 	router := gin.New()

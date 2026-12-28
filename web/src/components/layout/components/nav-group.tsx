@@ -18,7 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { Link, useLocation } from '@tanstack/react-router'
 import { ChevronRight, ExternalLink } from 'lucide-react'
-import { type ReactNode, useState, useEffect } from 'react'
+import {
+  type MouseEventHandler,
+  type ReactNode,
+  useState,
+  useEffect,
+} from 'react'
 
 import { Badge } from '@/components/ui/badge'
 import {
@@ -60,7 +65,15 @@ import { ChatPresetsItem } from './chat-presets-item'
  * Sidebar navigation group component
  * Renders a group of navigation items, supporting regular links and collapsible submenus
  */
-export function NavGroup({ title, items }: NavGroupProps) {
+export function NavGroup({
+  title,
+  items,
+  checkinOpen,
+  onCheckinOpen,
+}: NavGroupProps & {
+  checkinOpen?: boolean
+  onCheckinOpen?: MouseEventHandler<HTMLButtonElement>
+}) {
   const { state, isMobile } = useSidebar()
   const href = useLocation({ select: (location) => location.href })
 
@@ -76,6 +89,26 @@ export function NavGroup({ title, items }: NavGroupProps) {
           // Special handling: dynamic chat presets list
           if (item.type === 'chat-presets') {
             return <ChatPresetsItem key={key} item={item as NavChatPresets} />
+          }
+
+          if (item.type === 'daily-check-in') {
+            return (
+              <SidebarMenuItem key={key}>
+                <SidebarMenuButton
+                  type='button'
+                  tooltip={item.title}
+                  aria-label={item.title}
+                  aria-haspopup='dialog'
+                  aria-expanded={checkinOpen}
+                  onClick={onCheckinOpen}
+                >
+                  {item.icon && <item.icon className='shrink-0' aria-hidden />}
+                  <span className='min-w-0 truncate'>
+                    <span className='sidebar-checkin-label'>{item.title}</span>
+                  </span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            )
           }
 
           // If no sub-items, render regular link

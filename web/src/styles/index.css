@@ -877,3 +877,52 @@ For commercial licensing, please contact support@quantumnous.com
     background-position: 0% 50%;
   }
 }
+
+/* Daily check-in text stays readable between passes and without animation. */
+.sidebar-checkin-label {
+  --checkin-label-color: #78400e;
+  --checkin-label-highlight: #9b560c;
+  color: var(--checkin-label-color);
+  font-weight: 600;
+}
+
+.dark .sidebar-checkin-label {
+  --checkin-label-color: #f9c76a;
+  --checkin-label-highlight: #fff1b8;
+}
+
+@keyframes sidebar-checkin-sweep {
+  0%,
+  15% {
+    background-position: 100% 50%;
+  }
+
+  55%,
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@supports (background-clip: text) or (-webkit-background-clip: text) {
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    .sidebar-checkin-label {
+      background-image: linear-gradient(
+        90deg,
+        var(--checkin-label-color) 43%,
+        var(--checkin-label-highlight) 50%,
+        var(--checkin-label-color) 57%
+      );
+      background-size: 250% 100%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      animation: sidebar-checkin-sweep 5.5s ease-in-out infinite;
+    }
+  }
+}
+
+@media (forced-colors: active) {
+  .sidebar-checkin-label {
+    color: inherit;
+  }
+}

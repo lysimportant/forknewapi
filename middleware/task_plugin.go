@@ -615,6 +615,10 @@ func lookupTaskPluginEndpoint(generation *pluginruntime.RoutingGeneration, metho
 			candidates = append(candidates, binding)
 			existing[key] = true
 			addedChannel = true
+			if hasStatic && modelName == lookupModel && binding.Protocol == "openai_video" {
+				// Keep the authorization from the exact channel lookup for request decoding.
+				channelScoped = true
+			}
 		}
 		if len(candidates) > 1 {
 			slices.SortFunc(candidates, func(a, b pluginruntime.ProtocolBinding) int {

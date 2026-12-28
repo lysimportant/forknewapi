@@ -2995,10 +2995,11 @@ export function buildContentRequest() { return {}; }
 	require.NoError(t, err)
 
 	setting := `{"task_plugin_key":"klong-route-overlap"}`
-	require.NoError(t, database.Create(&model.Channel{
+	channel := model.Channel{
 		Id: 1, Type: constant.ChannelTypeTaskPlugin, Status: common.ChannelStatusEnabled,
 		Name: "klong", Key: "fixture", Models: "gemini-omni-1.2-flash", Setting: &setting,
-	}).Error)
+	}
+	require.NoError(t, database.Create(&channel).Error)
 
 	endpoint, found := lookupTaskPluginEndpoint(registry.Generation(), http.MethodPost, "/v1/videos", "gemini-omni-1.2-flash")
 	require.True(t, found)
@@ -3007,4 +3008,31 @@ export function buildContentRequest() { return {}; }
 		keys = append(keys, candidate.Plugin.Meta.Key)
 	}
 	assert.Equal(t, []string{"klong-route-overlap", "vertex-route-overlap"}, keys)
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	t.Cleanup(func() { common.CleanupBodyStorage(c) })
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", strings.NewReader(`{"model":"gemini-omni-1.2-flash","prompt":"fixture"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set(jsplugin.ContextKeyPinnedEndpoint, endpoint)
+	PrepareTaskPluginEndpoint()(c)
+	require.False(t, c.IsAborted(), recorder.Body.String())
+	assert.Equal(t, "gemini-omni-1.2-flash", c.GetString("resolved_task_model"))
+
+	prepared := c.MustGet(jsplugin.ContextKeyPinnedEndpoint).(jsplugin.PinnedEndpoint)
+	var preparedKeys []string
+	for _, candidate := range prepared.Candidates {
+		preparedKeys = append(preparedKeys, candidate.Plugin.Meta.Key)
+	}
+	assert.Equal(t, keys, preparedKeys, "the prepared endpoint must retain both eligible plugins")
+
+	unbound := model.Channel{Id: 2, Type: constant.ChannelTypeTaskPlugin, Status: common.ChannelStatusEnabled, Key: "fixture", Models: channel.Models}
+	unboundErr := SetupContextForSelectedChannel(c, &unbound, channel.Models)
+	if assert.NotNil(t, unboundErr, "an unbound channel must be rejected") {
+		assert.Contains(t, unboundErr.Error(), "selected channel does not match the pinned task plugin")
+	}
+	if assert.Nil(t, SetupContextForSelectedChannel(c, &channel, channel.Models), "the channel bound to Klong must be selectable") {
+		assert.Equal(t, channel.Id, common.GetContextKeyInt(c, constant.ContextKeyChannelId))
+		assert.Equal(t, "klong-route-overlap", c.GetString("task_plugin_key"))
+	}
 }

@@ -1603,28 +1603,8 @@ func buildTaskPluginModelPreviewChannel(req fetchModelsRequest) (*model.Channel,
 		baseURL := strings.TrimSpace(*req.BaseURL)
 		channel.BaseURL = &baseURL
 	}
-	settings := dto.ChannelSettings{}
-	if channel.Setting != nil && *channel.Setting != "" {
-		if err := common.UnmarshalJsonStr(*channel.Setting, &settings); err != nil {
-			return nil, errors.New("saved channel settings are invalid")
-		}
-	}
-	if pluginKey := strings.TrimSpace(req.TaskPluginKey); pluginKey != "" || req.ChannelID <= 0 {
-		settings.TaskPluginKey = pluginKey
-	}
-	if req.Proxy != nil {
-		settings.Proxy = strings.TrimSpace(*req.Proxy)
-	}
-	channel.SetSetting(settings)
-	if req.HeaderOverride != nil {
-		rawHeaderOverride := strings.TrimSpace(*req.HeaderOverride)
-		channel.HeaderOverride = &rawHeaderOverride
-	}
-	if channel.HeaderOverride != nil && *channel.HeaderOverride != "" {
-		var headers map[string]any
-		if err := common.UnmarshalJsonStr(*channel.HeaderOverride, &headers); err != nil || headers == nil {
-			return nil, errors.New("header_override must be a JSON object")
-		}
+	if err := applyTaskPluginModelPreview(channel, req); err != nil {
+		return nil, err
 	}
 	return channel, nil
 }
@@ -1712,32 +1692,37 @@ func checkPluginChannelKeys(c *gin.Context, channel *model.Channel, key, storedK
 	return service.CheckPluginKeys(c.Request.Context(), plugin, channel.GetBaseURL(), config, key, storedKey, i18n.StatedLang(c))
 }
 
-// applyTaskPluginModelPreview sets up an unsaved task plugin channel for a
-// model list preview as the Advanced Custom preview does: the plugin's
-// meta.baseUrl stands in for an empty base URL, and the form's header
-// override and proxy apply.
+// applyTaskPluginModelPreview overlays preview settings and fills the plugin's
+// default base URL for an unsaved channel.
 func applyTaskPluginModelPreview(channel *model.Channel, req fetchModelsRequest) error {
-	pluginKey := strings.TrimSpace(req.TaskPluginKey)
-	settings := dto.ChannelSettings{TaskPluginKey: pluginKey}
+	settings := dto.ChannelSettings{}
+	if channel.Setting != nil && *channel.Setting != "" {
+		if err := common.UnmarshalJsonStr(*channel.Setting, &settings); err != nil {
+			return errors.New("saved channel settings are invalid")
+		}
+	}
+	if pluginKey := strings.TrimSpace(req.TaskPluginKey); pluginKey != "" || req.ChannelID <= 0 {
+		settings.TaskPluginKey = pluginKey
+	}
 	if req.Proxy != nil {
 		settings.Proxy = strings.TrimSpace(*req.Proxy)
 	}
 	channel.SetSetting(settings)
-	if channel.GetBaseURL() == "" {
-		if plugin, ok := jsplugin.DefaultRegistry.Get(pluginKey); ok && plugin.Meta.BaseURL != "" {
+	if req.ChannelID <= 0 && channel.GetBaseURL() == "" {
+		if plugin, ok := jsplugin.DefaultRegistry.Get(settings.TaskPluginKey); ok && plugin.Meta.BaseURL != "" {
 			baseURL := plugin.Meta.BaseURL
 			channel.BaseURL = &baseURL
 		}
 	}
 	if req.HeaderOverride != nil {
 		rawHeaderOverride := strings.TrimSpace(*req.HeaderOverride)
-		if rawHeaderOverride != "" {
-			var headerOverride map[string]any
-			if err := common.UnmarshalJsonStr(rawHeaderOverride, &headerOverride); err != nil {
-				return fmt.Errorf("header_override must be a JSON object: %w", err)
-			}
-		}
 		channel.HeaderOverride = &rawHeaderOverride
+	}
+	if channel.HeaderOverride != nil && *channel.HeaderOverride != "" {
+		var headers map[string]any
+		if err := common.UnmarshalJsonStr(*channel.HeaderOverride, &headers); err != nil || headers == nil {
+			return errors.New("header_override must be a JSON object")
+		}
 	}
 	return nil
 }
@@ -1785,12 +1770,6 @@ func FetchModels(c *gin.Context) {
 			Type:    req.Type,
 			Key:     key,
 			BaseURL: &baseURL,
-		}
-		if req.Type == constant.ChannelTypeTaskPlugin {
-			if err := applyTaskPluginModelPreview(channel, req); err != nil {
-				common.ApiError(c, err)
-				return
-			}
 		}
 	}
 

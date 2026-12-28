@@ -174,8 +174,7 @@ func (g *RoutingGeneration) SharedModel(model string) bool {
 	return g != nil && len(g.modelPlugins[model]) >= 2
 }
 
-// CanonicalModel 优先返回精确声明的模型；仅在大小写折叠后没有歧义时纠正拼写。
-// 不同插件声明仅大小写不同的 ID 时保留各自身份，其他大小写写法返回 ("", false)。
+// CanonicalModel 返回静态任务模型声明的原始拼写，支持 ASCII 大小写变体。
 func (g *RoutingGeneration) CanonicalModel(model string) (string, bool) {
 	if g == nil || model == "" {
 		return "", false
@@ -184,7 +183,7 @@ func (g *RoutingGeneration) CanonicalModel(model string) (string, bool) {
 		return model, true
 	}
 	declared, ok := g.canonicalModelByFold[ASCIIFold(model)]
-	return declared, ok && declared != ""
+	return declared, ok
 }
 
 // LookupDeclaredRoute resolves a manifest path declaration, or its /{key}
@@ -556,19 +555,16 @@ func buildRoutingGenerationFromPlugins(effective map[string]*LoadedPlugin, numbe
 			taskModels = nil
 		}
 		for _, model := range taskModels {
+			folded := ASCIIFold(model)
+			if existing, exists := generation.canonicalModelByFold[folded]; exists && existing != model {
+				other := generation.byModel[existing]
+				return nil, fmt.Errorf("plugin %s model %q conflicts with plugin %s model %q", plugin.Meta.Key, model, other.Meta.Key, existing)
+			}
+			generation.canonicalModelByFold[folded] = model
 			generation.modelPlugins[model] = append(generation.modelPlugins[model], plugin)
 			if _, exists := generation.byModel[model]; !exists {
 				generation.byModel[model] = plugin
 			}
-			folded := ASCIIFold(model)
-			if existing, exists := generation.canonicalModelByFold[folded]; exists {
-				if existing != model {
-					// 精确 ID 独立路由；空值标记歧义，后续同名声明不能恢复折叠匹配。
-					generation.canonicalModelByFold[folded] = ""
-				}
-				continue
-			}
-			generation.canonicalModelByFold[folded] = model
 		}
 
 		// Several plugins may declare a channel type; a channel of the type

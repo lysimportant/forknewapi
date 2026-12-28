@@ -1051,6 +1051,10 @@ func fetchTaskPluginModelCatalog(channel *model.Channel) (catalog channelUpstrea
 		return fetchGlobalStoreModelCatalog(channel, plugin)
 	}
 	if plugin.Meta.ModelDiscovery == nil {
+		if _, hasRoute := plugin.Meta.ModelListRoute(); hasRoute {
+			models, err := fetchProviderPluginUpstreamModelIDs(channel, plugin)
+			return channelUpstreamModelCatalog{Models: models, Source: "upstream", UnsupportedModels: []string{}}, err
+		}
 		return channelUpstreamModelCatalog{
 			Models: normalizeModelNames(plugin.Meta.Models), Source: "plugin", UnsupportedModels: []string{}, ModelAliases: plugin.Meta.ModelAliases,
 			ModelTypes: plugin.Meta.ModelMediaTypes,

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -397,7 +398,7 @@ func TestGapsUpdateAllBalancesRunsAsASystemTask(t *testing.T) {
 func TestGapsFetchModelsPreviewOfAPluginChannel(t *testing.T) {
 	setupChannelGapsTest(t)
 	registerChannelGapsPlugin(t, "gaps-preview", `export const meta = {apiVersion: 1, key: "%KEY%", name: "Preview", version: "1.0.0", author: {name: "Test"},
-  baseUrl: "http://vendor.invalid", relay: [{incoming_path: "/v1/models", upstream_path: "/models"}]};`)
+  baseUrl: "http://vendor.invalid", models: ["gaps-preview-static"], relay: [{incoming_path: "/v1/models", upstream_path: "/models"}]};`)
 
 	t.Run("the form's values reach the preview channel", func(t *testing.T) {
 		empty, proxy, headerOverride := "", " http://127.0.0.1:3128 ", `{"X-Preview":"on"}`
@@ -418,25 +419,39 @@ func TestGapsFetchModelsPreviewOfAPluginChannel(t *testing.T) {
 	})
 
 	t.Run("an unsaved channel fetches through the form's proxy", func(t *testing.T) {
-		received := make(chan *http.Request, 1)
+		var received atomic.Pointer[http.Request]
 		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			received <- r.Clone(r.Context())
+			received.Store(r.Clone(r.Context()))
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"proxied-a"}]}`)
 		}))
 		t.Cleanup(proxy.Close)
-		body, err := common.Marshal(map[string]any{"type": constant.ChannelTypeTaskPlugin, "task_plugin_key": "gaps-preview", "key": "sk-preview",
+		response := previewTaskPluginModels(t, map[string]any{"type": constant.ChannelTypeTaskPlugin, "task_plugin_key": "gaps-preview", "key": "sk-preview",
 			"proxy": proxy.URL, "header_override": `{"X-Preview":"on"}`})
-		require.NoError(t, err)
 
-		response, raw := callChannelAPI(t, FetchModels, http.MethodPost, "/api/channel/fetch_models", string(body))
-
-		require.True(t, response.Success, raw)
-		assert.JSONEq(t, `["proxied-a"]`, string(response.Data))
-		sent := <-received
+		require.True(t, response.Success, response.Message)
+		assert.Equal(t, []string{"proxied-a"}, response.Data)
+		assert.Equal(t, "upstream", response.Source)
+		assert.Equal(t, []string{}, response.UnsupportedModels)
+		sent := received.Load()
+		require.NotNil(t, sent, "the preview must send a request through the proxy")
 		assert.Equal(t, "vendor.invalid", sent.Host, "the plugin's base URL stands in for the empty one")
 		assert.Equal(t, "/models", sent.URL.Path)
 		assert.Equal(t, "on", sent.Header.Get("X-Preview"))
+	})
+
+	t.Run("an upstream error fails the preview", func(t *testing.T) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		t.Cleanup(upstream.Close)
+		response := previewTaskPluginModels(t, map[string]any{"type": constant.ChannelTypeTaskPlugin, "task_plugin_key": "gaps-preview",
+			"base_url": upstream.URL, "key": "sk-preview"})
+
+		assert.False(t, response.Success)
+		assert.Contains(t, response.Message, "status code: 503")
+		assert.Empty(t, response.Source)
+		assert.Empty(t, response.Data)
 	})
 }
 

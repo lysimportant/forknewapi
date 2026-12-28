@@ -422,11 +422,7 @@ func GetAllUsers(c *gin.Context) {
 		return
 	}
 
-	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(users)
-
-	common.ApiSuccess(c, pageInfo)
-	return
+	writeAdminUserPage(c, pageInfo, users, total)
 }
 
 func SearchUsers(c *gin.Context) {
@@ -452,10 +448,30 @@ func SearchUsers(c *gin.Context) {
 		return
 	}
 
+	writeAdminUserPage(c, pageInfo, users, total)
+}
+
+func writeAdminUserPage(c *gin.Context, pageInfo *common.PageInfo, users []*model.User, total int64) {
+	type adminUserListItem struct {
+		*model.User
+		AffFrozenQuota int `json:"aff_frozen_quota"`
+	}
+	userIDs := make([]int, len(users))
+	for i, user := range users {
+		userIDs[i] = user.Id
+	}
+	frozen, err := model.GetInviteRewardFrozenQuotas(userIDs)
+	if err != nil {
+		common.ApiErrorT(c, "Database error, please contact the administrator")
+		return
+	}
+	items := make([]adminUserListItem, len(users))
+	for i, user := range users {
+		items[i] = adminUserListItem{User: user, AffFrozenQuota: frozen[user.Id]}
+	}
 	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(users)
+	pageInfo.SetItems(items)
 	common.ApiSuccess(c, pageInfo)
-	return
 }
 
 func canManageTargetRole(myRole int, targetRole int) bool {

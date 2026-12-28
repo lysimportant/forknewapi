@@ -40,6 +40,10 @@ const (
 
 	// inviteRewardListLimit 限制汇总响应携带的明细条数，完整账本通过分页接口读取。
 	inviteRewardListLimit = 50
+
+	inviteRewardAvailableAtSQL = "CASE WHEN kind = ? OR available_at > 0 THEN available_at ELSE created_at + ? END"
+	inviteRewardFrozenQuotaSQL = "COALESCE(SUM(CASE WHEN remaining_quota > 0 AND (" + inviteRewardAvailableAtSQL + ") > ? THEN remaining_quota ELSE 0 END), 0) AS frozen_quota"
+	inviteRewardBalanceFilter  = "kind <> ? AND quota > 0"
 )
 
 var (
@@ -402,6 +406,29 @@ func WithdrawInviteRewards(userId int, requestId string, requested int) (int, er
 	return 0, err
 }
 
+// GetInviteRewardFrozenQuotas 汇总所选用户的全账本冻结金额。没有奖励记录的用户对应零额度。
+func GetInviteRewardFrozenQuotas(userIDs []int) (map[int]int, error) {
+	frozen := make(map[int]int, len(userIDs))
+	if len(userIDs) == 0 {
+		return frozen, nil
+	}
+	var rows []struct {
+		UserID      int
+		FrozenQuota int
+	}
+	if err := DB.Model(&InviteReward{}).
+		Where("user_id IN ?", userIDs).
+		Where(inviteRewardBalanceFilter, InviteRewardKindInvitee).
+		Select("user_id, "+inviteRewardFrozenQuotaSQL, InviteRewardKindHistory, inviteRewardFreezeWindow(), common.GetTimestamp()).
+		Group("user_id").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		frozen[row.UserID] = row.FrozenQuota
+	}
+	return frozen, nil
+}
+
 // GetInviteRewardSummary 汇总当前用户的奖励状态，供钱包页面展示冻结与可提金额。
 // 已直接入账的受邀人赠送不属于邀请人奖励，不计入冻结、可提金额或奖励明细。
 func GetInviteRewardSummary(userId int) (*InviteRewardSummary, error) {
@@ -429,15 +456,15 @@ func GetInviteRewardSummary(userId int) (*InviteRewardSummary, error) {
 		WithdrawnQuota  int
 		NextAvailableAt int64
 	}
-	availableAtSQL := "CASE WHEN kind = ? OR available_at > 0 THEN available_at ELSE created_at + ? END"
+	freezeWindow := inviteRewardFreezeWindow()
 	if err := DB.Model(&InviteReward{}).
-		Where("user_id = ? AND kind <> ? AND quota > 0", userId, InviteRewardKindInvitee).
-		Select("COALESCE(SUM(CASE WHEN remaining_quota > 0 AND ("+availableAtSQL+") > ? THEN remaining_quota ELSE 0 END), 0) AS frozen_quota, "+
+		Where("user_id = ?", userId).Where(inviteRewardBalanceFilter, InviteRewardKindInvitee).
+		Select(inviteRewardFrozenQuotaSQL+", "+
 			"COALESCE(SUM(quota - remaining_quota), 0) AS withdrawn_quota, "+
-			"COALESCE(MIN(CASE WHEN remaining_quota > 0 AND ("+availableAtSQL+") > ? THEN ("+availableAtSQL+") END), 0) AS next_available_at",
-			InviteRewardKindHistory, inviteRewardFreezeWindow(), now,
-			InviteRewardKindHistory, inviteRewardFreezeWindow(), now,
-			InviteRewardKindHistory, inviteRewardFreezeWindow()).Scan(&totals).Error; err != nil {
+			"COALESCE(MIN(CASE WHEN remaining_quota > 0 AND ("+inviteRewardAvailableAtSQL+") > ? THEN ("+inviteRewardAvailableAtSQL+") END), 0) AS next_available_at",
+			InviteRewardKindHistory, freezeWindow, now,
+			InviteRewardKindHistory, freezeWindow, now,
+			InviteRewardKindHistory, freezeWindow).Scan(&totals).Error; err != nil {
 		return nil, err
 	}
 	items := make([]InviteRewardItem, 0, len(rewards))
