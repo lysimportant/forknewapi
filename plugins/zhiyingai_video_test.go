@@ -639,6 +639,92 @@ func TestZhiyingVideo(t *testing.T) {
 			mustJSON(t, zhiyingCall(t, plugin, "extractUsage", dealCtx)))
 	})
 
+	t.Run("kling 45 reference 480p contract", func(t *testing.T) {
+		const model = "kling-45-reference-480p"
+		const path = "/v1/kling-45-reference-480p/generations"
+
+		defaultCtx := zhiyingSubmitContext(t, plugin, model, map[string]any{
+			"model": model, "prompt": zhiyingPrompt,
+		})
+		defaultSubmit := zhiyingCall(t, plugin, "buildSubmitRequest", defaultCtx)
+		assert.Equal(t, "POST", defaultSubmit["method"])
+		assert.Equal(t, plugin.Meta.BaseURL+path, defaultSubmit["url"])
+		assert.Equal(t, true, defaultSubmit["noRetry"])
+		defaultHeaders := defaultSubmit["headers"].(map[string]any)
+		assert.Equal(t, defaultCtx["publicTaskId"], defaultHeaders["Idempotency-Key"])
+		defaultPayload := defaultSubmit["body"].(map[string]any)
+		assert.Equal(t, model, defaultPayload["model"])
+		assert.Equal(t, float64(45), defaultPayload["duration"])
+		assert.Equal(t, "480p", defaultPayload["resolution"])
+		assert.Equal(t, "16:9", defaultPayload["aspect_ratio"])
+		assert.JSONEq(t, `{"count":1,"seconds":45,"resolution":"480P","input_images":0,"input_videos":0,"input_audios":0,"input_video_seconds":0}`,
+			mustJSON(t, zhiyingCall(t, plugin, "extractUsage", defaultCtx)))
+
+		alias := "My-Kling-Reference-Alias"
+		aliasCtx := zhiyingMappedContext(t, plugin, alias, model, map[string]any{
+			"model": alias, "prompt": "@图1 和 @图2 一起进入镜头",
+			"resolution": "480p", "prompt_mode": "director",
+			"metadata": map[string]any{
+				"content": []any{
+					map[string]any{"type": "text", "text": "@图1 和 @图2 一起进入镜头"},
+					map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": "https://media.example/first.png"}},
+					map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": "https://media.example/second.png"}},
+				},
+			},
+		})
+		assert.Equal(t, "reference_to_video", aliasCtx["action"])
+		aliasSubmit := zhiyingCall(t, plugin, "buildSubmitRequest", aliasCtx)
+		assert.Equal(t, plugin.Meta.BaseURL+path, aliasSubmit["url"])
+		assert.Equal(t, true, aliasSubmit["noRetry"])
+		aliasHeaders := aliasSubmit["headers"].(map[string]any)
+		assert.Equal(t, aliasCtx["publicTaskId"], aliasHeaders["Idempotency-Key"])
+		aliasPayload := aliasSubmit["body"].(map[string]any)
+		assert.Equal(t, model, aliasPayload["model"])
+		assert.Equal(t, []any{"https://media.example/first.png", "https://media.example/second.png"}, aliasPayload["reference_images"])
+		assert.Equal(t, "director", aliasPayload["prompt_mode"])
+		assert.Equal(t, "480p", aliasPayload["resolution"])
+		assert.JSONEq(t, `{"count":1,"seconds":45,"resolution":"480P","input_images":2,"input_videos":0,"input_audios":0,"input_video_seconds":0}`,
+			mustJSON(t, zhiyingCall(t, plugin, "extractUsage", aliasCtx)))
+
+		aliasCtx["taskId"] = "task_kling_reference_480p"
+		query := zhiyingCall(t, plugin, "buildQueryRequest", aliasCtx)
+		assert.Equal(t, "GET", query["method"])
+		assert.Equal(t, plugin.Meta.BaseURL+path+"/task_kling_reference_480p", query["url"])
+
+		languageCtx := zhiyingSubmitContext(t, plugin, model, map[string]any{
+			"model": model, "prompt": zhiyingPrompt, "resolution": "1080p", "language": "ja",
+		})
+		languagePayload := zhiyingCall(t, plugin, "buildSubmitRequest", languageCtx)["body"].(map[string]any)
+		assert.Equal(t, "1080p", languagePayload["resolution"])
+		assert.Equal(t, "ja", languagePayload["language"])
+		assert.JSONEq(t, `{"count":1,"seconds":45,"resolution":"1080P","input_images":0,"input_videos":0,"input_audios":0,"input_video_seconds":0}`,
+			mustJSON(t, zhiyingCall(t, plugin, "extractUsage", languageCtx)))
+	})
+
+	t.Run("late mapped kling reference alias keeps model parameters", func(t *testing.T) {
+		const model = "kling-45-reference-480p"
+		const alias = "My-Late-Kling-Reference-Alias"
+		ctx := zhiyingMappedContext(t, plugin, alias, "", map[string]any{
+			"model": alias, "prompt": zhiyingPrompt, "prompt_mode": "director",
+		})
+		assert.Empty(t, ctx["upstreamModel"])
+		ctx["upstreamModel"] = model
+
+		submit := zhiyingCall(t, plugin, "buildSubmitRequest", ctx)
+		assert.Equal(t, plugin.Meta.BaseURL+"/v1/kling-45-reference-480p/generations", submit["url"])
+		payload := submit["body"].(map[string]any)
+		assert.Equal(t, model, payload["model"])
+		assert.Equal(t, "director", payload["prompt_mode"])
+		assert.Equal(t, float64(45), payload["duration"])
+		assert.Equal(t, "480p", payload["resolution"])
+
+		otherCtx := zhiyingSubmitContext(t, plugin, "kling-4.5", map[string]any{
+			"model": "kling-4.5", "prompt": zhiyingPrompt,
+		})
+		otherPayload := zhiyingCall(t, plugin, "buildSubmitRequest", otherCtx)["body"].(map[string]any)
+		assert.NotContains(t, otherPayload, "generate_audio")
+	})
+
 	t.Run("short prompts reach the selected endpoint", func(t *testing.T) {
 		for _, tc := range []struct{ model, path string }{
 			{"happywan-rush", "/v1/generations"},

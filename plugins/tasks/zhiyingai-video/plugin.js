@@ -164,6 +164,18 @@ const MODELS = {
     framesAsOrderedRefs: true,
     imagesAreFrames: true,
   },
+  "kling-45-reference-480p": {
+    segment: "kling-45-reference-480p",
+    duration: [3, 45, 45],
+    resolutions: ["480P", "1080P"],
+    defaultResolution: "480P",
+    ratios: ["auto", ...STANDARD_RATIOS],
+    refs: genericVideo.refs,
+    httpsRefs: true,
+    generateAudio: "true_only",
+    promptModes: ["precision", "director"],
+    languages: ["auto", "ja", "en"],
+  },
 };
 
 export const meta = {
@@ -171,7 +183,7 @@ export const meta = {
   key: "zhiyingai-video",
   name: "智赢 AI 视频",
   description: { en: "Zhiying AI video generation from text or reference media", zh: "智赢 AI 文本和参考素材视频生成" },
-  version: "1.5.1",
+  version: "1.5.2",
   author: { name: "new-api contributors" },
   baseUrl: "https://zhiyingai.org",
   models: [],
@@ -390,6 +402,24 @@ function normalizeRequestWithFacts(req, name) {
     body.generate_audio = generateAudio;
   }
 
+  if (spec.promptModes) {
+    const promptMode = value("prompt_mode");
+    if (promptMode !== undefined) {
+      if (tier !== "480P" || !spec.promptModes.includes(promptMode))
+        throw new Error("prompt_mode is not supported by the selected model or resolution");
+      body.prompt_mode = promptMode;
+    }
+  }
+
+  if (spec.languages) {
+    const language = value("language");
+    if (language !== undefined) {
+      if (tier !== "1080P" || !spec.languages.includes(language))
+        throw new Error("language is not supported by the selected model or resolution");
+      body.language = language;
+    }
+  }
+
   const requestedRefMode = value("reference_mode");
   if (spec.referenceModes) {
     if (requestedRefMode !== undefined) {
@@ -605,6 +635,10 @@ export const protocols = {
         if (input.size === undefined && input.resolution === undefined && input.metadata?.resolution === undefined) delete body.resolution;
         const rawRatio = input.aspect_ratio ?? input.ratio ?? input.metadata?.aspect_ratio ?? input.metadata?.ratio;
         if (typeof rawRatio === "string" && rawRatio.trim().toLowerCase() === "adaptive") body.aspect_ratio = rawRatio;
+        for (const field of ["prompt_mode", "language"]) {
+          const requested = input[field] === undefined ? input.metadata?.[field] : input[field];
+          if (requested !== undefined && body[field] === undefined) body[field] = requested;
+        }
       }
       const action = MEDIA_FIELDS.some((field) => body[field]) ? "reference_to_video" : "text_to_video";
       return { kind: "submit", model: ctx.model, action, requestBody: { ...body, model: ctx.model } };
