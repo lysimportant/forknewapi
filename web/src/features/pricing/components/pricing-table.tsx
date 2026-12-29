@@ -185,7 +185,11 @@ export function PricingTable(props: PricingTableProps) {
                 cellRenderColumns={columns}
                 className={cn(
                   'hover:bg-muted/30 cursor-pointer transition-colors',
-                  row.original.recommended && 'bg-amber-50/50 dark:bg-amber-950/20'
+                  row.original.recommended &&
+                    !row.original.maintenance &&
+                    'bg-amber-50/50 dark:bg-amber-950/20',
+                  row.original.maintenance &&
+                    'bg-destructive/[0.04] dark:bg-destructive/10'
                 )}
                 onClick={() => handleRowClick(row.original)}
               />

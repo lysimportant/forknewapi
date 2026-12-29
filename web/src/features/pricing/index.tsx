@@ -38,7 +38,7 @@ import {
   ModelDetailsDrawer,
   ManjuCanvasBanner,
 } from './components'
-import { updateRecommendedModel } from './api'
+import { updateMaintenanceModel, updateRecommendedModel } from './api'
 import type { PricingData } from './types'
 import { ENDPOINT_TYPES, EXCLUDED_GROUPS, VIEW_MODES } from './constants'
 import { useFilters } from './hooks/use-filters'
@@ -88,6 +88,39 @@ export function Pricing() {
       recommendMutation.mutate({ modelName, recommended })
     },
     [recommendMutation]
+  )
+  const maintenanceMutation = useMutation({
+    mutationFn: async (vars: { modelName: string; maintenance: boolean }) =>
+      requireServerSuccess(
+        await updateMaintenanceModel(vars.modelName, vars.maintenance)
+      ),
+    onSuccess: (response, vars) => {
+      const nextMaintenance = response.data?.maintenance_models
+      if (nextMaintenance) {
+        queryClient.setQueryData<PricingData>(['pricing'], (prev) =>
+          prev ? { ...prev, maintenance_models: nextMaintenance } : prev
+        )
+      }
+      void queryClient.invalidateQueries({ queryKey: ['pricing'] })
+      toast.success(
+        vars.maintenance
+          ? t('Model set to maintenance mode')
+          : t('Model maintenance mode removed')
+      )
+    },
+    onError: (err) => {
+      toast.error(
+        err instanceof Error && err.message
+          ? err.message
+          : t('Failed to update model maintenance status')
+      )
+    },
+  })
+  const handleToggleMaintenance = useCallback(
+    (modelName: string, maintenance: boolean) => {
+      maintenanceMutation.mutate({ modelName, maintenance })
+    },
+    [maintenanceMutation]
   )
 
   const {
@@ -210,6 +243,12 @@ export function Pricing() {
               : undefined
           }
           onToggleRecommend={handleToggleRecommend}
+          togglingMaintenanceModel={
+            maintenanceMutation.isPending
+              ? maintenanceMutation.variables?.modelName
+              : undefined
+          }
+          onToggleMaintenance={handleToggleMaintenance}
           priceRate={priceRate}
           usdExchangeRate={usdExchangeRate}
           tokenUnit={tokenUnit}

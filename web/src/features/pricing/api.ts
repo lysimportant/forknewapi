@@ -61,3 +61,19 @@ export async function updateRecommendedModel(
   })
   return res.data
 }
+
+/** 管理员设置模型广场维护状态并隔绝请求。 */
+export async function updateMaintenanceModel(
+  modelName: string,
+  maintenance: boolean
+): Promise<{
+  success: boolean
+  message?: string
+  data?: { maintenance_models: string[] }
+}> {
+  const res = await api.put('/api/pricing/maintenance', {
+    model_name: modelName,
+    maintenance,
+  })
+  return res.data
+}

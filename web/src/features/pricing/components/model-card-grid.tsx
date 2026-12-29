@@ -64,6 +64,8 @@ export interface ModelCardGridProps {
   isAdmin?: boolean
   togglingRecommendModel?: string
   onToggleRecommend?: (modelName: string, recommended: boolean) => void
+  togglingMaintenanceModel?: string
+  onToggleMaintenance?: (modelName: string, maintenance: boolean) => void
 }
 
 export const ModelCardGrid = memo(function ModelCardGrid(
@@ -187,6 +189,10 @@ export const ModelCardGrid = memo(function ModelCardGrid(
             props.togglingRecommendModel === model.model_name
           }
           onToggleRecommend={props.onToggleRecommend}
+          isTogglingMaintenance={
+            props.togglingMaintenanceModel === model.model_name
+          }
+          onToggleMaintenance={props.onToggleMaintenance}
           onClick={props.onModelClick}
         />
       ))}

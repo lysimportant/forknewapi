@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef } from '@tanstack/react-table'
-import { ThumbsUp } from 'lucide-react'
+import { ThumbsUp, Wrench } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -90,6 +90,12 @@ export function usePricingColumns(
                   <span className='inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-amber-500/30 dark:bg-amber-400/15 dark:text-amber-300'>
                     <ThumbsUp aria-hidden className='size-2.5 fill-current' />
                     {t('Priority Recommended')}
+                  </span>
+                )}
+                {model.maintenance && (
+                  <span className='bg-destructive/15 text-destructive ring-destructive/30 inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium ring-1'>
+                    <Wrench aria-hidden className='size-2.5' />
+                    {t('(Under Maintenance)')}
                   </span>
                 )}
               </div>

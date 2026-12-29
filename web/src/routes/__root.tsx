@@ -27,6 +27,7 @@ import {
 import { TanStackRouterDevtools } from '@tanstack/react-router-devtools'
 import { useEffect } from 'react'
 
+import { AppUpdatePrompt } from '@/components/app-update-prompt'
 import { NavigationProgress } from '@/components/navigation-progress'
 import { SiteSEO } from '@/components/site-seo'
 import { Toaster } from '@/components/ui/sonner'
@@ -119,6 +120,7 @@ function RootComponent() {
       <NavigationProgress />
       <Outlet />
       <Toaster closeButton duration={5000} position='top-center' richColors />
+      <AppUpdatePrompt />
       {import.meta.env.MODE === 'development' && (
         <>
           <ReactQueryDevtools buttonPosition='bottom-left' />

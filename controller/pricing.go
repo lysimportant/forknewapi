@@ -97,6 +97,7 @@ func GetPricing(c *gin.Context) {
 		"supported_endpoint": model.GetSupportedEndpointMap(),
 		"auto_groups":        autoGroups,
 		"recommended_models": model.GetRecommendedModels(),
+		"maintenance_models": model.GetMaintenanceModels(),
 		"model_order":        service.BuildModelSquareOrder(pricing),
 		"pricing_version":    "a42d372ccf0b5dd13ecf71203521f9d2",
 	})
@@ -188,4 +189,29 @@ func UpdateRecommendedModel(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, gin.H{"recommended_models": models})
+}
+
+type updateMaintenanceModelRequest struct {
+	ModelName   string `json:"model_name"`
+	Maintenance bool   `json:"maintenance"`
+}
+
+// UpdateMaintenanceModel 设置模型在模型广场的维护状态并隔绝请求，仅管理员可调用。
+func UpdateMaintenanceModel(c *gin.Context) {
+	var req updateMaintenanceModelRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+		return
+	}
+	name := strings.TrimSpace(req.ModelName)
+	if name == "" || len(name) > 512 {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid model name"))
+		return
+	}
+	models, err := model.SetModelMaintenance(name, req.Maintenance)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"maintenance_models": models})
 }

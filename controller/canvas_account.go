@@ -21,6 +21,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -341,9 +342,10 @@ func GetCanvasAccount(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{
 		"user": canvasAccountUserProjection(user), "grant_id": grant.ID,
-		"expires_at": time.Unix(grant.ExpiresAt, 0).UTC().Format(time.RFC3339),
-		"groups":     canvasAccountGroups(user),
-		"credits":    canvasUserCredits(user),
+		"expires_at":      time.Unix(grant.ExpiresAt, 0).UTC().Format(time.RFC3339),
+		"groups":          canvasAccountGroups(user),
+		"credits":         canvasUserCredits(user),
+		"catalog_version": canvasCatalogVersion(user.Group),
 	}})
 }
 
@@ -524,7 +526,11 @@ func canvasGrantBearer(c *gin.Context) (string, bool) {
 
 // canvasAccountGroups 返回用户当前可接入且已精确排除禁用项的有序分组。
 func canvasAccountGroups(user *model.User) []string {
-	usable := service.GetUserUsableGroups(user.Group)
+	return canvasAccountGroupsForUserGroup(user.Group)
+}
+
+func canvasAccountGroupsForUserGroup(userGroup string) []string {
+	usable := service.GetUserUsableGroups(userGroup)
 	groups := make([]string, 0, len(usable))
 	for group := range ratio_setting.GetGroupRatioCopy() {
 		if group == model.CanvasExcludedGroup {
@@ -539,6 +545,36 @@ func canvasAccountGroups(user *model.User) []string {
 	}
 	sort.Strings(groups)
 	return groups
+}
+
+// canvasCatalogVersion 计算当前用户分组对应的模型目录摘要，供 Canvas 轻量轮询即时发现模型、渠道、插件、推荐与维护状态变化。
+func canvasCatalogVersion(userGroup string) string {
+	syncRevisions := map[string]int64{}
+	if revisions, err := model.GetLatestSyncRevisions(); err == nil {
+		for _, topic := range []string{
+			model.SyncTopicOptions,
+			model.SyncTopicChannels,
+			model.SyncTopicModels,
+			model.SyncTopicPlugins,
+		} {
+			if rev, ok := revisions[topic]; ok {
+				syncRevisions[topic] = rev
+			}
+		}
+	}
+	var pluginGeneration uint64
+	if gen := jsplugin.DefaultRegistry.Generation(); gen != nil {
+		pluginGeneration = gen.Number
+	}
+	return model.ModelPricingVersion(model.PricingValues{
+		"user_group":        userGroup,
+		"groups":            canvasAccountGroupsForUserGroup(userGroup),
+		"sync_revisions":    syncRevisions,
+		"recommended":       model.GetRecommendedModels(),
+		"maintenance":       model.GetMaintenanceModels(),
+		"pricing":           canvasPricingConfigurationVersion(),
+		"plugin_generation": pluginGeneration,
+	})
 }
 
 // canvasAccountAutoGroups 生成受用户权限和站点上限约束的显式 Auto 范围。

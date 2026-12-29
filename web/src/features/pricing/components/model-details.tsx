@@ -29,6 +29,7 @@ import {
   Maximize2,
   Sparkles,
   Timer,
+  Wrench,
 } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -623,6 +624,12 @@ function ModelHeader(props: {
         <h1 className='font-mono text-xl font-bold tracking-tight sm:text-2xl'>
           {model.model_name}
         </h1>
+        {model.maintenance && (
+          <span className='bg-destructive/15 text-destructive ring-destructive/30 inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1'>
+            <Wrench aria-hidden className='size-3' />
+            {t('(Under Maintenance)')}
+          </span>
+        )}
         <CopyButton
           value={model.model_name || ''}
           className='size-6'

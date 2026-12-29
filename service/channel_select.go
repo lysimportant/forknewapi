@@ -302,6 +302,14 @@ type ChannelSelectError struct {
 // filters. The group the channel was chosen from is returned for auto-group
 // callers. The caller still applies SetupContextForSelectedChannel.
 func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam) (*model.Channel, string, *ChannelSelectError) {
+	if modelName != "" && model.IsModelInMaintenance(modelName) {
+		return nil, "", &ChannelSelectError{
+			StatusCode: http.StatusServiceUnavailable,
+			Code:       types.ErrorCode("model_under_maintenance"),
+			MessageID:  i18n.MsgDistributorModelUnderMaintenance,
+			Params:     map[string]any{"Model": modelName},
+		}
+	}
 	constraints := GetChannelConstraints(c)
 	if pin, found, overridden := constraints.ResolvedPin(); found {
 		for _, lost := range overridden {

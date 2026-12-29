@@ -51,6 +51,7 @@ export function usePricingData(enabled = true) {
     const recommendedOrderMap = new Map(
       (data.recommended_models ?? []).map((name, index) => [name, index])
     )
+    const maintenanceSet = new Set(data.maintenance_models ?? [])
 
     return data.data.map((model) => {
       const vendor = model.vendor_id
@@ -66,6 +67,7 @@ export function usePricingData(enabled = true) {
         group_ratio: data.group_ratio,
         recommended: recommendedOrder !== undefined,
         recommended_order: recommendedOrder,
+        maintenance: maintenanceSet.has(model.model_name),
       }
     })
   }, [data])

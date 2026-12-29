@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -40,6 +41,10 @@ export default defineConfig(({ envMode }) => {
     'http://localhost:3000'
 
   const isProd = envMode === 'production'
+  const appBuildId = isProd
+    ? process.env.APP_BUILD_ID?.trim() ||
+      `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`
+    : 'dev'
   const devProxy = Object.fromEntries(
     (['/api', '/v1', '/mj', '/pg'] as const).map((key) => [
       key,
@@ -48,7 +53,23 @@ export default defineConfig(({ envMode }) => {
   ) as Record<string, { target: string; changeOrigin: boolean }>
 
   return {
-    plugins: [pluginReact(), pluginTailwindcss({ optimize: false })],
+    plugins: [
+      pluginReact(),
+      pluginTailwindcss({ optimize: false }),
+      {
+        name: 'app-build-version',
+        setup(api) {
+          api.onAfterBuild(() => {
+            const distRoot = api.context.distPath
+            writeFileSync(
+              path.join(distRoot, 'version.json'),
+              `${JSON.stringify({ buildId: appBuildId })}\n`,
+              'utf8'
+            )
+          })
+        },
+      },
+    ],
     // Rsbuild 2: replaces deprecated `performance.chunkSplit` (RSPack 2 aligned)
     splitChunks: {
       preset: 'default',
@@ -77,6 +98,9 @@ export default defineConfig(({ envMode }) => {
       },
     },
     source: {
+      define: {
+        __APP_BUILD_ID__: JSON.stringify(appBuildId),
+      },
       entry: {
         index: './src/main.tsx',
       },

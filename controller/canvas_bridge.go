@@ -46,6 +46,7 @@ type canvasCatalogModel struct {
 	PricingVersion    string                `json:"pricing_version"`
 	Recommended       bool                  `json:"recommended,omitempty"`
 	RecommendedOrder  *int                  `json:"recommended_order,omitempty"`
+	Maintenance       bool                  `json:"maintenance,omitempty"`
 	PricingSummary    *canvasPricingSummary `json:"pricing_summary,omitempty"`
 }
 
@@ -808,6 +809,11 @@ func GetCanvasCatalog(c *gin.Context) {
 	for index, recommendedName := range recommendedModels {
 		recommendedIndex[recommendedName] = index
 	}
+	maintenanceModels := model.GetMaintenanceModels()
+	maintenanceSet := make(map[string]bool, len(maintenanceModels))
+	for _, maintenanceName := range maintenanceModels {
+		maintenanceSet[maintenanceName] = true
+	}
 	models := make([]canvasCatalogModel, 0, len(names))
 	for _, name := range names {
 		meta := metadata[name]
@@ -853,9 +859,23 @@ func GetCanvasCatalog(c *gin.Context) {
 				item.PricingSummary = buildCanvasPricingSummary(name, profile, groups.userGroup, meta, candidates)
 			}
 		}
+		if maintenanceSet[name] || model.IsModelInMaintenance(name) {
+			item.Maintenance = true
+			item.Available = false
+			item.UnavailableReason = "model_maintenance"
+		}
 		models = append(models, item)
 	}
-	c.JSON(http.StatusOK, gin.H{"version": 1, "currency": "CNY", "quota_per_unit": quotaUnit, "usd_to_cny": exchangeRate, "models": models, "recommended_models": recommendedModels})
+	c.JSON(http.StatusOK, gin.H{
+		"version":            1,
+		"currency":           "CNY",
+		"quota_per_unit":     quotaUnit,
+		"usd_to_cny":         exchangeRate,
+		"models":             models,
+		"recommended_models": recommendedModels,
+		"maintenance_models": maintenanceModels,
+		"catalog_version":    canvasCatalogVersion(groups.userGroup),
+	})
 }
 
 // canvasModelIDValid 与回执持久化一致限制为 512 UTF-8 字节，不截断或改写模型身份。
@@ -1157,6 +1177,10 @@ func EstimateCanvasPrice(c *gin.Context) {
 	request, profile, err := canvasEstimateBody(c)
 	if err != nil {
 		canvasBridgeError(c, http.StatusBadRequest, "invalid_estimate", err.Error())
+		return
+	}
+	if model.IsModelInMaintenance(request.Model) {
+		canvasBridgeError(c, http.StatusServiceUnavailable, "model_maintenance", "该模型正在维护中，请稍后再试")
 		return
 	}
 	body, err := canvasCanonicalBody(request, profile)

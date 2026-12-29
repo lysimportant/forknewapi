@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ChevronRight, ThumbsUp } from 'lucide-react'
+import { ChevronRight, ThumbsUp, Wrench } from 'lucide-react'
 import { memo, useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -76,6 +76,8 @@ export interface ModelCardProps {
   isAdmin?: boolean
   isTogglingRecommend?: boolean
   onToggleRecommend?: (modelName: string, recommended: boolean) => void
+  isTogglingMaintenance?: boolean
+  onToggleMaintenance?: (modelName: string, maintenance: boolean) => void
 }
 
 export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
@@ -95,6 +97,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const modelIcon = modelIconKey ? getLobeIcon(modelIconKey, 20) : null
   const initial = props.model.model_name?.charAt(0).toUpperCase() || '?'
   const isRecommended = Boolean(props.model.recommended)
+  const isMaintenance = Boolean(props.model.maintenance)
   const isUnconfiguredTaskUsage = isUnconfiguredTaskUsageModel(model)
   const billingTime = useBillingTime(model.billing_expr)
   const currency = useSystemConfigStore((state) => state.config.currency)
@@ -342,7 +345,10 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       className={cn(
         'hover:ring-foreground/20 h-full min-w-0 gap-2 py-2.5 transition-colors',
         isRecommended &&
-          'border-amber-400/75 bg-gradient-to-br from-amber-50/90 via-amber-50/35 to-card shadow-sm ring-1 ring-amber-400/30 hover:ring-amber-500/50 dark:border-amber-500/50 dark:from-amber-950/35 dark:via-amber-950/15 dark:to-card dark:ring-amber-500/25'
+          !isMaintenance &&
+          'border-amber-400/75 bg-gradient-to-br from-amber-50/90 via-amber-50/35 to-card shadow-sm ring-1 ring-amber-400/30 hover:ring-amber-500/50 dark:border-amber-500/50 dark:from-amber-950/35 dark:via-amber-950/15 dark:to-card dark:ring-amber-500/25',
+        isMaintenance &&
+          'border-destructive/50 bg-destructive/[0.04] dark:border-destructive/50 dark:bg-destructive/10'
       )}
     >
       <CardHeader className='flex flex-row items-start gap-2 px-3'>
@@ -371,6 +377,12 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               <span className='inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-amber-500/30 dark:bg-amber-400/15 dark:text-amber-300 dark:ring-amber-400/30'>
                 <ThumbsUp aria-hidden className='size-2.5 fill-current' />
                 {t('Priority Recommended')}
+              </span>
+            )}
+            {isMaintenance && (
+              <span className='bg-destructive/15 text-destructive ring-destructive/30 inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium ring-1'>
+                <Wrench aria-hidden className='size-2.5' />
+                {t('(Under Maintenance)')}
               </span>
             )}
           </div>
@@ -437,6 +449,48 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                   {isRecommended
                     ? t('Remove recommendation')
                     : t('Recommend and pin to top')}
+                </p>
+              </TooltipContent>
+            </Tooltip>
+          )}
+          {props.isAdmin && props.onToggleMaintenance && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='icon'
+                    disabled={props.isTogglingMaintenance}
+                    aria-label={
+                      isMaintenance
+                        ? t('Exit maintenance mode')
+                        : t('Put model under maintenance')
+                    }
+                    aria-pressed={isMaintenance}
+                    className={cn(
+                      'size-6 shrink-0',
+                      isMaintenance
+                        ? 'bg-destructive/15 text-destructive hover:bg-destructive/25 hover:text-destructive'
+                        : 'text-muted-foreground hover:text-foreground'
+                    )}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      props.onToggleMaintenance?.(
+                        props.model.model_name,
+                        !isMaintenance
+                      )
+                    }}
+                  >
+                    <Wrench aria-hidden className='size-3' />
+                  </Button>
+                }
+              />
+              <TooltipContent>
+                <p>
+                  {isMaintenance
+                    ? t('Exit maintenance mode')
+                    : t('Put model under maintenance')}
                 </p>
               </TooltipContent>
             </Tooltip>

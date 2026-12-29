@@ -94,6 +94,7 @@ export type PricingModel = {
   pricing_version?: string
   recommended?: boolean
   recommended_order?: number
+  maintenance?: boolean
   /**
    * Optional model metadata fields reserved for backend-provided catalog data.
    * Keep them data-driven; do not synthesize display values on the client.
@@ -139,6 +140,7 @@ export type PricingData = {
   supported_endpoint: Record<string, string>
   auto_groups: string[]
   recommended_models?: string[]
+  maintenance_models?: string[]
   model_order?: ModelOrder
 }
 
