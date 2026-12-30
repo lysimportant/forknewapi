@@ -364,12 +364,22 @@ export function parseSubmitResponse(ctx, response) {
   const result = parseTaskResult(ctx, body);
   if (result.status === "FAILURE") return { taskId, immediate: result };
   if (body.error && result.status === "UNKNOWN") throw new Error(errorReason(ctx, body, "Upstream rejected video creation"));
-  if (result.status !== "SUCCESS") return { taskId };
+  let submittedSeconds;
+  if (isObject(ctx?.requestBody)) {
+    try {
+      const u = extractUsage(ctx);
+      if (typeof u?.seconds === "number" && Number.isFinite(u.seconds) && u.seconds > 0) {
+        submittedSeconds = u.seconds;
+      }
+    } catch {}
+  }
+  const state = submittedSeconds !== undefined ? { submittedSeconds } : undefined;
+  if (result.status !== "SUCCESS") return { taskId, ...(state ? { state } : {}) };
   const usage = completionFacts(body);
   const taskData = { usage };
   if (usage.seconds !== undefined) taskData.duration = usage.seconds;
   if (usage.resolution !== undefined) taskData.resolution = usage.resolution.toLowerCase();
-  return { taskId, taskData, immediate: result };
+  return { taskId, taskData, ...(state ? { state } : {}), immediate: result };
 }
 
 export function buildQueryRequest(ctx) {
@@ -444,8 +454,14 @@ function completionFacts(body) {
   return facts;
 }
 
-export function extractUsageOnComplete(_ctx, result, body) {
-  return result?.status === "SUCCESS" && isObject(body) ? completionFacts(body) : null;
+export function extractUsageOnComplete(ctx, result, body) {
+  if (result?.status !== "SUCCESS" || !isObject(body)) return null;
+  const facts = completionFacts(body);
+  const submittedSeconds = ctx?.state?.submittedSeconds;
+  if (facts.seconds !== undefined && typeof submittedSeconds === "number" && Number.isFinite(submittedSeconds) && submittedSeconds > 0) {
+    facts.seconds = Math.max(facts.seconds, submittedSeconds);
+  }
+  return facts;
 }
 
 export function listArtifacts(task) {

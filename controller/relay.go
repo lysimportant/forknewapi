@@ -626,6 +626,9 @@ func executeTaskSubmissionWith(
 		if !durable {
 			if submissionTimeout != nil {
 				if resolveTaskSubmissionTimeout(c, relayInfo, submissionTimeout, result == nil && !c.Writer.Written()) {
+					if !c.Writer.Written() {
+						c.Header(taskSubmissionOutcomeHeader, taskSubmissionOutcomeRefundedNotAccepted)
+					}
 					diagnostics.refund(stage)
 				}
 				return
@@ -749,12 +752,21 @@ func executeTaskSubmissionWith(
 		}
 		c.Request.Body = io.NopCloser(bodyStorage)
 
+		submissionTimeout = nil
 		stage = "submit"
 		result, taskErr = submit(c, relayInfo)
-		if taskErr != nil && !taskErr.LocalError && taskErr.StatusCode == taskSubmissionTimeoutStatus {
+		if taskErr != nil && !taskErr.LocalError && isAutoRefundableSubmissionErrorStatus(taskErr.StatusCode) {
 			switch taskErr.Code {
 			case "fail_to_fetch_task", "read_response_body_failed":
 				submissionTimeout = taskErr
+				body := taskErr.Message
+				if taskErr.Error != nil {
+					body = taskErr.Error.Error()
+				}
+				pending, _ := pendingSubmissionFromContext(c)
+				if taskErr.Code != "fail_to_fetch_task" || !canRefundSubmissionTimeout(pending, body) {
+					taskErr.NoRetry = true
+				}
 			}
 		}
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
@@ -972,47 +984,75 @@ func executeTaskSubmissionWith(
 	return &taskSubmissionOutcome{Result: result, Task: task, RelayInfo: relayInfo}, nil
 }
 
-const taskSubmissionTimeoutStatus = 524
+const (
+	taskSubmissionTimeoutStatus              = 524
+	taskSubmissionOutcomeHeader              = "X-NewAPI-Submission-Outcome"
+	taskSubmissionOutcomeRefundedNotAccepted = "refunded_not_accepted"
+)
+
+func isAutoRefundableSubmissionErrorStatus(statusCode int) bool {
+	return statusCode == http.StatusRequestTimeout ||
+		statusCode == http.StatusTooManyRequests ||
+		statusCode >= http.StatusInternalServerError
+}
 
 func resolveTaskSubmissionTimeout(c *gin.Context, info *relaycommon.RelayInfo, taskErr *taskdto.TaskError, noDeliveredResult bool) bool {
 	body := taskErr.Message
 	if taskErr.Error != nil {
 		body = taskErr.Error.Error()
 	}
-	canRefund := noDeliveredResult && taskErr.Code == "fail_to_fetch_task" && canRefundSubmissionTimeout(nil, body)
+	canRefund := noDeliveredResult && taskErr.Code == "fail_to_fetch_task" && !taskErr.LocalError && isAutoRefundableSubmissionErrorStatus(taskErr.StatusCode) && canRefundSubmissionTimeout(nil, body)
 	pending, hasPending := pendingSubmissionFromContext(c)
-	if !hasPending {
+	reason := submissionErrorReason(taskErr.StatusCode, body, taskErr.Message)
+	if hasPending {
+		canRefund = canRefund && (info.Billing != nil || pending.Quota == 0)
+		if _, updated := claimSubmissionTimeout(c, pending, model.TaskSubmissionPending, reason, canRefund); !updated {
+			return false
+		}
+		if pending.PrivateData.Submission.Status == model.TaskSubmissionNeedsReview {
+			service.MarkCanvasReceiptUnverified(info)
+			return false
+		}
+	} else {
 		if !canRefund {
 			service.MarkCanvasReceiptUnverified(info)
-		} else if info.Billing != nil {
-			info.Billing.Refund(c)
-			return true
+			return false
 		}
-		return false
-	}
-	reason := submissionTimeoutReason(body, taskErr.Message)
-	canRefund = canRefund && (info.Billing != nil || pending.Quota == 0)
-	if _, updated := claimSubmissionTimeout(c, pending, model.TaskSubmissionPending, reason, canRefund); !updated {
-		return false
-	}
-	if pending.PrivateData.Submission.Status == model.TaskSubmissionNeedsReview {
-		service.MarkCanvasReceiptUnverified(info)
-		return false
+		if info.Billing == nil {
+			return false
+		}
 	}
 	if err := service.SettleBilling(c, info, 0); err != nil {
-		logger.LogError(c, "refund HTTP 524 task submission failed: "+err.Error())
+		logger.LogError(c, fmt.Sprintf("refund HTTP %d task submission failed: %s", taskErr.StatusCode, err.Error()))
 		service.MarkCanvasReceiptUnverified(info)
-		if info.Billing != nil && info.Billing.NeedsRefund() {
+		if hasPending && info.Billing != nil && info.Billing.NeedsRefund() {
 			markSubmissionTimeoutRefundFailed(c, pending, info.Billing.GetPreConsumedQuota(), "refund failed after "+reason)
 		}
 		return false
 	}
-	service.FinalizeCanvasImmediateTaskReceipt(c, info, pending)
-	return true
+	if hasPending {
+		service.FinalizeCanvasImmediateTaskReceipt(c, info, pending)
+		return true
+	}
+	if info.IsPlayground {
+		return true
+	}
+	if common.CanvasBridgeEnabled() {
+		if err := model.FinalizeCanvasReceipt(info.TokenId, info.UserId, info.RequestId, model.CanvasReceiptRefunded, 0); err != nil {
+			logger.LogError(c, "finalize submission refund receipt failed: "+err.Error())
+			return false
+		}
+		return true
+	}
+	// A nonzero token refund may still be queued for a later database write.
+	return !common.BatchUpdateEnabled || info.Billing.GetPreConsumedQuota() == 0
 }
 
-func submissionTimeoutReason(body, fallback string) string {
-	reason := "provider timed out during submission (HTTP 524)"
+func submissionErrorReason(statusCode int, body, fallback string) string {
+	reason := fmt.Sprintf("provider submission failed (HTTP %d)", statusCode)
+	if statusCode == taskSubmissionTimeoutStatus {
+		reason = "provider timed out during submission (HTTP 524)"
+	}
 	if len(body) <= pluginruntime.MaxRejectedBodyBytes {
 		trimmed := strings.TrimSpace(strings.TrimPrefix(body, "\ufeff"))
 		upstreamReason := service.ExtractUpstreamErrorReason([]byte(body))

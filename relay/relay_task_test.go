@@ -345,6 +345,128 @@ func setupRelayChannelDB(t *testing.T) *gorm.DB {
 	return database
 }
 
+func TestVideoRetrieveAdvertisesOnlyExistingPublicVideoAccess(t *testing.T) {
+	database := setupRelayChannelDB(t)
+	require.NoError(t, database.AutoMigrate(&model.Task{}))
+	channel := model.Channel{Name: "video-retrieve", Type: constant.ChannelTypeSora}
+	require.NoError(t, database.Create(&channel).Error)
+
+	previousRegistry := pluginruntime.DefaultRegistry
+	pluginruntime.DefaultRegistry = pluginruntime.NewRegistry()
+	t.Cleanup(func() { pluginruntime.DefaultRegistry = previousRegistry })
+	source := `
+export const meta = {
+  apiVersion:1, key:"video-retrieve", name:"Video retrieve", version:"1.0.0",
+  author:{name:"Test"}, models:["fixture-model"], fetchMode:"per_task",
+  protocols:["openai_video"],
+};
+export function buildSubmitRequest(ctx){return {url:ctx.baseUrl+"/submit",method:"POST"};}
+export function parseSubmitResponse(){return {taskId:"fixture"};}
+export function buildQueryRequest(){throw new Error("stored video must not be queried");}
+export function parseTaskResult(){return {status:"SUCCESS"};}
+export function listArtifacts(){return [];}
+export function buildContentRequest(){throw new Error("stored video must not resolve content");}
+export const protocols = {openai_video: {
+  decodeRequest(ctx){return {kind:"submit",model:ctx.model,requestBody:{}};},
+  render(ctx, task){return task.data;},
+}};
+`
+	_, err := pluginruntime.DefaultRegistry.Register(source, pluginruntime.Options{})
+	require.NoError(t, err)
+
+	const publicURL = "https://cdn.example.com/generated/video.mp4"
+	const futureURL = publicURL + "?exp=4070908800"
+	const proxyURL = "https://gateway.example.com/v1/videos/video-id/content"
+	for _, tc := range []struct {
+		name        string
+		url         string
+		videoURL    string
+		expiresAt   any
+		status      model.TaskStatus
+		wantURL     string
+		wantExpires string
+	}{
+		{name: "public file", url: publicURL, wantURL: publicURL},
+		{name: "public video_url alias", videoURL: publicURL, wantURL: publicURL},
+		{name: "matching aliases", url: publicURL, videoURL: publicURL, wantURL: publicURL},
+		{name: "public expiry query", url: futureURL, wantURL: futureURL, wantExpires: "2099-01-01T00:00:00Z"},
+		{name: "earlier RFC3339 expiry", url: futureURL, expiresAt: "2098-01-01T08:00:00+08:00", wantURL: futureURL, wantExpires: "2098-01-01T00:00:00Z"},
+		{name: "unknown expiry", url: publicURL, expiresAt: "unknown", wantURL: publicURL},
+		{name: "expired media", url: publicURL + "?exp=1577836800"},
+		{name: "ambiguous expiration", url: futureURL + "&exp=1577836800"},
+		{name: "opaque result", url: "https://cdn.example.com/job/download"},
+		{name: "distinct URL aliases", url: proxyURL, videoURL: publicURL},
+		{name: "proxy only", url: proxyURL},
+		{name: "relative proxy", url: "/v1/videos/video-id/content"},
+		{name: "credential query", url: publicURL + "?token=fixture-only"},
+		{name: "opaque query", url: publicURL + "?unknown=fixture-only"},
+		{name: "URL userinfo", url: "https://fixture-only@cdn.example.com/generated/video.mp4"},
+		{name: "HTTP", url: "http://cdn.example.com/generated/video.mp4"},
+		{name: "nonpublic host", url: "https://service.internal/generated/video.mp4"},
+		{name: "private result only"},
+		{name: "running", url: publicURL, status: model.TaskStatusInProgress},
+		{name: "failed", url: publicURL, status: model.TaskStatusFailure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status := tc.status
+			if status == "" {
+				status = model.TaskStatusSuccess
+			}
+			public := map[string]any{"size": "1920x1080", "usage": map[string]any{"seconds": 2.5}}
+			if tc.url != "" {
+				public["url"] = tc.url
+			}
+			if tc.videoURL != "" {
+				public["video_url"] = tc.videoURL
+			}
+			if tc.expiresAt != nil {
+				public["expires_at"] = tc.expiresAt
+			}
+			data, err := common.Marshal(public)
+			require.NoError(t, err)
+			taskID := strings.ReplaceAll(tc.name, " ", "-")
+			task := model.Task{
+				TaskID: taskID, UserId: 12, ChannelId: channel.Id, Platform: "video-retrieve", Status: status,
+				CreatedAt: 17, FinishTime: 42, Data: data,
+				Properties: model.Properties{OriginModelName: "fixture-model"},
+				PrivateData: model.TaskPrivateData{
+					ResultURL: "https://private.example.com/fixture.mp4?token=private-fixture",
+				},
+			}
+			require.NoError(t, database.Create(&task).Error)
+
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodGet, "/v1/videos/"+taskID, nil)
+			c.Params = gin.Params{{Key: "task_id", Value: taskID}}
+			c.Set("id", task.UserId)
+			response, taskErr := videoFetchByIDRespBodyBuilder(c)
+			require.Nil(t, taskErr)
+			assert.NotContains(t, string(response), "private-fixture")
+			var fields map[string]any
+			require.NoError(t, common.Unmarshal(response, &fields))
+			assert.Equal(t, taskID, fields["id"])
+			assert.Equal(t, "fixture-model", fields["model"])
+			assert.Equal(t, task.Status.ToVideoStatus(), fields["status"])
+			for field, original := range public {
+				assert.Equal(t, original, fields[field], field)
+			}
+			if status != model.TaskStatusSuccess {
+				assert.NotContains(t, fields, "video_access")
+				return
+			}
+			assert.EqualValues(t, 42, fields["completed_at"])
+			expected := map[string]any{"mode": "proxy"}
+			if tc.wantURL != "" {
+				expected = map[string]any{"mode": "direct", "url": tc.wantURL}
+			}
+			if tc.wantExpires != "" {
+				expected["expires_at"] = tc.wantExpires
+			}
+			assert.Equal(t, expected, fields["video_access"])
+		})
+	}
+}
+
 func TestRealtimeFetchAppliesChannelHeaderOverrides(t *testing.T) {
 	database := setupRelayChannelDB(t)
 	service.InitHttpClient()

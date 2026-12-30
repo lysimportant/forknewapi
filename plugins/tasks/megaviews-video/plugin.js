@@ -742,10 +742,22 @@ export function parseSubmitResponse(ctx, response) {
   const taskId = upstreamTaskID(rawID, "MegaAi submit response");
   const result = parseTaskResult(ctx, body);
   if (result.status === "UNKNOWN") fail("MegaAi submit response did not include a usable task status");
+  let submittedSeconds;
+  if (isObject(ctx?.requestBody)) {
+    try {
+      const u = extractUsage(ctx);
+      if (typeof u?.seconds === "number" && Number.isFinite(u.seconds) && u.seconds > 0) {
+        submittedSeconds = u.seconds;
+      }
+    } catch {}
+  }
   const submitted = {
     taskId: taskId,
     taskData: body,
-    state: { model: trimmed(ctx && (ctx.upstreamModel || ctx.model)) },
+    state: {
+      model: trimmed(ctx && (ctx.upstreamModel || ctx.model)),
+      ...(submittedSeconds !== undefined ? { submittedSeconds } : {}),
+    },
   };
   if (result.status === "SUCCESS" || result.status === "FAILURE") submitted.immediate = result;
   return submitted;
@@ -799,20 +811,25 @@ function usageSeconds(value, allowZero) {
  * input_video_seconds。平台只给 billing_seconds（含参考时长）时按总时长结算，
  * 避免在无法拆分时把参考视频时长计成输出时长。
  */
-export function extractUsageOnComplete(_task, result, data) {
+export function extractUsageOnComplete(task, result, data) {
   if (!result || result.status !== "SUCCESS") return null;
   const source = envelopeData(data);
   if (!isObject(source)) return null;
+  const submitted = task?.state?.submittedSeconds;
+  const floor = (value) =>
+    typeof submitted === "number" && Number.isFinite(submitted) && submitted > 0
+      ? Math.max(value, submitted)
+      : value;
   const generated = usageSeconds(source.generated_seconds, false);
   const billing = usageSeconds(source.billing_seconds, false);
   if (generated === undefined) {
     if (billing === undefined) return null;
     // 总时长已含参考视频，清零 input_video_seconds 防止提交阶段预填的参考秒数重复计费。
-    return { count: 1, seconds: billing, input_video_seconds: 0 };
+    return { count: 1, seconds: floor(billing), input_video_seconds: 0 };
   }
   let reference = usageSeconds(source.reference_video_seconds, true);
   if (reference === undefined && billing !== undefined && billing > generated) reference = billing - generated;
-  return { count: 1, seconds: generated, input_video_seconds: reference === undefined ? 0 : reference };
+  return { count: 1, seconds: floor(generated), input_video_seconds: reference === undefined ? 0 : reference };
 }
 
 /** 成功任务通过宿主内容入口代理平台鉴权下载，不向客户端暴露上游素材地址。 */

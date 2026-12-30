@@ -1564,7 +1564,7 @@ export function buildSubmitRequest(ctx) {
 }
 
 /** 解析 202/200 创建响应；缺少任务 ID 或明确错误时拒绝持久化。 */
-export function parseSubmitResponse(_ctx, response) {
+export function parseSubmitResponse(ctx, response) {
   const body = response && response.body;
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Moon video response must be a JSON object");
   if (response.statusCode !== undefined && (response.statusCode < 200 || response.statusCode >= 300)) throw new Error("Moon video creation failed");
@@ -1572,7 +1572,19 @@ export function parseSubmitResponse(_ctx, response) {
   const nested = body.data && !Array.isArray(body.data) && typeof body.data === "object" ? body.data : {};
   const taskId = trimmed(body.id || body.task_id || nested.id || nested.task_id);
   if (!taskId) throw new Error("Moon video task id is missing");
-  return { taskId: taskId, taskData: body };
+  let submittedSeconds;
+  const reqBody = ctx?.requestBody;
+  if (reqBody && typeof reqBody === "object" && !Array.isArray(reqBody)) {
+    try {
+      const { duration } = validateKnownFields(reqBody, modelName(ctx, reqBody), true);
+      if (duration > 0) submittedSeconds = duration;
+    } catch {}
+  }
+  return {
+    taskId: taskId,
+    taskData: body,
+    ...(submittedSeconds !== undefined ? { state: { submittedSeconds } } : {}),
+  };
 }
 
 /** 返回宿主统一七字段用量事实；billing_ratios 不重复乘价。 */
@@ -1610,18 +1622,27 @@ function actualH3Usage(body) {
   return Object.keys(facts).length ? facts : null;
 }
 
-/** H3 采纳有界事实；Token 系列如有有界实际秒数则覆盖，否则沿用提交快照；积分不参与美元定价。 */
+/** 按有界实际秒数结算；固定时长保留提交下限，自动时长可按实调减。 */
 export function extractUsageOnComplete(task, result, body) {
   if (!result || result.status !== "SUCCESS" || !body || typeof body !== "object") return null;
   const source = taskPayload(body);
   const model = modelName(task, source);
-  if (isH3(model)) return actualH3Usage(source);
   if (!model || isWan(model) || isPT(model) || isBudget(model) || isGrok(model)) return null;
+  const submitted = task?.state?.submittedSeconds;
+  const floorSeconds = (value) =>
+    typeof submitted === "number" && Number.isFinite(submitted) && submitted > 0
+      ? Math.max(value, submitted)
+      : value;
+  if (isH3(model)) {
+    const facts = actualH3Usage(source);
+    if (facts?.seconds !== undefined) facts.seconds = floorSeconds(facts.seconds);
+    return facts;
+  }
   if (!isTokenModel(model)) {
     const usage = source.usage || {};
     const facts = {};
     const seconds = usage.seconds ?? source.seconds ?? source.duration;
-    if (Number.isInteger(seconds) && seconds > 0 && seconds <= MAX_SECONDS) facts.seconds = seconds;
+    if (Number.isInteger(seconds) && seconds > 0 && seconds <= MAX_SECONDS) facts.seconds = floorSeconds(seconds);
     const inputSeconds = usage.input_video_seconds ?? usage.reference_video_seconds ?? usage.input_seconds;
     if (Number.isFinite(inputSeconds) && inputSeconds > 0 && inputSeconds <= MAX_SECONDS) facts.input_video_seconds = inputSeconds;
     const resolution = trimmed(usage.resolution || source.resolution).toUpperCase();
@@ -1631,7 +1652,7 @@ export function extractUsageOnComplete(task, result, body) {
   const maxSeconds = model === "seedance-2-5-official" ? 30 : 15;
   const rawDuration = source.seconds !== undefined ? source.seconds : source.duration;
   if (typeof rawDuration === "number" && Number.isInteger(rawDuration) && rawDuration >= 1 && rawDuration <= maxSeconds) {
-    return { seconds: rawDuration };
+    return { seconds: floorSeconds(rawDuration) };
   }
   return null;
 }

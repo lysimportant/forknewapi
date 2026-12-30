@@ -587,7 +587,23 @@ export function parseSubmitResponse(ctx, response) {
   if (!id) throw new Error("upstream video id must be 16-80 hexadecimal characters");
   const result = parseTaskResult(ctx, body);
   if (result.status === "UNKNOWN") throw new Error(result.reason || "invalid upstream video result");
-  const parsed = { taskId: id, taskData: body, state: { model: ctx && (ctx.upstreamModel || ctx.model) } };
+  let submittedSeconds;
+  if (ctx?.requestBody && typeof ctx.requestBody === "object" && !Array.isArray(ctx.requestBody)) {
+    try {
+      const u = extractUsage(ctx);
+      if (typeof u?.seconds === "number" && Number.isFinite(u.seconds) && u.seconds > 0) {
+        submittedSeconds = u.seconds;
+      }
+    } catch {}
+  }
+  const parsed = {
+    taskId: id,
+    taskData: body,
+    state: {
+      model: ctx && (ctx.upstreamModel || ctx.model),
+      ...(submittedSeconds !== undefined ? { submittedSeconds } : {}),
+    },
+  };
   if (result.status === "SUCCESS" || result.status === "FAILURE") parsed.immediate = result;
   return parsed;
 }
@@ -706,7 +722,15 @@ export function extractUsageOnComplete(task, result, body) {
     return Object.keys(facts).length ? facts : null;
   }
   const seconds = completedDuration(body);
-  if (model === MAX_MODEL && seconds !== undefined) return { seconds };
+  if (model === MAX_MODEL && seconds !== undefined) {
+    const submitted = task?.state?.submittedSeconds;
+    return {
+      seconds:
+        typeof submitted === "number" && Number.isFinite(submitted) && submitted > 0
+          ? Math.max(seconds, submitted)
+          : seconds,
+    };
+  }
   return model === MAX_MODEL ? null : { count: 1 };
 }
 

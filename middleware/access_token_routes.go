@@ -47,6 +47,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/pricing":                       accessTokenAnyRule,
 	"GET /api/pricing/yuanliu-availability":  accessTokenAnyRule,
 	"GET /api/pricing/seedance-availability": accessTokenAnyRule,
+	"PUT /api/pricing/recommended":           accessTokenScopeRule("model:write"),
+	"PUT /api/pricing/maintenance":           accessTokenScopeRule("model:write"),
 	"GET /api/api-service-agreement":         accessTokenAnyRule,
 	"GET /api/perf-metrics/summary":          accessTokenAnyRule,
 	"GET /api/perf-metrics":                  accessTokenAnyRule,

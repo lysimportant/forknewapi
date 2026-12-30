@@ -336,12 +336,25 @@ export function buildSubmitRequest(ctx) {
 }
 
 /** 提取标准顶层任务 ID；不把错误响应或不明包装格式视为提交成功。 */
-export function parseSubmitResponse(_ctx, resp) {
+export function parseSubmitResponse(ctx, resp) {
   const body = resp.body || {};
   if (body.error) throw new Error("upstream rejected video creation");
   const taskId = body.id || body.task_id;
   if (typeof taskId !== "string" || !taskId.trim()) throw new Error("upstream video id is missing");
-  return { taskId, taskData: body };
+  let submittedSeconds;
+  if (ctx?.requestBody && typeof ctx.requestBody === "object" && !Array.isArray(ctx.requestBody)) {
+    try {
+      const u = extractUsage(ctx);
+      if (typeof u?.seconds === "number" && Number.isFinite(u.seconds) && u.seconds > 0) {
+        submittedSeconds = u.seconds;
+      }
+    } catch {}
+  }
+  return {
+    taskId,
+    taskData: body,
+    ...(submittedSeconds !== undefined ? { state: { submittedSeconds } } : {}),
+  };
 }
 
 /** 报告已校验秒数与模型清晰度；旧倍率入口返回空对象，防止额外乘价。 */
@@ -364,7 +377,7 @@ export function extractUsage(ctx) {
 }
 
 /** 成功时按上游明确提供的有效秒数结算；缺失时保留预扣秒数，模型清晰度不变，错误秒数显式报错。 */
-export function extractUsageOnComplete(_task, result, body) {
+export function extractUsageOnComplete(task, result, body) {
   if (!result || result.status !== "SUCCESS") return null;
   const response = body || {};
   if (response.seconds === undefined && response.duration === undefined) return null;
@@ -382,7 +395,14 @@ export function extractUsageOnComplete(_task, result, body) {
   }
   if (response.seconds !== undefined && response.duration !== undefined && Number(response.seconds) !== Number(response.duration))
     throw new Error("upstream seconds and duration conflict");
-  return { seconds: Number(response.seconds === undefined ? response.duration : response.seconds) };
+  const measured = Number(response.seconds === undefined ? response.duration : response.seconds);
+  const submitted = task?.state?.submittedSeconds;
+  return {
+    seconds:
+      typeof submitted === "number" && Number.isFinite(submitted) && submitted > 0
+        ? Math.max(measured, submitted)
+        : measured,
+  };
 }
 
 /** 查询上游任务；路径参数编码，避免任务 ID 改写请求路径。 */

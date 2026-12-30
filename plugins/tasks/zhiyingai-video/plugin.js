@@ -541,7 +541,19 @@ export function parseSubmitResponse(ctx, response) {
   const taskId = typeof body.id === "string" ? body.id : typeof body.task_id === "string" ? body.task_id : "";
   if (!taskId || !TASK_ID.test(taskId) || (body.object !== undefined && body.object !== "video"))
     throw new Error("upstream video creation response did not return a valid task ID");
-  const parsed = { taskId };
+  let submittedSeconds;
+  if (isObject(ctx?.requestBody)) {
+    try {
+      const u = extractUsage(ctx);
+      if (typeof u?.seconds === "number" && Number.isFinite(u.seconds) && u.seconds > 0) {
+        submittedSeconds = u.seconds;
+      }
+    } catch {}
+  }
+  const parsed = {
+    taskId,
+    ...(submittedSeconds !== undefined ? { state: { submittedSeconds } } : {}),
+  };
   // The dedicated submit operations only promise an accepted task ID.
   if (body.status === undefined) return parsed;
   const result = parseTaskResult(ctx, body);
@@ -584,7 +596,13 @@ export function extractUsageOnComplete(ctx, result, body) {
   if (!result || result.status !== "SUCCESS" || !isObject(body)) return null;
   const spec = modelSpec(selectedModel(ctx));
   const facts = { count: 1 };
-  if (validDuration(body.duration, spec)) facts.seconds = body.duration;
+  if (validDuration(body.duration, spec)) {
+    const submitted = ctx?.state?.submittedSeconds;
+    facts.seconds =
+      typeof submitted === "number" && Number.isFinite(submitted) && submitted > 0
+        ? Math.max(body.duration, submitted)
+        : body.duration;
+  }
   const tier = billingResolution(body.resolution);
   if ((spec.resolutions || ["720P"]).includes(tier)) facts.resolution = tier;
   const inputSeconds = measuredReferenceVideoSeconds(body.usage, spec);

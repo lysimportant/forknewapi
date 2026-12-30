@@ -1104,9 +1104,18 @@ export function extractUsageOnComplete(task, result, data) {
     inputVideoSeconds = measured > 0 ? Math.max(1, Math.round(measured)) : 0;
   }
 
+  // Third-party upstreams can report a hardcoded shorter duration on completed
+  // tasks (e.g. 4s for a 15s/30s request). Never settle concrete durations below
+  // the submitted seconds; upscale billing is handled separately above.
+  const submittedSeconds = Number.isFinite(saved?.seconds) && saved.seconds > 0 ? saved.seconds : undefined;
+  const measuredSeconds = Number.isFinite(seconds) && seconds > 0 && seconds <= limit ? seconds : undefined;
+  const settledSeconds = submittedSeconds !== undefined
+    ? (measuredSeconds !== undefined ? Math.max(measuredSeconds, submittedSeconds) : submittedSeconds)
+    : (measuredSeconds ?? 5);
+
   return {
     count: 1,
-    seconds: Number.isFinite(seconds) && seconds > 0 && seconds <= limit ? seconds : saved?.seconds ?? 5,
+    seconds: settledSeconds,
     resolution: billingResolution(usage.resolution) || billingResolution(body?.resolution) ||
       saved?.billingResolution || billingResolution(saved?.resolution) || "480P",
     input_images: measuredCount(usage.input_images, saved?.input_images),

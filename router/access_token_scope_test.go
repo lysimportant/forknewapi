@@ -70,6 +70,19 @@ var accessTokenExemptRoutes = []string{
 	"GET /api/subscription/epay/return",
 	"POST /api/subscription/epay/return",
 
+	// Canvas grant authentication (CanvasGrantUserAuth).
+	"GET /api/canvas/topup/info",
+	"POST /api/canvas/topup/redeem",
+	"POST /api/canvas/topup/amount",
+	"POST /api/canvas/topup/pay",
+	"POST /api/canvas/topup/stripe/amount",
+	"POST /api/canvas/topup/stripe/pay",
+	"POST /api/canvas/topup/creem/pay",
+	"POST /api/canvas/topup/waffo/amount",
+	"POST /api/canvas/topup/waffo/pay",
+	"POST /api/canvas/topup/waffo-pancake/amount",
+	"POST /api/canvas/topup/waffo-pancake/pay",
+
 	// API key authentication (TokenAuthReadOnly).
 	"GET /api/usage/token/",
 	"GET /api/log/token",
@@ -177,6 +190,40 @@ func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {
 			engine.ServeHTTP(recorder, req)
 			assert.Equal(t, tc.want, recorder.Code)
 			assert.Contains(t, recorder.Header().Get("Cache-Control"), "no-store")
+		})
+	}
+}
+
+func TestModelSquareWritesRequireAdminModelWriteAccess(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}))
+	engine := gin.New()
+	SetApiRouter(engine)
+	for _, tc := range []struct {
+		name, scope string
+		role, want  int
+	}{
+		{"member-model-write", "model:write", common.RoleCommonUser, http.StatusForbidden},
+		{"admin-model-read", "model:read", common.RoleAdminUser, http.StatusForbidden},
+		{"admin-model-write", "model:write", common.RoleAdminUser, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			user := model.User{Username: tc.name, AffCode: tc.name, Role: tc.role, Group: "default", Status: common.UserStatusEnabled}
+			require.NoError(t, model.DB.Create(&user).Error)
+			suffix, err := common.GenerateRandomCharsKey(43)
+			require.NoError(t, err)
+			raw := model.AccessTokenPrefix + suffix
+			token := model.UserAccessToken{Name: tc.name, TokenHash: model.AccessTokenFingerprint(raw), TokenHint: model.AccessTokenHint(raw)}
+			require.NoError(t, token.SetScopes([]string{tc.scope}))
+			require.NoError(t, model.CreateUserAccessToken(user.Id, &token, service.AccessTokenMaxPerUser))
+			for _, path := range []string{"/api/pricing/recommended", "/api/pricing/maintenance"} {
+				// An invalid payload reaches validation without mutating model options.
+				req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(`{}`))
+				req.Header.Set("Authorization", "Bearer "+raw)
+				recorder := httptest.NewRecorder()
+				engine.ServeHTTP(recorder, req)
+				assert.Equal(t, tc.want, recorder.Code, path)
+			}
 		})
 	}
 }

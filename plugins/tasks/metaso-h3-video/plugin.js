@@ -672,7 +672,7 @@ export function buildSubmitRequest(ctx) {
 }
 
 /** 解析秘塔创建响应中的上游任务 ID。 */
-export function parseSubmitResponse(_ctx, response) {
+export function parseSubmitResponse(ctx, response) {
   const body = response && response.body;
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("upstream video response must be a JSON object");
   if (response.statusCode !== undefined && (response.statusCode < 200 || response.statusCode >= 300))
@@ -681,7 +681,20 @@ export function parseSubmitResponse(_ctx, response) {
   if (failure) throw new Error(failure.message);
   const taskId = body.task_id;
   if (typeof taskId !== "string" || !taskId.trim()) throw new Error("upstream video id is missing");
-  return { taskId, taskData: body };
+  let submittedSeconds;
+  if (ctx?.requestBody && typeof ctx.requestBody === "object" && !Array.isArray(ctx.requestBody)) {
+    try {
+      const u = extractUsage(ctx);
+      if (typeof u?.seconds === "number" && Number.isFinite(u.seconds) && u.seconds > 0) {
+        submittedSeconds = u.seconds;
+      }
+    } catch {}
+  }
+  return {
+    taskId,
+    taskData: body,
+    ...(submittedSeconds !== undefined ? { state: { submittedSeconds } } : {}),
+  };
 }
 
 /** 返回提交阶段的冻结计费事实；倍率估算阶段不重复计费。 */
@@ -701,7 +714,7 @@ export function extractUsage(ctx) {
 }
 
 /** 从 v2 task.usage 结算已声明事实；输入视频按秒计费，音频时长不计费。 */
-export function extractUsageOnComplete(_task, result, body) {
+export function extractUsageOnComplete(ctx, result, body) {
   if (!result || result.status !== "SUCCESS") return null;
   const task = queryTask(body);
   if (!task) return null;
@@ -710,7 +723,13 @@ export function extractUsageOnComplete(_task, result, body) {
   const size = trimmed(task.resolution).toLowerCase();
   if (ALL_RESOLUTIONS.has(size)) facts.resolution = size.toUpperCase();
   const seconds = usage.output_seconds === undefined ? task.duration : usage.output_seconds;
-  if (typeof seconds === "number" && Number.isFinite(seconds) && seconds >= MIN_SETTLE_SECONDS && seconds <= MAX_SETTLE_SECONDS) facts.seconds = seconds;
+  if (typeof seconds === "number" && Number.isFinite(seconds) && seconds >= MIN_SETTLE_SECONDS && seconds <= MAX_SETTLE_SECONDS) {
+    const submitted = ctx?.state?.submittedSeconds;
+    facts.seconds =
+      typeof submitted === "number" && Number.isFinite(submitted) && submitted > 0
+        ? Math.max(seconds, submitted)
+        : seconds;
+  }
   const images = usage.input_image_count;
   if (typeof images === "number" && Number.isSafeInteger(images) && images >= 0 && images <= MAX_SETTLE_IMAGES) facts.input_images = images;
   const videoSeconds = usage.input_seconds;

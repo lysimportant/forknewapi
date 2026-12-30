@@ -2,6 +2,7 @@ package plugins_test
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -613,6 +614,41 @@ func TestKlongVideoUpscaleRendersMeasuredSeconds(t *testing.T) {
 			assert.Equal(t, tc.expected, rendered["duration_seconds"])
 			settled := klongCallObject(t, plugin, "extractUsageOnComplete", map[string]any{"state": submit["state"]}, result, rendered)
 			assert.Equal(t, float64(5), settled["seconds"])
+		})
+	}
+}
+
+func TestKlongMuseVideoNeverRefundsOnHardcodedShortUpstreamSeconds(t *testing.T) {
+	plugin := loadKlongPartnerPlugin(t)
+	for _, requested := range []float64{15, 30} {
+		t.Run(fmt.Sprintf("requested_%gs", requested), func(t *testing.T) {
+			ctx := map[string]any{
+				"model":         "muse-video",
+				"upstreamModel": "muse-video",
+				"requestBody": map[string]any{
+					"model":      "muse-video",
+					"prompt":     "test video",
+					"seconds":    requested,
+					"resolution": "720p",
+				},
+			}
+			submit := klongCallObject(t, plugin, "parseSubmitResponse", ctx, map[string]any{
+				"statusCode": 200,
+				"body":       map[string]any{"id": "task_muse_upstream", "status": "queued"},
+			})
+			task := map[string]any{"state": submit["state"]}
+			completed := map[string]any{
+				"id":               "task_muse_upstream",
+				"status":           "completed",
+				"seconds":          "4",
+				"duration_seconds": 4,
+				"resolution":       "720p",
+				"usage":            map[string]any{"seconds": 4, "state": "final", "version": 1},
+			}
+			settled := klongCallObject(t, plugin, "extractUsageOnComplete", task, map[string]any{"status": "SUCCESS"}, completed)
+			assert.Equal(t, requested, settled["seconds"])
+			assert.Equal(t, "720P", settled["resolution"])
+			assert.Empty(t, klongCallObject(t, plugin, "extractUsageOnComplete", task, map[string]any{"status": "FAILURE"}, completed))
 		})
 	}
 }

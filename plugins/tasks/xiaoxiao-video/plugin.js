@@ -1070,12 +1070,18 @@ export function extractUsageOnComplete(task, result, data) {
 
   const rawSeconds = usage.seconds !== undefined ? usage.seconds : isObject(body) ? body.seconds : undefined;
   const parsedSeconds = typeof rawSeconds === "string" ? Number(rawSeconds) : rawSeconds;
-  const seconds =
+  const savedSeconds =
+    typeof saved.seconds === "number" && Number.isFinite(saved.seconds) && saved.seconds > 0
+      ? saved.seconds
+      : undefined;
+  const measuredSeconds =
     typeof parsedSeconds === "number" && Number.isFinite(parsedSeconds) && parsedSeconds > 0 && parsedSeconds <= MAX_SECONDS
       ? parsedSeconds
-      : saved.seconds !== undefined
-        ? saved.seconds
-        : DEFAULT_BILLING_SECONDS;
+      : undefined;
+  const seconds =
+    savedSeconds !== undefined
+      ? (measuredSeconds !== undefined ? Math.max(measuredSeconds, savedSeconds) : savedSeconds)
+      : (measuredSeconds ?? DEFAULT_BILLING_SECONDS);
 
   const rawInputVideoSec =
     usage.reference_video_seconds !== undefined

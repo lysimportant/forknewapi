@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	taskplugin "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -27,9 +28,18 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/perf_metrics_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 )
+
+// canvasModelMetrics1h 描述最近 1 小时在当前授权分组内的汇总运行指标。
+type canvasModelMetrics1h struct {
+	WindowHours  int     `json:"window_hours"`
+	RequestCount int64   `json:"request_count"`
+	SuccessRate  float64 `json:"success_rate"`
+	AvgLatencyMs int64   `json:"avg_latency_ms"`
+}
 
 // canvasCatalogModel 只公开当前 Key 可访问的精确模型 ID、已确认调用合同和价格版本。
 type canvasCatalogModel struct {
@@ -48,6 +58,7 @@ type canvasCatalogModel struct {
 	RecommendedOrder  *int                  `json:"recommended_order,omitempty"`
 	Maintenance       bool                  `json:"maintenance,omitempty"`
 	PricingSummary    *canvasPricingSummary `json:"pricing_summary,omitempty"`
+	Metrics1h         *canvasModelMetrics1h `json:"metrics_1h,omitempty"`
 }
 
 // canvasEstimateRequest 接受合同、标量参数和无 URL 的媒体描述；不接收凭据或计费表达式。
@@ -814,11 +825,16 @@ func GetCanvasCatalog(c *gin.Context) {
 	for _, maintenanceName := range maintenanceModels {
 		maintenanceSet[maintenanceName] = true
 	}
+	metricsByModel, _, _ := queryCanvasModelMetrics1h(groups)
 	models := make([]canvasCatalogModel, 0, len(names))
 	for _, name := range names {
 		meta := metadata[name]
 		candidates := byModel[name]
 		item := canvasCatalogModel{ID: name, Name: name, Description: meta.Description, PricingVersion: canvasModelPricingVersion(baseVersion, name, groups.userGroup, meta, candidates)}
+		if m, ok := metricsByModel[name]; ok {
+			mCopy := m
+			item.Metrics1h = &mCopy
+		}
 		if order, ok := recommendedIndex[name]; ok {
 			item.Recommended = true
 			orderCopy := order
@@ -875,6 +891,57 @@ func GetCanvasCatalog(c *gin.Context) {
 		"recommended_models": recommendedModels,
 		"maintenance_models": maintenanceModels,
 		"catalog_version":    canvasCatalogVersion(groups.userGroup),
+	})
+}
+
+func queryCanvasModelMetrics1h(groups modelListGroups) (map[string]canvasModelMetrics1h, int64, int64) {
+	if !perf_metrics_setting.GetSetting().Enabled || model.DB == nil || len(groups.ownerGroups) == 0 {
+		return nil, 0, 0
+	}
+	summary, err := perfmetrics.QuerySummaryAll(1, groups.ownerGroups)
+	if err != nil {
+		return nil, 0, 0
+	}
+	result := make(map[string]canvasModelMetrics1h, len(summary.Models))
+	for _, entry := range summary.Models {
+		if entry.RequestCount <= 0 {
+			continue
+		}
+		result[entry.ModelName] = canvasModelMetrics1h{
+			WindowHours:  1,
+			RequestCount: entry.RequestCount,
+			SuccessRate:  entry.SuccessRate,
+			AvgLatencyMs: entry.AvgLatencyMs,
+		}
+	}
+	return result, summary.WindowStart, summary.WindowEnd
+}
+
+// GetCanvasMetrics 返回当前 Key 授权分组近 1 小时的模型运行统计（无副作用，只读）。
+func GetCanvasMetrics(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if !common.CanvasBridgeEnabled() {
+		canvasBridgeError(c, http.StatusNotFound, "canvas_bridge_disabled", "Canvas 计费桥接尚未启用")
+		return
+	}
+	groups, authorizedModels, _, err := canvasAuthorizedModels(c)
+	if err != nil {
+		canvasBridgeError(c, http.StatusServiceUnavailable, "metrics_unavailable", "模型运行统计暂时不可用")
+		return
+	}
+	metricsByModel, windowStart, windowEnd := queryCanvasModelMetrics1h(groups)
+	models := make(map[string]canvasModelMetrics1h, len(metricsByModel))
+	for name, entry := range metricsByModel {
+		if _, authorized := authorizedModels[name]; authorized {
+			models[name] = entry
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"version":      1,
+		"window_hours": 1,
+		"window_start": windowStart,
+		"window_end":   windowEnd,
+		"models":       models,
 	})
 }
 

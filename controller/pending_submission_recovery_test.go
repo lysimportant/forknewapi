@@ -297,16 +297,23 @@ func TestKlongUpscaleSubmissionRejectionKeepsOneAttempt(t *testing.T) {
 	require.NoError(t, db.Create(&channel).Error)
 
 	for _, tc := range []struct {
+		name      string
 		status    int
+		body      string
 		wantState string
 		retained  bool
 	}{
-		{http.StatusBadRequest, model.TaskSubmissionFailed, false},
-		{http.StatusConflict, model.TaskSubmissionNeedsReview, true},
-		{http.StatusGatewayTimeout, model.TaskSubmissionNeedsReview, true},
+		{name: http.StatusText(http.StatusBadRequest), status: http.StatusBadRequest, wantState: model.TaskSubmissionFailed, retained: false},
+		{name: http.StatusText(http.StatusConflict), status: http.StatusConflict, wantState: model.TaskSubmissionNeedsReview, retained: true},
+		{name: "Gateway Timeout without evidence", status: http.StatusGatewayTimeout, wantState: model.TaskSubmissionFailed, retained: false},
+		{name: "Gateway Timeout with upstream task ID", status: http.StatusGatewayTimeout, body: `{"data":{"task_id":"vendor-job"}}`, wantState: model.TaskSubmissionNeedsReview, retained: true},
 	} {
-		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			seen := 0
+			responseBody := tc.body
+			if responseBody == "" {
+				responseBody = `{"error":"synthetic provider response"}`
+			}
 			client.Transport = videoSubmissionTestTransport(func(request *http.Request) (*http.Response, error) {
 				seen++
 				defer request.Body.Close()
@@ -319,7 +326,7 @@ func TestKlongUpscaleSubmissionRejectionKeepsOneAttempt(t *testing.T) {
 					assert.Equal(t, request.Header.Get("Idempotency-Key"), request.FormValue("idempotency_key"))
 					assert.NotEqual(t, "client-supplied", request.FormValue("idempotency_key"))
 				}
-				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(`{"error":"synthetic provider response"}`))}, nil
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(responseBody))}, nil
 			})
 			var input bytes.Buffer
 			writer := multipart.NewWriter(&input)

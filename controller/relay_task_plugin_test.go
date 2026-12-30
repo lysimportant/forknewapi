@@ -616,7 +616,10 @@ export function buildQueryRequest(){throw new Error("completed submissions must 
 			info.IsPlayground = true
 			info.UserSetting.BillingPreference = "wallet_only"
 			info.PublicTaskID = model.GenerateTaskID()
-			info.LockedChannel = &ch
+			channelURL := server.URL
+			lockedChannel := ch
+			lockedChannel.BaseURL = &channelURL
+			info.LockedChannel = &lockedChannel
 			outcome, taskErr := executeTaskSubmission(c, info)
 			require.Nil(t, taskErr)
 			require.NotNil(t, outcome)
@@ -798,6 +801,7 @@ export function parseTaskResult(){throw new Error("failed submissions must not p
 		fundingFailure bool
 		wantRefund     bool
 		wantErrorCode  string
+		wantRequests   int
 	}{
 		{name: "complete empty response", status: 524, wantRefund: true},
 		{name: "gateway timeout without evidence", status: 524, body: "<html>Origin timed out</html>", wantRefund: true},
@@ -819,7 +823,15 @@ export function parseTaskResult(){throw new Error("failed submissions must not p
 		{name: "Chinese no task acceptance", status: 524, body: "未受理", wantRefund: true},
 		{name: "zero charge text", status: 524, body: "charged: 0.00", wantRefund: true},
 		{name: "gateway connection accepted", status: 524, body: "The origin connection was accepted, but the request timed out", wantRefund: true},
-		{name: "other gateway error", status: http.StatusGatewayTimeout},
+		{name: "gateway timeout 504 without evidence", status: http.StatusGatewayTimeout, wantRefund: true},
+		{name: "408 request timeout without evidence", status: http.StatusRequestTimeout, body: `{"error":{"code":"request_timeout"}}`, wantRefund: true},
+		{name: "500 request_failed without evidence", status: http.StatusInternalServerError, body: `{"error":{"code":"request_failed","message":"本次请求未完成"}}`, wantRefund: true, wantRequests: common.RetryTimes + 1},
+		{name: "503 import_busy without evidence", status: http.StatusServiceUnavailable, body: `{"error":{"code":"import_busy","message":"素材导入繁忙，请稍后使用原订单号重试"}}`, wantRefund: true, wantRequests: common.RetryTimes + 1},
+		{name: "503 cpu overloaded without evidence", status: http.StatusServiceUnavailable, body: `{"error":{"code":"service_unavailable","message":"system cpu overloaded (current: 94.4%, threshold: 90%)"}}`, wantRefund: true, wantRequests: common.RetryTimes + 1},
+		{name: "502 html bad gateway without evidence", status: http.StatusBadGateway, body: `<html><head><title>502 Bad Gateway</title></head></html>`, wantRefund: true, wantRequests: common.RetryTimes + 1},
+		{name: "429 rate limited without evidence", status: http.StatusTooManyRequests, body: `{"error":{"code":"rate_limit_exceeded","message":"too many requests"}}`, wantRefund: true, wantRequests: common.RetryTimes + 1},
+		{name: "500 upstream ID in response", status: http.StatusInternalServerError, body: `{"data":{"task_id":"vendor-job"}}`},
+		{name: "500 truncated response", status: http.StatusInternalServerError, body: `{"error":{"code":"request_failed"}}`, truncated: true, wantErrorCode: "read_response_body_failed"},
 		{name: "local 524", status: 524, local: true},
 		{name: "recovery already owns the reservation", status: 524, body: syntheticUpstream524, recoveryClaim: true},
 		{name: "wallet refund fails", status: 524, body: syntheticUpstream524, fundingFailure: true},
@@ -856,7 +868,10 @@ export function parseTaskResult(){throw new Error("failed submissions must not p
 			info.IsPlayground = true
 			info.UserSetting.BillingPreference = "wallet_only"
 			info.PublicTaskID = model.GenerateTaskID()
-			info.LockedChannel = &ch
+			channelURL := server.URL
+			lockedChannel := ch
+			lockedChannel.BaseURL = &channelURL
+			info.LockedChannel = &lockedChannel
 			var billing taskSubmissionSettlementRecorder
 			var reserved int
 			var walletUpdateRejected bool
@@ -916,10 +931,14 @@ export function parseTaskResult(){throw new Error("failed submissions must not p
 			require.NotNil(t, taskErr)
 			assert.Equal(t, tc.status, taskErr.StatusCode)
 			assert.Equal(t, wantErrorCode, taskErr.Code)
-			if tc.wantErrorCode == "read_response_body_failed" {
+			if tc.wantErrorCode == "read_response_body_failed" || tc.name == "500 upstream ID in response" {
 				assert.True(t, taskErr.NoRetry)
 			}
-			assert.EqualValues(t, 1, requests.Load(), "a timed-out submission must never be sent again")
+			wantRequests := tc.wantRequests
+			if wantRequests == 0 {
+				wantRequests = 1
+			}
+			assert.EqualValues(t, wantRequests, requests.Load())
 
 			var stored model.Task
 			require.NoError(t, db.Where("task_id = ?", info.PublicTaskID).First(&stored).Error)
@@ -946,6 +965,7 @@ export function parseTaskResult(){throw new Error("failed submissions must not p
 
 			switch {
 			case tc.wantRefund:
+				assert.Equal(t, taskSubmissionOutcomeRefundedNotAccepted, c.Writer.Header().Get(taskSubmissionOutcomeHeader))
 				assert.Zero(t, stored.Quota)
 				assert.Equal(t, model.TaskSubmissionFailed, stored.PrivateData.Submission.Status)
 				assert.Equal(t, []int{0}, billing.settlements)
@@ -955,6 +975,7 @@ export function parseTaskResult(){throw new Error("failed submissions must not p
 				require.NoError(t, db.First(&updated, user.Id).Error)
 				assert.Equal(t, initialQuota, updated.Quota)
 			case tc.fundingFailure:
+				assert.Empty(t, c.Writer.Header().Get(taskSubmissionOutcomeHeader))
 				assert.True(t, walletUpdateRejected)
 				assert.Equal(t, []int{0}, billing.settlements)
 				assert.Equal(t, model.TaskSubmissionNeedsReview, stored.PrivateData.Submission.Status)
@@ -969,6 +990,7 @@ export function parseTaskResult(){throw new Error("failed submissions must not p
 				assert.Equal(t, initialQuota, updated.Quota)
 				assert.Equal(t, usedQuota, updated.UsedQuota)
 			default:
+				assert.Empty(t, c.Writer.Header().Get(taskSubmissionOutcomeHeader))
 				assert.Equal(t, reserved, stored.Quota)
 				assert.Equal(t, model.TaskSubmissionNeedsReview, stored.PrivateData.Submission.Status)
 				assert.Empty(t, billing.settlements)
@@ -981,19 +1003,24 @@ export function parseTaskResult(){throw new Error("failed submissions must not p
 		name        string
 		code        string
 		cause       error
-		wantRefunds int
+		settleErr   error
+		wantSettle  bool
+		wantOutcome string
 	}{
-		{"complete response without a persisted task", "fail_to_fetch_task", errors.New(syntheticUpstream524), 1},
-		{"incomplete response without a persisted task", "read_response_body_failed", io.ErrUnexpectedEOF, 0},
+		{name: "complete response without a persisted task", code: "fail_to_fetch_task", cause: errors.New(syntheticUpstream524), wantSettle: true, wantOutcome: taskSubmissionOutcomeRefundedNotAccepted},
+		{name: "refund fails without a persisted task", code: "fail_to_fetch_task", cause: errors.New(syntheticUpstream524), settleErr: errors.New("synthetic refund failure"), wantSettle: true},
+		{name: "incomplete response without a persisted task", code: "read_response_body_failed", cause: io.ErrUnexpectedEOF},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var events []string
-			billing := &taskSubmissionTestBilling{events: &events}
-			info := taskSubmissionRelayInfo(billing)
+			billing := &taskSubmissionTestBilling{events: &events, settleErr: tc.settleErr}
+			settlement := &taskSubmissionSettlementRecorder{BillingSettler: billing}
+			info := taskSubmissionRelayInfo(settlement)
 			info.IsPlayground = true
 			info.PublicTaskID = model.GenerateTaskID()
 			var attempts int
-			outcome, taskErr := executeTaskSubmissionWith(taskSubmissionTestContext(), info, func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+			c := taskSubmissionTestContext()
+			outcome, taskErr := executeTaskSubmissionWith(c, info, func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
 				attempts++
 				upstreamErr := service.TaskErrorWrapper(tc.cause, tc.code, 524)
 				upstreamErr.NoRetry = tc.code == "read_response_body_failed"
@@ -1004,8 +1031,13 @@ export function parseTaskResult(){throw new Error("failed submissions must not p
 			assert.Equal(t, tc.code, taskErr.Code)
 			assert.Equal(t, 524, taskErr.StatusCode)
 			assert.Equal(t, 1, attempts)
-			assert.Equal(t, tc.wantRefunds, billing.refunds)
-			assert.Len(t, events, tc.wantRefunds)
+			assert.Zero(t, billing.refunds)
+			if tc.wantSettle {
+				assert.Equal(t, []int{0}, settlement.settlements)
+			} else {
+				assert.Empty(t, settlement.settlements)
+			}
+			assert.Equal(t, tc.wantOutcome, c.Writer.Header().Get(taskSubmissionOutcomeHeader))
 			var taskCount int64
 			require.NoError(t, db.Model(&model.Task{}).Where("task_id = ?", info.PublicTaskID).Count(&taskCount).Error)
 			assert.Zero(t, taskCount)
@@ -1020,15 +1052,18 @@ func TestRecoveredSubmissionTimeoutRefund(t *testing.T) {
 	require.NoError(t, db.Create(&ch).Error)
 	for index, tc := range []struct {
 		name           string
+		status         int
 		body           string
 		expiredClaim   bool
 		wantSubmission string
 		wantBalance    int
 		wantTaskQuota  int
 	}{
-		{"proven timeout refunds once", syntheticUpstream524, false, model.TaskSubmissionFailed, initialQuota, 0},
-		{"upstream acceptance keeps reservation", `{"data":{"task_id":"vendor-job"}}`, false, model.TaskSubmissionNeedsReview, initialQuota - reserved, reserved},
-		{"an expired claim cannot refund", syntheticUpstream524, true, model.TaskSubmissionRecovering, initialQuota - reserved, reserved},
+		{"proven timeout refunds once", 524, syntheticUpstream524, false, model.TaskSubmissionFailed, initialQuota, 0},
+		{"upstream acceptance keeps reservation", 524, `{"data":{"task_id":"vendor-job"}}`, false, model.TaskSubmissionNeedsReview, initialQuota - reserved, reserved},
+		{"an expired claim cannot refund", 524, syntheticUpstream524, true, model.TaskSubmissionRecovering, initialQuota - reserved, reserved},
+		{"proven 503 import_busy refunds once", http.StatusServiceUnavailable, `{"error":{"code":"import_busy","message":"素材导入繁忙，请稍后使用原订单号重试"}}`, false, model.TaskSubmissionFailed, initialQuota, 0},
+		{"500 upstream acceptance keeps reservation", http.StatusInternalServerError, `{"data":{"task_id":"vendor-job"}}`, false, model.TaskSubmissionNeedsReview, initialQuota - reserved, reserved},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			user := model.User{Username: fmt.Sprintf("recovery_%d", index), AffCode: fmt.Sprintf("recovery_%d", index), Quota: initialQuota - reserved, UsedQuota: usedQuota}
@@ -1054,9 +1089,13 @@ func TestRecoveredSubmissionTimeoutRefund(t *testing.T) {
 			if !tc.expiredClaim {
 				task = claimed
 			}
+			status := tc.status
+			if status == 0 {
+				status = 524
+			}
 			for range 2 {
 				handleRecoveredSubmissionTimeout(t.Context(), task, &http.Response{
-					StatusCode: 524,
+					StatusCode: status,
 					Body:       io.NopCloser(strings.NewReader(tc.body)),
 				})
 			}

@@ -374,12 +374,16 @@ export function extractUsage(ctx) {
   };
 }
 
-export function extractUsageOnComplete(_ctx, result, data) {
+export function extractUsageOnComplete(ctx, result, data) {
   if (result?.status !== "SUCCESS" || !isObject(data)) return null;
-  // Only override the frozen submit facts with bounded provider measurements.
+  // Only override the frozen submit facts with bounded provider measurements,
+  // and never lower concrete submitted seconds on upstream duration bugs.
   const facts = { count: 1 };
   const seconds = [data.usage?.seconds, data.seconds, data.duration].find(validSeconds);
-  if (seconds !== undefined) facts.seconds = seconds;
+  const submitted = ctx?.state?.submittedSeconds;
+  if (seconds !== undefined) {
+    facts.seconds = validSeconds(submitted) ? Math.max(seconds, submitted) : seconds;
+  }
   const input = [data.usage?.reference_video_seconds, data.usage?.input_video_seconds, data.usage?.input_seconds]
     .find((n) => Number.isFinite(n) && n >= 0 && n <= 3600);
   if (input !== undefined) facts.input_video_seconds = input;
@@ -441,7 +445,18 @@ export function parseSubmitResponse(ctx, response) {
   if (typeof body.id !== "string" || !TASK_ID.test(body.id)) throw new Error("Manju did not return a valid task ID");
   const result = parseTaskResult(ctx, body);
   if (result.status === "UNKNOWN") throw new Error("Invalid Manju submission status or result");
-  const parsed = { taskId: body.id, taskData: body };
+  let submittedSeconds;
+  if (isObject(ctx?.requestBody)) {
+    try {
+      const u = extractUsage(ctx);
+      if (validSeconds(u?.seconds)) submittedSeconds = u.seconds;
+    } catch {}
+  }
+  const parsed = {
+    taskId: body.id,
+    taskData: body,
+    ...(submittedSeconds !== undefined ? { state: { submittedSeconds } } : {}),
+  };
   if (result.status === "SUCCESS" || result.status === "FAILURE") parsed.immediate = result;
   return parsed;
 }

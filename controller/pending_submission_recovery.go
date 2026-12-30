@@ -232,7 +232,7 @@ func recoverPendingTaskSubmission(ctx context.Context, task *model.Task, video *
 		markSubmissionNeedsReview(ctx, task, "recovery returned no response")
 		return
 	}
-	if resp.StatusCode == taskSubmissionTimeoutStatus {
+	if isAutoRefundableSubmissionErrorStatus(resp.StatusCode) {
 		handleRecoveredSubmissionTimeout(ctx, task, resp)
 		return
 	}
@@ -258,7 +258,7 @@ func recoverPendingTaskSubmission(ctx context.Context, task *model.Task, video *
 }
 
 func handleRecoveredSubmissionTimeout(ctx context.Context, task *model.Task, resp *http.Response) {
-	if resp == nil || resp.StatusCode != taskSubmissionTimeoutStatus {
+	if resp == nil || !isAutoRefundableSubmissionErrorStatus(resp.StatusCode) {
 		return
 	}
 	if resp.Body != nil {
@@ -277,7 +277,7 @@ func handleRecoveredSubmissionTimeout(ctx context.Context, task *model.Task, res
 		}
 	}
 
-	reason := submissionTimeoutReason(body, body)
+	reason := submissionErrorReason(resp.StatusCode, body, body)
 	claimed := *task
 	reserved, updated := claimSubmissionTimeout(ctx, &claimed, model.TaskSubmissionRecovering, reason, canRefund)
 	if !updated {

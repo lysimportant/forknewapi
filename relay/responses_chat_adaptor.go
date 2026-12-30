@@ -39,15 +39,19 @@ func newResponsesAdaptor(info *relaycommon.RelayInfo) (channel.Adaptor, *types.N
 		constant.APITypeOpenRouter, constant.APITypeXinference, constant.APITypeXai,
 		constant.APITypeCodex, constant.APITypeAdvancedCustom:
 		return adaptor, nil
-	default:
-		if info.RelayMode != relayconstant.RelayModeResponses {
-			return nil, responsesChatRequestError(fmt.Errorf("channel %s does not support Responses compaction", adaptor.GetChannelName()))
+	case constant.APITypeProviderPlugin:
+		path, _, _ := strings.Cut(info.RequestURLPath, "?")
+		if info.ChannelOtherSettings.AdvancedCustom.SupportsPathForModel(path, info.OriginModelName) {
+			return adaptor, nil
 		}
-		if model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled {
-			return nil, responsesChatRequestError(fmt.Errorf("Responses requires Chat conversion for channel %s; disable request body pass-through", adaptor.GetChannelName()))
-		}
-		return &responsesChatAdaptor{Adaptor: adaptor}, nil
 	}
+	if info.RelayMode != relayconstant.RelayModeResponses {
+		return nil, responsesChatRequestError(fmt.Errorf("channel %s does not support Responses compaction", adaptor.GetChannelName()))
+	}
+	if model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled {
+		return nil, responsesChatRequestError(fmt.Errorf("Responses requires Chat conversion for channel %s; disable request body pass-through", adaptor.GetChannelName()))
+	}
+	return &responsesChatAdaptor{Adaptor: adaptor}, nil
 }
 
 // responsesChatRequestError 保留转换错误上下文，并阻止不可能成功的客户端请求重试其他渠道。

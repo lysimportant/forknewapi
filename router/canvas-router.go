@@ -20,6 +20,7 @@ func SetCanvasRouter(router *gin.Engine) {
 		c.Next()
 	}, middleware.GlobalAPIRateLimit())
 	bridge.GET("/catalog", middleware.TokenAuth(), controller.GetCanvasCatalog)
+	bridge.GET("/metrics", middleware.TokenAuth(), controller.GetCanvasMetrics)
 	bridge.POST("/estimate", middleware.TokenAuth(), middleware.UserCriticalRateLimit("canvas_estimate"), controller.EstimateCanvasPrice)
 	bridge.GET("/receipts/:requestId", middleware.TokenAuthReadOnly(), controller.GetCanvasReceipt)
 	bridge.POST("/tasks/:taskId/cancel", middleware.TokenAuthReadOnly(), middleware.UserCriticalRateLimit("canvas_task_cancel"), controller.CancelCanvasVideoTask)

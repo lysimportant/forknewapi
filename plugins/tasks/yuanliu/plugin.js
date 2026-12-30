@@ -657,7 +657,12 @@ export function extractUsageOnComplete(task, result, body) {
     typeof state.resolution === "string" ? state.resolution.toLowerCase() : state.resolution
   );
   if (!spec.resolutions.includes(resolution)) throw new Error("unsupported upstream Yuanliu resolution");
-  return { count: 1, seconds: duration, resolution: resolution.toUpperCase() };
+  const submittedDuration =
+    typeof state.duration === "number" && Number.isFinite(state.duration) && state.duration > 0
+      ? state.duration
+      : undefined;
+  const settledDuration = submittedDuration !== undefined ? Math.max(duration, submittedDuration) : duration;
+  return { count: 1, seconds: settledDuration, resolution: resolution.toUpperCase() };
 }
 
 /** 只有成功任务声明视频制品；制品始终由宿主鉴权代理交付。 */

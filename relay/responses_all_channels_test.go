@@ -12,6 +12,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -111,6 +112,27 @@ func responsesChannelContext(t *testing.T, channelType int, model, input string,
 	return ctx, recorder, info, request
 }
 
+func pinResponsesProviderFixture(t *testing.T, ctx *gin.Context, info *relaycommon.RelayInfo) {
+	t.Helper()
+	registry := jsplugin.NewRegistry()
+	plugin, err := registry.Register(`
+export const meta = {
+  apiVersion: 1, key: "responses-provider-fixture", name: "Responses provider fixture",
+  version: "1.0.0", author: {name: "Test"},
+  relay: [
+    {incoming_path: "/v1/responses", upstream_path: "/fixture/responses", models: ["provider-fixture-model"]},
+    {incoming_path: "/v1/chat/completions", upstream_path: "/fixture/chat"},
+  ],
+};`, jsplugin.Options{})
+	require.NoError(t, err)
+	common.SetContextKey(ctx, constant.ContextKeyProviderPlugin, jsplugin.PinnedPlugin{Generation: registry.Generation(), Plugin: plugin})
+	common.SetContextKey(ctx, constant.ContextKeyChannelType, info.ChannelType)
+	common.SetContextKey(ctx, constant.ContextKeyChannelBaseUrl, info.ChannelBaseUrl)
+	common.SetContextKey(ctx, constant.ContextKeyOriginalModel, info.OriginModelName)
+	common.SetContextKey(ctx, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{AdvancedCustom: plugin.Meta.ChannelRelayConfig(nil, nil)})
+	info.InitChannelMeta(ctx)
+}
+
 // TestResponsesAllAPITypeRequestConversion 验证全部 APIType 经真实适配器产生可观察的上游请求，非文本适配器在出站前返回 400。
 func TestResponsesAllAPITypeRequestConversion(t *testing.T) {
 	previousMode := gin.Mode()
@@ -164,12 +186,16 @@ func TestResponsesAllAPITypeRequestConversion(t *testing.T) {
 		constant.APITypeCodex:          {"Codex", constant.ChannelTypeCodex, "gpt-test", "input", "hello", false},
 		constant.APITypeAdvancedCustom: {"AdvancedCustom", constant.ChannelTypeAdvancedCustom, "test-model", "input", "hello", false},
 		constant.APITypeGlobalStore:    {"GlobalStore", constant.ChannelTypeGlobalStore, "banana2", "", "", true},
+		constant.APITypeProviderPlugin: {"ProviderPlugin", constant.ChannelTypeTaskPlugin, "provider-fixture-model", "input", "hello", false},
 	}
 	for apiType := 0; apiType < constant.APITypeDummy; apiType++ {
 		test, ok := tests[apiType]
 		require.True(t, ok, "新增 APIType %d 必须提供实际请求转换或明确拒绝的契约用例", apiType)
 		t.Run(test.name, func(t *testing.T) {
 			ctx, recorder, info, request := responsesChannelContext(t, test.channelType, test.model, `"hello"`, false)
+			if apiType == constant.APITypeProviderPlugin {
+				pinResponsesProviderFixture(t, ctx, info)
+			}
 			require.Equal(t, apiType, info.ApiType)
 			if apiType == constant.APITypeAdvancedCustom {
 				info.ChannelOtherSettings.AdvancedCustom = &dto.AdvancedCustomConfig{Routes: []dto.AdvancedCustomRoute{{IncomingPath: "/v1/responses", UpstreamPath: "/v1/responses"}}}
@@ -191,6 +217,12 @@ func TestResponsesAllAPITypeRequestConversion(t *testing.T) {
 			outbound, err := common.Marshal(converted)
 			require.NoError(t, err)
 			assert.Equal(t, test.wantText, gjson.GetBytes(outbound, test.textPath).String(), "上游请求: %s", outbound)
+			if apiType == constant.APITypeProviderPlugin {
+				assert.Equal(t, "provider_plugin", adaptor.GetChannelName())
+				upstreamURL, err := adaptor.GetRequestURL(info)
+				require.NoError(t, err)
+				assert.Equal(t, "http://127.0.0.1:1/fixture/responses", upstreamURL)
+			}
 			assert.Equal(t, types.RelayFormat(types.RelayFormatOpenAIResponses), info.RelayFormat)
 			assert.Equal(t, relayconstant.RelayModeResponses, info.RelayMode)
 			assert.Equal(t, "/v1/responses", info.RequestURLPath)
@@ -199,6 +231,24 @@ func TestResponsesAllAPITypeRequestConversion(t *testing.T) {
 			assert.Zero(t, info.Billing.(*responsesBillingObserver).mutations)
 		})
 	}
+}
+
+func TestResponsesProviderPluginKeepsChatFallbackForOtherModels(t *testing.T) {
+	ctx, recorder, info, request := responsesChannelContext(t, constant.ChannelTypeTaskPlugin, "chat-only-fixture", `"hello"`, false)
+	pinResponsesProviderFixture(t, ctx, info)
+	adaptor, apiErr := newResponsesAdaptor(info)
+	require.Nil(t, apiErr)
+	adaptor.Init(info)
+	converted, err := adaptor.ConvertOpenAIResponsesRequest(ctx, info, *request)
+	require.NoError(t, err)
+	outbound, err := common.Marshal(converted)
+	require.NoError(t, err)
+	assert.Equal(t, "hello", gjson.GetBytes(outbound, "messages.0.content").String())
+	upstreamURL, err := adaptor.GetRequestURL(info)
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:1/fixture/chat", upstreamURL)
+	assert.Empty(t, recorder.Body.String())
+	assert.Zero(t, info.Billing.(*responsesBillingObserver).mutations)
 }
 
 // TestResponsesRejectTaskChannelFallback 保护非文本任务渠道不会因默认 OpenAI 映射而误发生成请求。
