@@ -2,9 +2,14 @@ package controller
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
+	"mime"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
+	relaychannel "github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/requestplugin"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -138,7 +144,13 @@ func serveTaskPluginImageProtocol(c *gin.Context, pinned pluginruntime.PinnedEnd
 		respondPluginProtocolError(c, http.StatusInternalServerError, "task_protocol_error", "Task protocol request failed")
 		return
 	}
-	payload, err := pinned.Plugin.Engine.CallPathWithAdmissionTimeout(c.Request.Context(), deps.admissionTimeout, "protocols", []string{pinned.Protocol, "render"}, protocolRequest.JSValue(), viewValue)
+	rendererContext, ctxErr := taskPluginProtocolRendererContext(protocolRequest, pinned, task, deps.artifactContentURL)
+	if ctxErr != nil {
+		// When no public gateway address is configured, let the plugin emit
+		// artifact_key so the host downloads the authenticated artifact directly.
+		rendererContext = protocolRequest.JSValue()
+	}
+	payload, err := pinned.Plugin.Engine.CallPathWithAdmissionTimeout(c.Request.Context(), deps.admissionTimeout, "protocols", []string{pinned.Protocol, "render"}, rendererContext, viewValue)
 	if err != nil {
 		logger.LogError(c, common.LogText("task protocol image render hook failed: %s", err.Error()))
 		respondPluginProtocolError(c, http.StatusInternalServerError, "task_protocol_error", "Task protocol request failed")
@@ -158,19 +170,38 @@ func serveTaskPluginImageProtocol(c *gin.Context, pinned pluginruntime.PinnedEnd
 		}
 		response["created"] = createdAt
 	}
-	// response_format is host-owned: the plugin renders upstream URLs and the
-	// host inlines each image when the client asked for Base64.
-	if taskPluginImageResponseFormat(protocolRequest) == "b64_json" {
-		for _, entry := range data {
-			item, isObject := entry.(map[string]any)
-			if !isObject {
+	// response_format is host-owned: the plugin renders upstream/artifact URLs
+	// (and optional internal artifact_key) and the host downloads authenticated
+	// artifacts or inlines Base64 when required.
+	wantB64 := taskPluginImageResponseFormat(protocolRequest) == "b64_json"
+	for _, entry := range data {
+		item, isObject := entry.(map[string]any)
+		if !isObject {
+			continue
+		}
+		artifactKey, _ := item["artifact_key"].(string)
+		artifactKey = strings.TrimSpace(artifactKey)
+		delete(item, "artifact_key")
+
+		urlStr, _ := item["url"].(string)
+		urlStr = strings.TrimSpace(urlStr)
+		existing, _ := item["b64_json"].(string)
+
+		if artifactKey != "" && existing == "" && (wantB64 || urlStr == "") {
+			_, encoded, downloadErr := deps.downloadTaskArtifact(c.Request.Context(), task, artifactKey)
+			if downloadErr != nil {
+				logger.LogWarn(c, common.LogText("task protocol image artifact download failed: %s", common.MaskSensitiveInfo(downloadErr.Error(), common.UpstreamAddresses(c)...)))
+				if urlStr == "" {
+					respondPluginProtocolError(c, http.StatusBadGateway, "image_download_failed", "Failed to download generated image artifact")
+					return
+				}
 				continue
 			}
-			url, _ := item["url"].(string)
-			if existing, _ := item["b64_json"].(string); strings.TrimSpace(url) == "" || existing != "" {
-				continue
-			}
-			_, encoded, downloadErr := deps.downloadImage(url)
+			item["b64_json"] = encoded
+			continue
+		}
+		if wantB64 && existing == "" && urlStr != "" {
+			_, encoded, downloadErr := deps.downloadImage(urlStr)
 			if downloadErr != nil {
 				logger.LogWarn(c, common.LogText("task protocol image download failed; returning the upstream URL instead of b64_json: %s", common.MaskSensitiveInfo(downloadErr.Error(), common.UpstreamAddresses(c)...)))
 				continue
@@ -179,6 +210,165 @@ func serveTaskPluginImageProtocol(c *gin.Context, pinned pluginruntime.PinnedEnd
 		}
 	}
 	c.JSON(http.StatusOK, response)
+}
+
+func downloadTaskPluginArtifactBase64(ctx context.Context, task *model.Task, artifactKey string) (string, string, error) {
+	adaptor, err := initTaskArtifactAdaptor(task)
+	if err != nil {
+		return "", "", err
+	}
+	provider, ok := adaptor.(relaychannel.TaskContentRequestProvider)
+	if !ok {
+		return "", "", errors.New("artifact content plugin is unavailable")
+	}
+	descriptor, err := provider.BuildContentRequest(ctx, task, artifactKey, relaychannel.TaskArtifactClientRequest{Method: http.MethodGet})
+	if err != nil || descriptor == nil {
+		if err == nil {
+			err = errors.New("artifact content plugin returned no request")
+		}
+		return "", "", err
+	}
+	rawURL := strings.TrimSpace(descriptor.URL)
+	if rawURL == "" {
+		return "", "", errors.New("artifact content URL is empty")
+	}
+	maxImageSize := int64(constant.MaxFileDownloadMB) << 20
+	if maxImageSize <= 0 {
+		maxImageSize = 64 << 20
+	}
+	if strings.HasPrefix(rawURL, "data:") {
+		rest, _ := strings.CutPrefix(rawURL, "data:")
+		meta, payload, found := strings.Cut(rest, ",")
+		if !found {
+			return "", "", errors.New("invalid artifact data URL")
+		}
+		mimePart, isB64 := strings.CutSuffix(meta, ";base64")
+		if !isB64 {
+			return "", "", errors.New("artifact data URL must be base64-encoded")
+		}
+		cleaned := strings.TrimSpace(payload)
+		if int64(base64.StdEncoding.DecodedLen(len(cleaned))) > maxImageSize+3 {
+			return "", "", fmt.Errorf("artifact image exceeds %d bytes", maxImageSize)
+		}
+		decoded, decodeErr := base64.StdEncoding.DecodeString(cleaned)
+		if decodeErr != nil {
+			return "", "", errors.New("invalid artifact data URL base64")
+		}
+		if int64(len(decoded)) > maxImageSize {
+			return "", "", fmt.Errorf("artifact image exceeds %d bytes", maxImageSize)
+		}
+		mimeType := strings.TrimSpace(mimePart)
+		if mimeType == "" {
+			mimeType = strings.TrimSpace(descriptor.MimeType)
+		}
+		if mimeType == "" {
+			mimeType = http.DetectContentType(decoded)
+		}
+		return mimeType, base64.StdEncoding.EncodeToString(decoded), nil
+	}
+
+	parsedURL, err := url.Parse(rawURL)
+	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" || parsedURL.User != nil || parsedURL.Fragment != "" {
+		return "", "", errors.New("invalid artifact content URL")
+	}
+	ch, err := model.CacheGetChannel(task.ChannelId)
+	if err != nil {
+		return "", "", errors.New("artifact channel is unavailable")
+	}
+	setting := ch.GetSetting()
+	proxy := strings.TrimSpace(setting.Proxy)
+	baseURL := ch.GetBaseURL()
+	if baseURL == "" {
+		baseURL = constant.GetChannelBaseURL(ch.Type)
+	}
+	baseParsed, baseErr := url.Parse(baseURL)
+	trustedOrigin := !descriptor.Credentialless && baseErr == nil && baseParsed.User == nil && baseParsed.Fragment == "" && sameTaskMediaOrigin(baseParsed, parsedURL)
+	if !trustedOrigin {
+		if err := validateTaskMediaURL(rawURL, proxy); err != nil {
+			return "", "", err
+		}
+	}
+
+	client, err := service.GetHttpClientWithProxySettings(proxy, setting)
+	if err != nil {
+		return "", "", err
+	}
+	downloadClient := *client
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
+	if err != nil {
+		return "", "", err
+	}
+	if !descriptor.Credentialless {
+		for name, value := range descriptor.Headers {
+			req.Header.Set(name, value)
+		}
+	}
+	credentialsStripped := false
+	downloadClient.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if strings.EqualFold(via[len(via)-1].URL.Scheme, "https") && !strings.EqualFold(next.URL.Scheme, "https") {
+			return errors.New("artifact redirect cannot downgrade HTTPS")
+		}
+		if baseErr != nil || !sameTaskMediaOrigin(baseParsed, next.URL) {
+			credentialsStripped = true
+		}
+		if credentialsStripped {
+			for name := range next.Header {
+				switch http.CanonicalHeaderKey(name) {
+				case "Accept", "Accept-Language":
+				default:
+					delete(next.Header, name)
+				}
+			}
+			next.Host = ""
+			next.URL.User = nil
+		} else {
+			for _, name := range []string{"Authorization", "Www-Authenticate", "Cookie", "Cookie2", "Proxy-Authorization", "Proxy-Authenticate"} {
+				if values, ok := req.Header[name]; ok {
+					next.Header[name] = slices.Clone(values)
+				}
+			}
+		}
+		if client.CheckRedirect != nil {
+			if err := client.CheckRedirect(next, via); err != nil {
+				if err == http.ErrUseLastResponse {
+					return err
+				}
+				return errors.New(strings.ReplaceAll(err.Error(), next.URL.String(), next.URL.Scheme+"://"+next.URL.Host))
+			}
+			return nil
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+
+	resp, err := downloadClient.Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", "", fmt.Errorf("artifact download failed: HTTP %d", resp.StatusCode)
+	}
+	if resp.ContentLength > maxImageSize {
+		return "", "", fmt.Errorf("artifact image exceeds %d bytes", maxImageSize)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxImageSize+1))
+	if err != nil {
+		return "", "", err
+	}
+	if int64(len(body)) > maxImageSize {
+		return "", "", fmt.Errorf("artifact image exceeds %d bytes", maxImageSize)
+	}
+	mimeType := strings.TrimSpace(descriptor.MimeType)
+	if parsedMime, _, parseErr := mime.ParseMediaType(resp.Header.Get("Content-Type")); parseErr == nil && parsedMime != "" && parsedMime != "application/octet-stream" {
+		mimeType = parsedMime
+	}
+	if mimeType == "" {
+		mimeType = http.DetectContentType(body)
+	}
+	return mimeType, base64.StdEncoding.EncodeToString(body), nil
 }
 
 // waitTaskPluginImageTask polls an asynchronous image task inside the client

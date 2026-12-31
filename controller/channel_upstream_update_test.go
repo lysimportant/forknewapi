@@ -1584,6 +1584,106 @@ func TestParseOpenAIModelIDsStrictResponseContract(t *testing.T) {
 	}
 }
 
+func TestOpenAIModelCatalogTopLevelType(t *testing.T) {
+	models, err := parseOpenAIModelCatalog([]byte(`{"data":[
+		{"id":"m-3f8a1c92d4","type":"video"},
+		{"id":"m-Img-Alpha-2K","type":"image"},
+		{"id":"Meta-Model","metadata":{"type":"video"}},
+		{"id":"Same-Type","type":"image","metadata":{"type":"image"}},
+		{"id":"Untyped-01"}
+	]}`))
+	require.NoError(t, err)
+	require.Equal(t, []taskPluginCatalogModel{
+		{ID: "m-3f8a1c92d4", Type: "video"},
+		{ID: "m-Img-Alpha-2K", Type: "image"},
+		{ID: "Meta-Model", Type: "video"},
+		{ID: "Same-Type", Type: "image"},
+		{ID: "Untyped-01", Type: ""},
+	}, models)
+
+	_, err = parseOpenAIModelCatalog([]byte(`{"data":[{"id":"Conflict-ID","type":"video","metadata":{"type":"image"}}]}`))
+	require.ErrorContains(t, err, "conflicting type and metadata.type")
+}
+
+func TestFetchNiuzhatianModelsPreservesCaseOrderAndTopLevelType(t *testing.T) {
+	const secret = "nzt-discovery-secret-key"
+	var mode atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/v1/models", r.URL.Path)
+		assert.Equal(t, "Bearer "+secret, r.Header.Get("Authorization"))
+		switch mode.Load() {
+		case 0:
+			_, _ = w.Write([]byte(`{"object":"list","data":[
+				{"id":"m-3f8a1c92d4","type":"video"},
+				{"id":"Niuzhatian-MiXeD-V1","type":"video"},
+				{"id":"niuzhatian-mixed-v1","type":"video"},
+				{"id":"m-Img-Alpha-2K","type":"image"},
+				{"id":"yk:NanoBanana-Pro","type":"image"},
+				{"id":"Future-Untyped-01"}
+			]}`))
+		case 1:
+			_, _ = w.Write([]byte(`{"object":"list","data":[]}`))
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"message":"invalid key ` + secret + `"}}`))
+		}
+	}))
+	defer server.Close()
+
+	// Draft (unsaved) channel preview
+	draftResp := previewTaskPluginModels(t, map[string]any{
+		"type": constant.ChannelTypeTaskPlugin, "task_plugin_key": "niuzhatian",
+		"base_url": server.URL, "key": secret,
+	})
+	require.True(t, draftResp.Success, draftResp.Message)
+	assert.Equal(t, "upstream", draftResp.Source)
+	assert.Equal(t, []string{
+		"m-3f8a1c92d4",
+		"Niuzhatian-MiXeD-V1",
+		"niuzhatian-mixed-v1",
+		"m-Img-Alpha-2K",
+		"yk:NanoBanana-Pro",
+		"Future-Untyped-01",
+	}, draftResp.Data)
+	assert.Empty(t, draftResp.UnsupportedModels)
+	assert.Equal(t, map[string]string{
+		"m-3f8a1c92d4":        "video",
+		"Niuzhatian-MiXeD-V1": "video",
+		"niuzhatian-mixed-v1": "video",
+		"m-Img-Alpha-2K":      "image",
+		"yk:NanoBanana-Pro":   "image",
+	}, draftResp.ModelTypes)
+
+	// Saved channel catalog
+	baseURL := server.URL
+	saved := &model.Channel{Type: constant.ChannelTypeTaskPlugin, Key: secret, BaseURL: &baseURL}
+	saved.SetSetting(dto.ChannelSettings{TaskPluginKey: "niuzhatian"})
+	catalog, err := fetchChannelUpstreamModelCatalog(saved)
+	require.NoError(t, err)
+	assert.Equal(t, draftResp.Data, catalog.Models)
+	assert.Empty(t, catalog.UnsupportedModels)
+	assert.Equal(t, draftResp.ModelTypes, catalog.ModelTypes)
+
+	// Empty result fails loudly
+	mode.Store(1)
+	emptyResp := previewTaskPluginModels(t, map[string]any{
+		"type": constant.ChannelTypeTaskPlugin, "task_plugin_key": "niuzhatian",
+		"base_url": server.URL, "key": secret,
+	})
+	assert.False(t, emptyResp.Success)
+	assert.Contains(t, emptyResp.Message, "no valid model IDs")
+
+	// Upstream error does not leak API key
+	mode.Store(2)
+	errResp := previewTaskPluginModels(t, map[string]any{
+		"type": constant.ChannelTypeTaskPlugin, "task_plugin_key": "niuzhatian",
+		"base_url": server.URL, "key": secret,
+	})
+	assert.False(t, errResp.Success)
+	assert.Contains(t, errResp.Message, "401")
+	assert.NotContains(t, errResp.Message, secret)
+}
+
 func TestFetchAdvancedCustomModelsAppliesHeaderOverrideAfterRouteAuth(t *testing.T) {
 	type receivedRequest struct {
 		Headers http.Header

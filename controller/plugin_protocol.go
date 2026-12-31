@@ -42,12 +42,14 @@ type pluginProtocolBridgeDeps struct {
 	admissionTimeout   time.Duration
 	getByTaskId        func(int, string) (*model.Task, bool, error)
 	resolvePlugin      func(constant.TaskPlatform) (*pluginruntime.LoadedPlugin, *pluginruntime.RoutingGeneration, bool)
-	// imagePollInterval, pollTask and downloadImage serve the synchronous
-	// OpenAI Images protocol: an asynchronous upstream image task is polled
-	// inside the request, and b64_json responses download each image URL.
-	imagePollInterval time.Duration
-	pollTask          func(context.Context, *model.Task) error
-	downloadImage     func(url string) (mimeType string, base64Data string, err error)
+	// imagePollInterval, pollTask, downloadImage and downloadTaskArtifact serve
+	// the synchronous OpenAI Images protocol: an asynchronous upstream image task
+	// is polled inside the request, and b64_json or authenticated artifact
+	// responses download each image.
+	imagePollInterval    time.Duration
+	pollTask             func(context.Context, *model.Task) error
+	downloadImage        func(url string) (mimeType string, base64Data string, err error)
+	downloadTaskArtifact func(ctx context.Context, task *model.Task, artifactKey string) (mimeType string, base64Data string, err error)
 }
 
 // taskPluginImagePollInterval paces the in-request polling of asynchronous
@@ -74,24 +76,25 @@ func defaultPluginProtocolBridgeDeps() pluginProtocolBridgeDeps {
 		loadTimeout = halfHeartbeat
 	}
 	return pluginProtocolBridgeDeps{
-		submit:             executeTaskSubmission,
-		loadTask:           model.GetTaskForProtocolObservation,
-		now:                time.Now,
-		admissions:         pluginProtocolObservationAdmissions,
-		protocolLimits:     relay.DefaultPluginProtocolLimits(),
-		artifactContentURL: service.BuildTaskArtifactContentURL,
-		submissionTimeout:  timeout,
-		observationTimeout: timeout,
-		loadTimeout:        loadTimeout,
-		tickInterval:       tick,
-		tickJitter:         jitter,
-		heartbeatInterval:  heartbeat,
-		admissionTimeout:   pluginruntime.DefaultCallTimeout,
-		getByTaskId:        model.GetByTaskId,
-		resolvePlugin:      resolveTaskPluginForProtocolRetrieve,
-		imagePollInterval:  taskPluginImagePollInterval,
-		pollTask:           pollTaskPluginImageTask,
-		downloadImage:      service.GetImageFromUrl,
+		submit:               executeTaskSubmission,
+		loadTask:             model.GetTaskForProtocolObservation,
+		now:                  time.Now,
+		admissions:           pluginProtocolObservationAdmissions,
+		protocolLimits:       relay.DefaultPluginProtocolLimits(),
+		artifactContentURL:   service.BuildTaskArtifactContentURL,
+		submissionTimeout:    timeout,
+		observationTimeout:   timeout,
+		loadTimeout:          loadTimeout,
+		tickInterval:         tick,
+		tickJitter:           jitter,
+		heartbeatInterval:    heartbeat,
+		admissionTimeout:     pluginruntime.DefaultCallTimeout,
+		getByTaskId:          model.GetByTaskId,
+		resolvePlugin:        resolveTaskPluginForProtocolRetrieve,
+		imagePollInterval:    taskPluginImagePollInterval,
+		pollTask:             pollTaskPluginImageTask,
+		downloadImage:        service.GetImageFromUrl,
+		downloadTaskArtifact: downloadTaskPluginArtifactBase64,
 	}
 }
 
@@ -150,6 +153,9 @@ func (d pluginProtocolBridgeDeps) withDefaults() pluginProtocolBridgeDeps {
 	}
 	if d.downloadImage == nil {
 		d.downloadImage = defaults.downloadImage
+	}
+	if d.downloadTaskArtifact == nil {
+		d.downloadTaskArtifact = defaults.downloadTaskArtifact
 	}
 	return d
 }

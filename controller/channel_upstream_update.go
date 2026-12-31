@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -304,12 +305,17 @@ func parseOpenAIModelCatalog(body []byte) ([]taskPluginCatalogModel, error) {
 		if id == "" {
 			continue
 		}
-		modelType := ""
+		metaType := ""
 		if item.Metadata != nil {
 			if value, ok := item.Metadata["type"].(string); ok {
-				modelType = strings.TrimSpace(value)
+				metaType = strings.TrimSpace(value)
 			}
 		}
+		topType := strings.TrimSpace(item.Type)
+		if metaType != "" && topType != "" && metaType != topType {
+			return nil, fmt.Errorf("invalid OpenAI Models response: model ID %q has conflicting type and metadata.type values", id)
+		}
+		modelType := cmp.Or(metaType, topType)
 		if index, ok := seen[id]; ok {
 			// Identical duplicate entries have historically been normalized away;
 			// reject only a contradictory type so filtering cannot silently choose

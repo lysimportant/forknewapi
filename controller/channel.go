@@ -32,6 +32,7 @@ import (
 
 type OpenAIModel struct {
 	ID         string         `json:"id"`
+	Type       string         `json:"type,omitempty"`
 	Object     string         `json:"object"`
 	Created    int64          `json:"created"`
 	OwnedBy    string         `json:"owned_by"`

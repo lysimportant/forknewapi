@@ -527,16 +527,18 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 	}
 	value := descriptor.Body
 	if descriptor.BodyText != nil {
-		if !bytes.Contains(descriptor.BodyText, []byte(`"__fileRef":`)) {
+		if !bytes.Contains(descriptor.BodyText, []byte(`"__fileRef":`)) &&
+			!bytes.Contains(descriptor.BodyText, []byte(`"__urlRef":`)) &&
+			!bytes.Contains(descriptor.BodyText, []byte(`"__mediaUpload":`)) {
 			return bytes.NewReader(descriptor.BodyText), nil
 		}
-		// File placeholders resolve only in the decoded value, which writes
-		// the members sorted; uploads carry no client JSON order to keep.
+		// File, URL, and media-upload placeholders resolve only in the decoded value,
+		// which writes the members sorted; uploads carry no client JSON order to keep.
 		if err := common.Unmarshal(descriptor.BodyText, &value); err != nil {
 			return nil, err
 		}
 	}
-	inlined, err := inlineJSONFilePlaceholders(c, value)
+	inlined, err := a.resolveJSONBodyPlaceholders(c, info, value)
 	if err != nil {
 		return nil, err
 	}
