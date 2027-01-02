@@ -108,11 +108,20 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if newAPIError != nil {
 			service.RecordRequestPolicyTermination(c, newAPIError)
 			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
-			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
 			upstreamURLs := common.UpstreamAddresses(c)
+			publicErr := service.SanitizePublicNewAPIError(newAPIError, upstreamURLs...)
+			publicMsg := common.MessageWithRequestId(publicErr.Error(), requestId)
+			publicErr.SetMessage(publicMsg)
+			if oai, ok := publicErr.RelayError.(types.OpenAIError); ok {
+				oai.Message = publicMsg
+				publicErr.RelayError = oai
+			} else if ce, ok := publicErr.RelayError.(types.ClaudeError); ok {
+				ce.Message = publicMsg
+				publicErr.RelayError = ce
+			}
 			if relayFormat != types.RelayFormatOpenAIRealtime && c.Writer.Written() &&
 				strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
-				writeRelayStreamError(c, relayFormat, newAPIError)
+				writeRelayStreamError(c, relayFormat, publicErr)
 				return
 			}
 			if relayFormat != types.RelayFormatOpenAIRealtime {
@@ -120,15 +129,15 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			}
 			switch relayFormat {
 			case types.RelayFormatOpenAIRealtime:
-				helper.WssError(c, ws, newAPIError.ToOpenAIError(upstreamURLs...))
+				helper.WssError(c, ws, publicErr.ToOpenAIError(upstreamURLs...))
 			case types.RelayFormatClaude:
-				c.JSON(newAPIError.StatusCode, gin.H{
+				c.JSON(publicErr.StatusCode, gin.H{
 					"type":  "error",
-					"error": newAPIError.ToClaudeError(upstreamURLs...),
+					"error": publicErr.ToClaudeError(upstreamURLs...),
 				})
 			default:
-				c.JSON(newAPIError.StatusCode, gin.H{
-					"error": newAPIError.ToOpenAIError(upstreamURLs...),
+				c.JSON(publicErr.StatusCode, gin.H{
+					"error": publicErr.ToOpenAIError(upstreamURLs...),
 				})
 			}
 		}
@@ -432,13 +441,15 @@ func RelayMidjourney(c *gin.Context) {
 			statusCode = http.StatusTooManyRequests
 		}
 		reportErr = types.NewErrorWithStatusCode(fmt.Errorf("%s %s", mjErr.Description, mjErr.Result), types.ErrorCodeBadResponseStatusCode, statusCode)
+		rawDesc := fmt.Sprintf("%s %s", mjErr.Description, mjErr.Result)
+		publicDesc := service.SanitizePublicErrorText(rawDesc)
 		c.JSON(statusCode, gin.H{
-			"description": fmt.Sprintf("%s %s", mjErr.Description, mjErr.Result),
+			"description": publicDesc,
 			"type":        "upstream_error",
 			"code":        mjErr.Code,
 		})
 		channelId := c.GetInt("channel_id")
-		logger.LogError(c, common.LogText("relay error (channel #%d, status code %d): %s", channelId, statusCode, fmt.Sprintf("%s %s", mjErr.Description, mjErr.Result)))
+		logger.LogError(c, common.LogText("relay error (channel #%d, status code %d): %s", channelId, statusCode, rawDesc))
 	}
 }
 
@@ -1415,10 +1426,19 @@ func respondTaskSubmissionError(c *gin.Context, taskErr *taskdto.TaskError) {
 	if c.Writer.Written() {
 		return
 	}
-	if middleware.RespondTaskPluginError(c, taskErr) {
+	publicTaskErr := taskErr
+	if taskErr != nil && !taskErr.LocalError {
+		copied := *taskErr
+		copied.Message = service.SanitizePublicErrorText(copied.Message)
+		if service.IsUpstreamQuotaErrorText(copied.Code) {
+			copied.Code = "fail_to_fetch_task"
+		}
+		publicTaskErr = &copied
+	}
+	if middleware.RespondTaskPluginError(c, publicTaskErr) {
 		return
 	}
-	respondTaskError(c, taskErr)
+	respondTaskError(c, publicTaskErr)
 }
 
 // respondTaskError 统一输出 Task 错误响应（含 429 限流提示改写）

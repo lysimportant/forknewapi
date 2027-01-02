@@ -192,6 +192,59 @@ func TestUpstreamAddressesMaskOnlyConfiguredAddresses(t *testing.T) {
 	}
 }
 
+func TestRecordRelayErrorLogSanitizesUpstreamQuotaWhileKeepingDisableDetection(t *testing.T) {
+	previousDB, previousLogDB := model.DB, model.LOG_DB
+	previousMainType, previousLogType := common.MainDatabaseType(), common.LogDatabaseType()
+	previousErrorLog, previousAutoDisable := constant.ErrorLogEnabled, common.AutomaticDisableChannelEnabled
+	t.Cleanup(func() {
+		model.DB, model.LOG_DB = previousDB, previousLogDB
+		common.SetMainDatabaseType(previousMainType)
+		common.SetLogDatabaseType(previousLogType)
+		constant.ErrorLogEnabled = previousErrorLog
+		common.AutomaticDisableChannelEnabled = previousAutoDisable
+	})
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	require.NoError(t, db.AutoMigrate(&model.Log{}))
+	model.DB, model.LOG_DB = db, db
+	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
+	common.SetLogDatabaseType(common.DatabaseTypeSQLite)
+	constant.ErrorLogEnabled = true
+	common.AutomaticDisableChannelEnabled = true
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+	c.Set("id", 7)
+	c.Set("token_id", 11)
+	c.Set("token_name", "flffl")
+	c.Set("original_model", "seedance2.5")
+	c.Set("group", "video")
+
+	upstreamErr := types.WithOpenAIError(types.OpenAIError{
+		Message: "用户余额不足，请充值后重试",
+		Type:    "new_api_error",
+		Code:    "insufficient_user_quota",
+	}, http.StatusForbidden)
+	// Raw error text still triggers auto-disable checks via status/keywords.
+	assert.False(t, ShouldDisableChannel(types.WithOpenAIError(types.OpenAIError{Message: "ok"}, http.StatusBadRequest)))
+	assert.True(t, ShouldDisableChannel(types.WithOpenAIError(types.OpenAIError{Message: "Your credit balance is too low"}, http.StatusBadRequest)))
+
+	RecordRelayErrorLog(c, 125, upstreamErr, nil)
+
+	var stored model.Log
+	require.NoError(t, db.Order("id desc").First(&stored).Error)
+	assert.Equal(t, UpstreamUnavailablePublicMessage, stored.Content)
+	for _, forbidden := range []string{"用户", "余额", "充值", "insufficient_user_quota"} {
+		assert.NotContains(t, stored.Content, forbidden)
+		assert.NotContains(t, stored.Other, forbidden)
+	}
+	assert.Contains(t, stored.Other, `"error_code":"upstream_error"`)
+}
+
 func TestDecideRelayRetryReasons(t *testing.T) {
 	upstream := func(status int) *types.NewAPIError {
 		return types.NewOpenAIError(errors.New("upstream"), types.ErrorCodeBadResponseStatusCode, status)

@@ -91,8 +91,13 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 	if c.Request != nil && c.Request.URL != nil {
 		other.SetPublic("request_path", c.Request.URL.Path)
 	}
+	isLocal := RelayErrorSource(err) == "local"
+	errorCode := err.GetErrorCode()
+	if !isLocal && (IsUpstreamQuotaErrorText(string(errorCode)) || IsUpstreamQuotaErrorText(err.Error())) {
+		errorCode = types.ErrorCode("upstream_error")
+	}
 	other.SetPublic("error_type", err.GetErrorType())
-	other.SetPublic("error_code", err.GetErrorCode())
+	other.SetPublic("error_code", errorCode)
 	other.SetPublic("status_code", err.StatusCode)
 	AppendRelayLogAdminInfo(c, relayInfo, other)
 	appendRequestPluginRecord(relayInfo, other)
@@ -105,6 +110,10 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 	}
 	useTimeSeconds := int(time.Since(startTime).Seconds())
 	maskedErr := err.MaskSensitiveErrorWithStatusCode(common.UpstreamAddresses(c)...)
-	maskedErr = SanitizePublicErrorText(maskedErr)
+	if isLocal {
+		maskedErr = sanitizeErrorURLsAndCredentials(maskedErr)
+	} else {
+		maskedErr = SanitizePublicErrorText(maskedErr)
+	}
 	model.RecordErrorLog(c, userId, channelId, modelName, tokenName, maskedErr, tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
 }

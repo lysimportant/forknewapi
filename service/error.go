@@ -192,7 +192,7 @@ func parseStatusCodeMappingValue(value any) (int, bool) {
 }
 
 func TaskErrorWrapperLocal(err error, code string, statusCode int) *taskdto.TaskError {
-	openaiErr := TaskErrorWrapper(err, code, statusCode)
+	openaiErr := wrapTaskError(err, code, statusCode, true)
 	openaiErr.LocalError = true
 	return openaiErr
 }
@@ -200,6 +200,10 @@ func TaskErrorWrapperLocal(err error, code string, statusCode int) *taskdto.Task
 // TaskErrorWrapper masks the upstream addresses of the task channel in network
 // errors; see common.MaskSensitiveInfo.
 func TaskErrorWrapper(err error, code string, statusCode int, upstreamURLs ...string) *taskdto.TaskError {
+	return wrapTaskError(err, code, statusCode, false, upstreamURLs...)
+}
+
+func wrapTaskError(err error, code string, statusCode int, local bool, upstreamURLs ...string) *taskdto.TaskError {
 	text := err.Error()
 	lowerText := strings.ToLower(text)
 	if strings.Contains(lowerText, "post") || strings.Contains(lowerText, "dial") || strings.Contains(lowerText, "http") {
@@ -207,10 +211,21 @@ func TaskErrorWrapper(err error, code string, statusCode int, upstreamURLs ...st
 		//text = "请求上游地址失败"
 		text = common.MaskSensitiveInfo(text, upstreamURLs...)
 	}
-	if sanitized := SanitizePublicErrorText(text); sanitized != "" {
-		text = sanitized
-	} else if publicErrorURLPattern.MatchString(text) {
-		text = ""
+	if local {
+		if sanitized := sanitizeErrorURLsAndCredentials(text); sanitized != "" {
+			text = sanitized
+		} else if publicErrorURLPattern.MatchString(text) {
+			text = ""
+		}
+	} else {
+		if sanitized := SanitizePublicErrorText(text); sanitized != "" {
+			text = sanitized
+		} else if publicErrorURLPattern.MatchString(text) {
+			text = ""
+		}
+		if IsUpstreamQuotaErrorText(code) || publicErrorForbiddenTermsPattern.MatchString(code) {
+			code = "fail_to_fetch_task"
+		}
 	}
 	//避免暴露内部错误
 	taskError := &taskdto.TaskError{

@@ -684,6 +684,45 @@ func TestRespondTaskSubmissionErrorWithoutCause(t *testing.T) {
 	assert.Equal(t, service.PolicyDecision{Action: "stop", Reason: "local_rejection", Source: "system"}, decideTaskRetry(c, &dto.TaskError{StatusCode: http.StatusForbidden, LocalError: true, Message: "billing"}, 2), "local errors stop once the status rules do not force a retry")
 }
 
+func TestRespondTaskSubmissionErrorSanitizesUpstreamQuota(t *testing.T) {
+	t.Run("upstream quota error is replaced with unavailable message and normalized code", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+		upstreamErr := &dto.TaskError{
+			Code:       "insufficient_user_quota",
+			Message:    `{"error":{"code":"insufficient_user_quota","message":"用户余额不足，请充值后重试"}}`,
+			StatusCode: http.StatusForbidden,
+			LocalError: false,
+		}
+		respondTaskSubmissionError(c, upstreamErr)
+		body := recorder.Body.String()
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Contains(t, body, service.UpstreamUnavailablePublicMessage)
+		assert.Contains(t, body, `"code":"fail_to_fetch_task"`)
+		for _, forbidden := range []string{"用户", "余额", "充值", "insufficient_user_quota"} {
+			assert.NotContains(t, body, forbidden)
+		}
+	})
+
+	t.Run("local quota rejection is preserved", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+		localErr := &dto.TaskError{
+			Code:       "insufficient_user_quota",
+			Message:    "insufficient quota for adjusted task cost",
+			StatusCode: http.StatusForbidden,
+			LocalError: true,
+		}
+		respondTaskSubmissionError(c, localErr)
+		body := recorder.Body.String()
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Contains(t, body, `"code":"insufficient_user_quota"`)
+		assert.Contains(t, body, "insufficient quota for adjusted task cost")
+	})
+}
+
 func TestDefinitiveSubmissionRejectionClassification(t *testing.T) {
 	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusConflict} {
 		assert.True(t, isDefinitiveSubmissionRejection(&dto.TaskError{StatusCode: status}), "status %d", status)

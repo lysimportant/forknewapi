@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/relay"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
 
@@ -122,7 +123,14 @@ func ResponsesWebSocket(c *gin.Context) {
 
 	if apiError := relay.ResponsesWebSocketHelper(c, ws, runner); apiError != nil {
 		logger.LogError(c, common.LogText("responses websocket relay error: %s", common.LocalLogPreview(apiError.Error())))
-		apiError.SetMessage(common.MessageWithRequestId(apiError.Error(), requestID))
-		helper.WssError(c, ws, apiError.ToOpenAIError(common.UpstreamAddresses(c)...))
+		upstreamURLs := common.UpstreamAddresses(c)
+		publicErr := service.SanitizePublicNewAPIError(apiError, upstreamURLs...)
+		publicMsg := common.MessageWithRequestId(publicErr.Error(), requestID)
+		publicErr.SetMessage(publicMsg)
+		if oai, ok := publicErr.RelayError.(types.OpenAIError); ok {
+			oai.Message = publicMsg
+			publicErr.RelayError = oai
+		}
+		helper.WssError(c, ws, publicErr.ToOpenAIError(upstreamURLs...))
 	}
 }

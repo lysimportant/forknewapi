@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
 )
@@ -19,8 +20,10 @@ func Playground(c *gin.Context) {
 
 	defer func() {
 		if newAPIError != nil {
-			c.JSON(newAPIError.StatusCode, gin.H{
-				"error": newAPIError.ToOpenAIError(common.UpstreamAddresses(c)...),
+			upstreamURLs := common.UpstreamAddresses(c)
+			publicErr := service.SanitizePublicNewAPIError(newAPIError, upstreamURLs...)
+			c.JSON(publicErr.StatusCode, gin.H{
+				"error": publicErr.ToOpenAIError(upstreamURLs...),
 			})
 		}
 	}()

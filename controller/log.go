@@ -54,6 +54,18 @@ func limitLogTimeRange(startTimestamp int64, endTimestamp int64) (int64, error) 
 	return startTimestamp, nil
 }
 
+func sanitizeErrorLogContent(log *model.Log) {
+	if log != nil && log.Type == model.LogTypeError && log.Content != "" {
+		log.Content = service.SanitizePublicErrorText(log.Content)
+	}
+}
+
+func sanitizeErrorLogContents(logs []*model.Log) {
+	for i := range logs {
+		sanitizeErrorLogContent(logs[i])
+	}
+}
+
 func GetAllLogs(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
 	logs, total, err := model.GetAllLogs(logFilterFromQuery(c, true), pageInfo.GetStartIdx(), pageInfo.GetPageSize())
@@ -66,6 +78,7 @@ func GetAllLogs(c *gin.Context) {
 	} else {
 		model.FormatRootLogs(logs)
 	}
+	sanitizeErrorLogContents(logs)
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(logs)
 	common.ApiSuccess(c, pageInfo)
@@ -88,6 +101,7 @@ func GetUserLogs(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	sanitizeErrorLogContents(logs)
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(logs)
 	common.ApiSuccess(c, pageInfo)
@@ -141,6 +155,7 @@ func exportLogs(c *gin.Context, all bool) {
 
 	count := 0
 	writeLog := func(log *model.Log) error {
+		sanitizeErrorLogContent(log)
 		line, err := common.Marshal(log)
 		if err != nil {
 			return err
@@ -193,6 +208,7 @@ func GetLogByKey(c *gin.Context) {
 		})
 		return
 	}
+	sanitizeErrorLogContents(logs)
 	c.JSON(200, gin.H{
 		"success": true,
 		"message": "",

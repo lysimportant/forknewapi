@@ -1,30 +1,37 @@
 package service
 
 import (
+	"errors"
+	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/relaykit/types"
 )
 
-const maxPublicErrorTextRunes = 500
+const (
+	maxPublicErrorTextRunes          = 500
+	UpstreamUnavailablePublicMessage = "Upstream service temporarily unavailable"
+)
 
 var (
-	publicErrorURLPattern    = regexp.MustCompile(`(?i)https?://[^\s"'<>)\]}，。；！？、]+`)
-	publicErrorBearerPattern = regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+`)
-	publicErrorKeyPattern    = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{4,}`)
-	publicErrorSpacePattern  = regexp.MustCompile(`\s{2,}`)
-	publicErrorSpacePunct    = regexp.MustCompile(`\s+([,.;:!?，。；！？、])`)
-	publicErrorEmptyParens   = regexp.MustCompile(`\(\s*\)|\[\s*\]|（\s*）`)
-	publicErrorLeadSep       = regexp.MustCompile(`^[\s:：,;；，、\-—]+`)
-	publicErrorTrailSep      = regexp.MustCompile(`[\s:：,;；，、\-—]+$`)
-	publicErrorDupSep        = regexp.MustCompile(`([:：;；,，])\s*([:：;；,，])`)
+	publicErrorURLPattern            = regexp.MustCompile(`(?i)https?://[^\s"'<>)\]}，。；！？、]+`)
+	publicErrorBearerPattern         = regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+`)
+	publicErrorKeyPattern            = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{4,}`)
+	publicErrorSpacePattern          = regexp.MustCompile(`\s{2,}`)
+	publicErrorSpacePunct            = regexp.MustCompile(`\s+([,.;:!?，。；！？、])`)
+	publicErrorEmptyParens           = regexp.MustCompile(`\(\s*\)|\[\s*\]|（\s*）`)
+	publicErrorLeadSep               = regexp.MustCompile(`^[\s:：,;；，、\-—]+`)
+	publicErrorTrailSep              = regexp.MustCompile(`[\s:：,;；，、\-—]+$`)
+	publicErrorDupSep                = regexp.MustCompile(`([:：;；,，])\s*([:：;；,，])`)
+	publicErrorUpstreamQuotaPattern  = regexp.MustCompile(`(?i)(?:用户余额不足|余额不足|请充值后重试|充值后重试|请充值|用户额度不足|账户余额不足|账号余额不足|可用余额不足|当前余额不足|余额不够|余额为\s*0|余额已用完|余额耗尽|额度不足|配额不足|积分不足|点数不足|算力不足|额度已用完|配额已用完|额度耗尽|欠费|insufficient_user_quota|insufficient_quota|quota_not_enough|insufficient[\s_-]+(?:user[\s_-]+)?(?:quota|balance|credit|credits|funds)|credit\s+balance\s+is\s+too\s+low|exceeded\s+your\s+current\s+quota|not\s+enough\s+(?:balance|credit|credits|quota|funds)|balance\s+is\s+(?:insufficient|too\s+low|zero)|out\s+of\s+(?:credit|credits|quota|balance)|upstream\s+quota\s+exhausted|please\s+recharge|top\s*up\s+your\s+(?:balance|account|credit))`)
+	publicErrorForbiddenTermsPattern = regexp.MustCompile(`(?i)(?:用户余额不足|请充值后重试|充值后重试|余额不足|请充值|账户余额|账号余额|用户余额|用户额度|剩余余额|剩余额度|可用余额|当前余额|余额|充值|用户|欠费|insufficient_user_quota|insufficient_quota|quota_not_enough)`)
 )
 
-// SanitizePublicErrorText removes all http(s) URLs and common credential tokens
-// from an error string before storing or presenting it to users.
-func SanitizePublicErrorText(raw string) string {
+func sanitizeErrorURLsAndCredentials(raw string) string {
 	text := strings.TrimSpace(raw)
 	if text == "" {
 		return ""
@@ -47,6 +54,103 @@ func SanitizePublicErrorText(raw string) string {
 		return strings.TrimSpace(string(runes[:maxPublicErrorTextRunes])) + "..."
 	}
 	return text
+}
+
+func hasReadableContent(s string) bool {
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsUpstreamQuotaErrorText reports whether an upstream error string indicates
+// insufficient upstream balance, quota, credits, or recharge instructions.
+func IsUpstreamQuotaErrorText(raw string) bool {
+	return publicErrorUpstreamQuotaPattern.MatchString(raw)
+}
+
+// SanitizePublicErrorText removes all http(s) URLs, common credential tokens,
+// upstream quota/balance/recharge errors, and forbidden user/balance/recharge
+// terms from an error string before storing or presenting it to users.
+func SanitizePublicErrorText(raw string) string {
+	text := strings.TrimSpace(raw)
+	if text == "" {
+		return ""
+	}
+	if publicErrorUpstreamQuotaPattern.MatchString(text) {
+		return UpstreamUnavailablePublicMessage
+	}
+	hadForbidden := publicErrorForbiddenTermsPattern.MatchString(text)
+	if hadForbidden {
+		text = publicErrorForbiddenTermsPattern.ReplaceAllString(text, "")
+	}
+	text = sanitizeErrorURLsAndCredentials(text)
+	if hadForbidden && !hasReadableContent(text) {
+		return UpstreamUnavailablePublicMessage
+	}
+	return text
+}
+
+// SanitizePublicNewAPIError returns a sanitized copy of err for client output
+// when err originates outside new-api itself. Local platform rejections are
+// returned unchanged.
+func SanitizePublicNewAPIError(err *types.NewAPIError, upstreamURLs ...string) *types.NewAPIError {
+	if err == nil || RelayErrorSource(err) == "local" {
+		return err
+	}
+	isQuota := IsUpstreamQuotaErrorText(err.Error()) || IsUpstreamQuotaErrorText(string(err.GetErrorCode()))
+	rawMsg := err.Error()
+	if oai, ok := err.RelayError.(types.OpenAIError); ok {
+		if oai.Message != "" {
+			rawMsg = oai.Message
+		}
+		if IsUpstreamQuotaErrorText(oai.Message) || IsUpstreamQuotaErrorText(fmt.Sprintf("%v", oai.Code)) {
+			isQuota = true
+		}
+	} else if ce, ok := err.RelayError.(types.ClaudeError); ok {
+		if ce.Message != "" {
+			rawMsg = ce.Message
+		}
+		if IsUpstreamQuotaErrorText(ce.Message) || IsUpstreamQuotaErrorText(ce.Type) {
+			isQuota = true
+		}
+	}
+	maskedMsg := common.MaskSensitiveInfo(rawMsg, upstreamURLs...)
+	sanitizedMsg := SanitizePublicErrorText(maskedMsg)
+	if isQuota || sanitizedMsg == "" {
+		sanitizedMsg = UpstreamUnavailablePublicMessage
+	}
+
+	switch err.GetErrorType() {
+	case types.ErrorTypeOpenAIError:
+		if oai, ok := err.RelayError.(types.OpenAIError); ok {
+			oaiCopy := oai
+			oaiCopy.Message = sanitizedMsg
+			if isQuota || publicErrorForbiddenTermsPattern.MatchString(fmt.Sprintf("%v", oaiCopy.Code)) {
+				oaiCopy.Code = "upstream_error"
+			}
+			if oaiCopy.Type == string(types.ErrorTypeNewAPIError) || publicErrorForbiddenTermsPattern.MatchString(oaiCopy.Type) {
+				oaiCopy.Type = string(types.ErrorTypeUpstreamError)
+			}
+			return types.WithOpenAIError(oaiCopy, err.StatusCode)
+		}
+	case types.ErrorTypeClaudeError:
+		if ce, ok := err.RelayError.(types.ClaudeError); ok {
+			ceCopy := ce
+			ceCopy.Message = sanitizedMsg
+			if isQuota || ceCopy.Type == string(types.ErrorTypeNewAPIError) || publicErrorForbiddenTermsPattern.MatchString(ceCopy.Type) {
+				ceCopy.Type = string(types.ErrorTypeUpstreamError)
+			}
+			return types.WithClaudeError(ceCopy, err.StatusCode)
+		}
+	}
+	code := err.GetErrorCode()
+	if isQuota || publicErrorForbiddenTermsPattern.MatchString(string(code)) {
+		code = types.ErrorCodeBadResponseStatusCode
+	}
+	return types.NewErrorWithStatusCode(errors.New(sanitizedMsg), code, err.StatusCode)
 }
 
 // IsGenericTaskFailReason reports whether a plugin-supplied failure reason is
