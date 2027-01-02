@@ -358,36 +358,51 @@ describe('model mapping badge', () => {
   })
 })
 
-test('details show different request and actual models without the legacy flag', () => {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  })
-  render(
-    <QueryClientProvider client={queryClient}>
-      <DetailsDialog
-        log={makeLog({
-          is_model_mapped: false,
-          upstream_model_name: actualModel,
-        })}
-        isAdmin={false}
-        isRoot={false}
-        open
-        onOpenChange={() => undefined}
-      />
-    </QueryClientProvider>
-  )
+test.each([true, false])(
+  'details show different request and actual models without the legacy flag only in admin=%s view',
+  async (isAdmin) => {
+    const user = userEvent.setup()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <DetailsDialog
+          log={makeLog({
+            is_model_mapped: false,
+            upstream_model_name: actualModel,
+          })}
+          isAdmin={isAdmin}
+          isRoot={false}
+          open
+          onOpenChange={() => undefined}
+        />
+      </QueryClientProvider>
+    )
 
-  const mappingSection = screen.getByText('Model Mapping').parentElement
-  expect(mappingSection).not.toBeNull()
-  expect(screen.queryByText('Model Details')).not.toBeInTheDocument()
-  expect(
-    within(mappingSection as HTMLElement).getByText(requestModel)
-  ).toBeVisible()
-  expect(
-    within(mappingSection as HTMLElement).getByText(actualModel)
-  ).toBeVisible()
-  queryClient.clear()
-})
+    if (isAdmin) {
+      await user.click(screen.getByRole('tab', { name: 'Request processing' }))
+      const mappingSection = screen.getByText('Model Mapping').parentElement
+      expect(mappingSection).not.toBeNull()
+      expect(screen.queryByText('Model Details')).not.toBeInTheDocument()
+      expect(
+        within(mappingSection as HTMLElement).getByText(requestModel)
+      ).toBeVisible()
+      expect(
+        within(mappingSection as HTMLElement).getByText(actualModel)
+      ).toBeVisible()
+    } else {
+      expect(
+        screen.queryByRole('tab', { name: 'Request processing' })
+      ).not.toBeInTheDocument()
+      expect(screen.queryByText('Model Mapping')).not.toBeInTheDocument()
+      expect(screen.queryByText('Model Details')).not.toBeInTheDocument()
+      expect(screen.queryByText('Actual Model')).not.toBeInTheDocument()
+      expect(screen.queryByText(actualModel)).not.toBeInTheDocument()
+    }
+    queryClient.clear()
+  }
+)
 
 test.each([
   ['confirmed', true, true],
@@ -395,8 +410,9 @@ test.each([
   ['unknown', undefined, true],
   ['unknown', undefined, false],
 ])(
-  'details keep all model names visible for status=%s in admin=%s view',
-  (_status, mismatchFlag, isAdmin) => {
+  'details show upstream model names only in admin view for status=%s in admin=%s view',
+  async (_status, mismatchFlag, isAdmin) => {
+    const user = userEvent.setup()
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     })
@@ -416,29 +432,43 @@ test.each([
       </QueryClientProvider>
     )
 
-    const detailsSection = screen.getByText('Model Details').parentElement
-    expect(detailsSection).not.toBeNull()
-    expect(screen.queryByText('Model Mapping')).not.toBeInTheDocument()
-    expect(
-      within(detailsSection as HTMLElement).getByText(requestModel)
-    ).toBeVisible()
-    expect(
-      within(detailsSection as HTMLElement).getByText(actualModel)
-    ).toBeVisible()
-    expect(
-      within(detailsSection as HTMLElement).getByText(responseModel)
-    ).toBeVisible()
-    if (mismatchFlag && isAdmin) {
+    if (isAdmin) {
+      await user.click(screen.getByRole('tab', { name: 'Request processing' }))
+      const detailsSection = screen.getByText('Model Details').parentElement
+      expect(detailsSection).not.toBeNull()
+      expect(screen.queryByText('Model Mapping')).not.toBeInTheDocument()
       expect(
-        within(detailsSection as HTMLElement).getByText(
-          'Upstream model mismatch'
-        )
+        within(detailsSection as HTMLElement).getByText(requestModel)
       ).toBeVisible()
+      expect(
+        within(detailsSection as HTMLElement).getByText(actualModel)
+      ).toBeVisible()
+      expect(
+        within(detailsSection as HTMLElement).getByText(responseModel)
+      ).toBeVisible()
+      if (mismatchFlag) {
+        expect(
+          within(detailsSection as HTMLElement).getByText(
+            'Upstream model mismatch'
+          )
+        ).toBeVisible()
+      } else {
+        expect(
+          within(detailsSection as HTMLElement).queryByText(
+            'Upstream model mismatch'
+          )
+        ).not.toBeInTheDocument()
+      }
     } else {
       expect(
-        within(detailsSection as HTMLElement).queryByText(
-          'Upstream model mismatch'
-        )
+        screen.queryByRole('tab', { name: 'Request processing' })
+      ).not.toBeInTheDocument()
+      expect(screen.queryByText('Model Details')).not.toBeInTheDocument()
+      expect(screen.queryByText('Model Mapping')).not.toBeInTheDocument()
+      expect(screen.queryByText(actualModel)).not.toBeInTheDocument()
+      expect(screen.queryByText(responseModel)).not.toBeInTheDocument()
+      expect(
+        screen.queryByText('Upstream model mismatch')
       ).not.toBeInTheDocument()
     }
     queryClient.clear()
@@ -462,7 +492,7 @@ function ModelColumnFixture(props: { log: UsageLog; isAdmin: boolean }) {
 }
 
 test.each([true, false])(
-  'shows the model-column mismatch warning only in admin=%s view',
+  'shows the actual model and mismatch warning only in admin=%s view',
   (isAdmin) => {
     render(
       <ModelColumnFixture
@@ -479,13 +509,17 @@ test.each([true, false])(
     if (isAdmin) {
       expect(screen.getByText('Response mismatch:')).toBeVisible()
       expect(screen.getByText(responseModel)).toBeVisible()
+      expect(
+        screen.getByRole('button', { name: `Actual Model: ${actualModel}` })
+      ).toBeVisible()
     } else {
       expect(screen.queryByText('Response mismatch:')).not.toBeInTheDocument()
       expect(screen.queryByText(responseModel)).not.toBeInTheDocument()
+      expect(screen.queryByText(actualModel)).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: /^Actual Model:/ })
+      ).not.toBeInTheDocument()
     }
-    expect(
-      screen.getByRole('button', { name: `Actual Model: ${actualModel}` })
-    ).toBeVisible()
   }
 )
 

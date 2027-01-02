@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, beforeAll, describe, expect, test } from 'vitest'
 
@@ -64,7 +65,11 @@ function makeLog(other: LogOtherData): UsageLog {
   }
 }
 
-function renderDetails(other: LogOtherData, promptTokens = 0): QueryClient {
+function renderDetails(
+  other: LogOtherData,
+  promptTokens = 0,
+  isAdmin = false
+): QueryClient {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -80,7 +85,7 @@ function renderDetails(other: LogOtherData, promptTokens = 0): QueryClient {
     <QueryClientProvider client={queryClient}>
       <DetailsDialog
         log={{ ...makeLog(other), prompt_tokens: promptTokens }}
-        isAdmin={false}
+        isAdmin={isAdmin}
         isRoot={false}
         open
         onOpenChange={() => undefined}
@@ -94,20 +99,41 @@ function rowValue(label: string): string | null {
   return screen.getByText(label).nextElementSibling?.textContent ?? null
 }
 
-test('shows the recorded request and response models in log details', () => {
-  const queryClient = renderDetails({
-    response_model: {
-      requested_model: 'requested-model',
-      upstream_model: 'mapped-model',
-      returned_model: 'unexpected-model',
-    },
-  })
-  expect(screen.getByText('Response model: unexpected-model')).toBeVisible()
-  expect(rowValue('Request Model')).toBe('requested-model')
-  expect(rowValue('Upstream Model')).toBe('mapped-model')
-  expect(screen.getByText('unexpected-model')).toBeVisible()
-  queryClient.clear()
-})
+test.each([true, false])(
+  'shows the recorded request and response models in log details only for admin=%s',
+  async (isAdmin) => {
+    const queryClient = renderDetails(
+      {
+        response_model: {
+          requested_model: 'requested-model',
+          upstream_model: 'mapped-model',
+          returned_model: 'unexpected-model',
+        },
+      },
+      0,
+      isAdmin
+    )
+    if (isAdmin) {
+      await userEvent.click(
+        screen.getByRole('tab', { name: 'Request processing' })
+      )
+      expect(screen.getByText('Response model: unexpected-model')).toBeVisible()
+      expect(rowValue('Request Model')).toBe('requested-model')
+      expect(rowValue('Upstream Model')).toBe('mapped-model')
+      expect(screen.getByText('unexpected-model')).toBeVisible()
+    } else {
+      expect(
+        screen.queryByRole('tab', { name: 'Request processing' })
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByText('Response model: unexpected-model')
+      ).not.toBeInTheDocument()
+      expect(screen.queryByText('Upstream Model')).not.toBeInTheDocument()
+      expect(screen.queryByText('mapped-model')).not.toBeInTheDocument()
+    }
+    queryClient.clear()
+  }
+)
 
 test('splits OpenAI cache writes into 30-minute and 12-hour rows with their prices', () => {
   const queryClient = renderDetails(

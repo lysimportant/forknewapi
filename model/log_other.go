@@ -25,6 +25,17 @@ var legacySensitiveLogOtherKeys = []string{
 	"reject_reason",
 }
 
+// userHiddenLogOtherModelKeys are upstream model mapping and observation fields
+// kept in logs.other for admin/root diagnostics and stripped from regular user
+// log projections (self list, self export, and token logs).
+var userHiddenLogOtherModelKeys = []string{
+	"is_model_mapped",
+	"upstream_model_name",
+	"upstream_response_model",
+	"upstream_model_mismatch",
+	"response_model",
+}
+
 type logOtherVisibility int
 
 const (
@@ -251,6 +262,12 @@ func formatLogOtherJSON(value string, visibility logOtherVisibility) string {
 			}
 		}
 		for _, key := range legacySensitiveLogOtherKeys {
+			if _, exists := values[key]; exists {
+				delete(values, key)
+				changed = true
+			}
+		}
+		for _, key := range userHiddenLogOtherModelKeys {
 			if _, exists := values[key]; exists {
 				delete(values, key)
 				changed = true

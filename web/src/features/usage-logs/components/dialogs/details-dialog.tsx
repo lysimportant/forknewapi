@@ -732,10 +732,10 @@ export function DetailsDialog(props: DetailsDialogProps) {
     (other?.po && Array.isArray(other.po) && other.po.length > 0) ||
     other?.reasoning_effort ||
     other?.is_system_prompt_overwritten ||
-    other?.response_model ||
-    modelInfo.isMapped ||
-    modelInfo.responseModel ||
-    (other?.is_model_mapped && other?.upstream_model_name)
+    (props.isAdmin && other?.response_model) ||
+    (props.isAdmin && modelInfo.isMapped) ||
+    (props.isAdmin && modelInfo.responseModel) ||
+    (props.isAdmin && other?.is_model_mapped && other?.upstream_model_name)
   )
   const hasMultipleTabs = hasBillingTab || hasRequestTab
 
@@ -1582,8 +1582,9 @@ export function DetailsDialog(props: DetailsDialogProps) {
                   />
                 )}
 
-                {/* 与列表共用模型差异判断，兼容缺少映射标记的日志。 */}
-                {!other?.response_model &&
+                {/* 与列表共用模型差异判断，兼容缺少映射标记的日志；仅管理员可见实际与上游模型。 */}
+                {props.isAdmin &&
+                  !other?.response_model &&
                   (modelInfo.isMapped || modelInfo.responseModel) && (
                     <DetailSection
                       label={
@@ -1621,7 +1622,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
                       )}
                     </DetailSection>
                   )}
-                {other?.response_model && (
+                {props.isAdmin && other?.response_model && (
                   <DetailSection label={t('Response Model')}>
                     <ResponseModelDetails
                       observation={other.response_model}
@@ -1630,7 +1631,8 @@ export function DetailsDialog(props: DetailsDialogProps) {
                   </DetailSection>
                 )}
                 {/* Model mapping for logs without response observations */}
-                {!other?.response_model &&
+                {props.isAdmin &&
+                  !other?.response_model &&
                   other?.is_model_mapped &&
                   other?.upstream_model_name && (
                     <DetailSection label={t('Model Mapping')}>

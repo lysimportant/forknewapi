@@ -149,8 +149,8 @@ export function CommonLogMobileCard<TData>(props: {
           <div className='min-w-0 flex-[1_1_10rem]'>
             <ModelBadge
               modelName={model.name}
-              actualModel={model.actualModel}
-              responseModel={model.responseModel}
+              actualModel={isAdminView ? model.actualModel : undefined}
+              responseModel={isAdminView ? model.responseModel : undefined}
               isMismatch={isAdminView && model.isMismatch}
               showMismatch={isAdminView}
               reasoningEffort={other?.reasoning_effort}
@@ -356,6 +356,7 @@ export function CommonLogMobileCard<TData>(props: {
               {activeField.value}
             </p>
             {selectedField === 'model' &&
+              isAdminView &&
               typeof model.responseModel === 'object' && (
                 <ResponseModelDetails
                   observation={model.responseModel}
@@ -363,6 +364,7 @@ export function CommonLogMobileCard<TData>(props: {
                 />
               )}
             {selectedField === 'model' &&
+              isAdminView &&
               typeof model.responseModel === 'string' && (
                 <div className='space-y-2'>
                   <p className='text-muted-foreground'>
@@ -382,6 +384,7 @@ export function CommonLogMobileCard<TData>(props: {
                 </div>
               )}
             {selectedField === 'model' &&
+              isAdminView &&
               !model.responseModel &&
               model.actualModel && (
                 <div className='space-y-2'>

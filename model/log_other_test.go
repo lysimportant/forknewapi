@@ -82,3 +82,32 @@ func TestLogOtherJSONStringDoesNotMutateReceiver(t *testing.T) {
 	require.Equal(t, before, after)
 	require.Equal(t, first, second)
 }
+
+func TestFormatLogOtherJSONHidesUpstreamModelFieldsForUsers(t *testing.T) {
+	raw := `{
+		"is_task": true,
+		"model_ratio": 1.5,
+		"requested_model_name": "seedance2.5-720",
+		"is_model_mapped": true,
+		"upstream_model_name": "sd-2.5-fullblood-v1",
+		"upstream_response_model": "sd-2.5-response",
+		"upstream_model_mismatch": true,
+		"response_model": {
+			"requested_model": "seedance2.5-720",
+			"upstream_model": "sd-2.5-fullblood-v1",
+			"returned_model": "sd-2.5-response"
+		}
+	}`
+
+	userJSON := formatLogOtherJSON(raw, logOtherVisibilityUser)
+	require.JSONEq(t, `{
+		"is_task": true,
+		"model_ratio": 1.5,
+		"requested_model_name": "seedance2.5-720"
+	}`, userJSON)
+
+	for _, visibility := range []logOtherVisibility{logOtherVisibilityAdmin, logOtherVisibilityRoot} {
+		projected := formatLogOtherJSON(raw, visibility)
+		require.JSONEq(t, raw, projected)
+	}
+}

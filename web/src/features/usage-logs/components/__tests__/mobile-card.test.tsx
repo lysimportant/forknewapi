@@ -128,6 +128,7 @@ it.each([true, false])(
         },
       ],
     })
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
     await user.click(
       screen.getByRole('button', {
         name: admin
@@ -135,18 +136,20 @@ it.each([true, false])(
           : `Model: ${longName}`,
       })
     )
-    const dialog = await screen.findByRole('dialog', { name: 'Model' })
-    expect(within(dialog).getByText(longName, { selector: 'p' })).toBeVisible()
-    expect(within(dialog).getByText('mapped-model')).toBeVisible()
-    expect(within(dialog).getByText('unexpected-model')).toBeVisible()
     if (admin) {
+      const dialog = await screen.findByRole('dialog', { name: 'Model' })
+      expect(within(dialog).getByText(longName, { selector: 'p' })).toBeVisible()
+      expect(within(dialog).getByText('mapped-model')).toBeVisible()
+      expect(within(dialog).getByText('unexpected-model')).toBeVisible()
       expect(
         within(dialog).getByText('Response model: unexpected-model')
       ).toBeVisible()
     } else {
-      expect(
-        within(dialog).queryByText('Response model: unexpected-model')
-      ).not.toBeInTheDocument()
+      expect(copy).toHaveBeenCalledWith(longName)
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.queryByText('mapped-model')).not.toBeInTheDocument()
+      expect(screen.queryByText('unexpected-model')).not.toBeInTheDocument()
+      expect(screen.queryByText('Actual Model')).not.toBeInTheDocument()
     }
   }
 )
@@ -328,29 +331,42 @@ it('labels a task whose result was returned in the response as synchronous', () 
   expect(screen.queryByText('Async')).not.toBeInTheDocument()
 })
 
-it('shows mapped model names in full when inspecting a mobile model badge', async () => {
-  const user = userEvent.setup()
-  renderLogs({
-    logs: [
-      {
-        ...log,
-        other: JSON.stringify({
-          is_model_mapped: true,
-          upstream_model_name:
-            'provider-production-mapped-model-with-a-long-name',
-        }),
-      },
-    ],
-  })
-  await user.click(screen.getByRole('button', { name: `Model: ${longName}` }))
-  const dialog = await screen.findByRole('dialog', { name: 'Model' })
-  expect(within(dialog).getByText('Actual Model')).toBeVisible()
-  expect(
-    within(dialog).getByText(
-      'provider-production-mapped-model-with-a-long-name'
-    )
-  ).toBeVisible()
-})
+it.each([true, false])(
+  'shows mapped model names in full when inspecting a mobile model badge only in admin=%s view',
+  async (admin) => {
+    useAuthStore.getState().auth.setUser({
+      id: 1,
+      username: admin ? 'admin' : 'viewer',
+      role: admin ? ROLE.ADMIN : ROLE.USER,
+    })
+    const user = userEvent.setup()
+    const mappedName = 'provider-production-mapped-model-with-a-long-name'
+    renderLogs({
+      admin,
+      logs: [
+        {
+          ...log,
+          other: JSON.stringify({
+            is_model_mapped: true,
+            upstream_model_name: mappedName,
+          }),
+        },
+      ],
+    })
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    await user.click(screen.getByRole('button', { name: `Model: ${longName}` }))
+    if (admin) {
+      const dialog = await screen.findByRole('dialog', { name: 'Model' })
+      expect(within(dialog).getByText('Actual Model')).toBeVisible()
+      expect(within(dialog).getByText(mappedName)).toBeVisible()
+    } else {
+      expect(copy).toHaveBeenCalledWith(longName)
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.queryByText('Actual Model')).not.toBeInTheDocument()
+      expect(screen.queryByText(mappedName)).not.toBeInTheDocument()
+    }
+  }
+)
 
 it('shows loading placeholders without displaying stale log fields', () => {
   renderLogs({ loading: true })

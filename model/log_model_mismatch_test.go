@@ -236,9 +236,11 @@ func TestLogModelMismatchQueries(t *testing.T) {
 								assert.NotContains(t, other, "admin_info")
 								assert.NotContains(t, other, "root_info")
 								assert.NotContains(t, other, "audit_info")
-								if tc.logType == -1 {
-									assert.Equal(t, true, other["upstream_model_mismatch"])
-								}
+								assert.NotContains(t, other, "upstream_model_mismatch")
+								assert.NotContains(t, other, "upstream_model_name")
+								assert.NotContains(t, other, "is_model_mapped")
+								assert.NotContains(t, other, "upstream_response_model")
+								assert.NotContains(t, other, "response_model")
 							} else {
 								assert.Equal(t, expected.Other, logs[i].Other)
 								assert.Equal(t, map[int]string{11: "primary-channel", 22: "alternate-channel"}[expected.ChannelId], logs[i].ChannelName)
