@@ -86,8 +86,8 @@ export const meta = {
 
 const DEFAULT_MODEL = "MiniMax-H3";
 const MAX_INPUT_VIDEO_SECONDS = 3600;
-const MAX_SETTLE_SECONDS = 45;
-const MIN_SETTLE_SECONDS = 2;
+const MAX_SETTLE_SECONDS = 3600;
+const MIN_SETTLE_SECONDS = 1;
 const MAX_SETTLE_IMAGES = 50;
 const ALL_RESOLUTIONS = new Set(["360p", "480p", "720p", "768p", "1080p", "2k", "4k"]);
 const RATIOS = ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"];
@@ -482,10 +482,10 @@ function normalizeRequest(request, model) {
   if (
     (typeof rawSeconds !== "number" && typeof rawSeconds !== "string") ||
     !Number.isSafeInteger(seconds) ||
-    seconds < spec.minSeconds ||
-    seconds > spec.maxSeconds
+    seconds < MIN_SETTLE_SECONDS ||
+    seconds > MAX_SETTLE_SECONDS
   ) {
-    throw new Error("seconds must be an integer between " + spec.minSeconds + " and " + spec.maxSeconds + " for " + spec.upstreamModel);
+    throw new Error("seconds must be an integer between " + MIN_SETTLE_SECONDS + " and " + MAX_SETTLE_SECONDS + " for " + spec.upstreamModel);
   }
   const resolution = parameter(request, metadata, "resolution");
   const rawSize = request.size === undefined ? resolution : request.size;
@@ -493,10 +493,6 @@ function normalizeRequest(request, model) {
   const normalizedSize = normalizeSize(rawSize || spec.defaultSize, spec);
   if (alternateSize !== undefined && normalizeSize(alternateSize, spec).size !== normalizedSize.size) throw new Error("size and resolution conflict");
   const size = normalizedSize.size;
-  const sizeMaxSeconds = spec.maxSecondsBySize[size];
-  if (sizeMaxSeconds !== undefined && seconds > sizeMaxSeconds) {
-    throw new Error(size.toUpperCase() + " supports at most " + sizeMaxSeconds + " seconds for " + spec.upstreamModel);
-  }
   const images = content.filter(function (item) {
     return item.type === "image_url";
   });

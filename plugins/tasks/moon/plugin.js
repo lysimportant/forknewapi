@@ -378,20 +378,12 @@ function normalizeDuration(req, model) {
     throw new Error("duration and seconds conflict");
   const raw = hasDuration ? req.duration : hasSeconds ? req.seconds : isGrok(model) ? 6 : 5;
   const duration = numericDuration(raw, hasDuration ? "duration" : "seconds");
-  if (isWan(model)) {
-    if (duration < 2 || duration > 30) throw new Error("duration must be an integer between 2 and 30 for Moon Wan models");
-  } else if (isH3(model)) {
-    if (!hasSeconds || hasDuration || duration < 4 || duration > 15) throw new Error("seconds must be an integer between 4 and 15 for Moon MiniMax H3");
-  } else if (isGrok(model)) {
-    if (duration < 4 || duration > 15) throw new Error("seconds must be an integer between 4 and 15 for Moon Grok");
-  } else if (isPT(model)) {
-    const max = model === "seedance2.5-30-10-10-PT" ? 30 : 15;
-    if (duration < 5 || duration > max) throw new Error("Moon PT duration must be an integer between 5 and " + max);
-  } else if (isBudget(model)) {
-    if (duration < 4 || duration > 30) throw new Error("Moon budget duration must be an integer between 4 and 30");
-  } else if (isTokenModel(model)) {
-    if (duration !== -1 && (duration < 4 || duration > (model === "seedance-2-5-official" ? 30 : 15)))
-      throw new Error("duration is outside the documented Moon Seedance range");
+  if (isH3(model) && (!hasSeconds || hasDuration)) {
+    throw new Error("seconds must be an integer between 1 and " + MAX_SECONDS + " for Moon MiniMax H3");
+  }
+  if (isTokenModel(model)) {
+    if (duration !== -1 && (duration < 1 || duration > MAX_SECONDS))
+      throw new Error("duration must be -1 or an integer between 1 and " + MAX_SECONDS);
   } else if (duration < 1 || duration > MAX_SECONDS) {
     throw new Error("duration must be between 1 and " + MAX_SECONDS);
   }
@@ -818,8 +810,7 @@ function validateBudgetRequest(req, model) {
   const ratio = normalizeRatio(req, model);
   const resolution = resolutionFromSize(req, model, ratio);
   const limits = BUDGET_LIMITS[model];
-  const range = limits.resolutions[resolution];
-  if (duration < range[0] || duration > range[1]) throw new Error("Moon budget duration is outside the model and resolution range");
+  if (!limits.resolutions[resolution]) throw new Error("Moon budget resolution is not supported");
   const counts = { images: 0, videos: 0, audios: 0, videoSeconds: 0 };
   for (const [fields, type] of [
     [["images", "image_urls", "image_refs", "reference_images"], "images"],
@@ -929,7 +920,7 @@ function validateH3Request(req, model) {
   if (workflow === "lh-multi-reference") {
     if (imageCount === 0 || imageCount > 4 || videoCount > 0 || audioCount > 0)
       throw new Error("lh-multi-reference requires 1 to 4 images and no reference audio or video");
-    if (duration > 10 || !["480p", "768p"].includes(resolution)) throw new Error("lh-multi-reference supports at most 10 seconds and at most 768p");
+    if (!["480p", "768p"].includes(resolution)) throw new Error("lh-multi-reference supports at most 768p");
   }
   if (["fl2v", "cf-fl2v"].includes(workflow) && (imageCount < 1 || imageCount > 2 || videoCount > 0 || audioCount > 0))
     throw new Error(workflow + " requires 1 to 2 ordered images and no reference audio or video");
@@ -1274,10 +1265,10 @@ function normalizeCanvasTextVideoRequest(source, model, clientModel) {
   if (request.prompt !== content.text) throw new Error("prompt conflicts with metadata.content text");
   const hasDuration = Object.prototype.hasOwnProperty.call(request, "duration");
   const hasSeconds = Object.prototype.hasOwnProperty.call(request, "seconds");
-  if (!hasDuration && !hasSeconds) throw new Error("seconds must be an integer between 4 and 15 for Moon MiniMax H3");
+  if (!hasDuration && !hasSeconds) throw new Error("seconds must be an integer between 1 and " + MAX_SECONDS + " for Moon MiniMax H3");
   const duration = numericDuration(hasDuration ? request.duration : request.seconds, hasDuration ? "duration" : "seconds");
   if (hasDuration && hasSeconds && duration !== numericDuration(request.seconds, "seconds")) throw new Error("duration and seconds conflict");
-  if (duration < 4 || duration > 15) throw new Error("seconds must be an integer between 4 and 15 for Moon MiniMax H3");
+  if (duration < 1 || duration > MAX_SECONDS) throw new Error("seconds must be an integer between 1 and " + MAX_SECONDS + " for Moon MiniMax H3");
   request.seconds = duration;
   delete request.duration;
   const resolution = trimmed(metadata.resolution).toLowerCase();
@@ -1616,7 +1607,7 @@ function actualH3Usage(body) {
   let seconds = null;
   if (typeof rawSeconds === "number") seconds = rawSeconds;
   else if (typeof rawSeconds === "string" && /^\d+$/.test(rawSeconds.trim())) seconds = Number(rawSeconds);
-  if (Number.isInteger(seconds) && seconds >= 4 && seconds <= 15) facts.seconds = seconds;
+  if (Number.isInteger(seconds) && seconds >= 1 && seconds <= MAX_SECONDS) facts.seconds = seconds;
   const resolution = trimmed(billing.resolution).toLowerCase();
   if (H3_RESOLUTIONS.includes(resolution)) facts.resolution = resolution.toUpperCase();
   return Object.keys(facts).length ? facts : null;
@@ -1649,9 +1640,8 @@ export function extractUsageOnComplete(task, result, body) {
     if (USAGE_SCHEMA.resolution.enum.includes(resolution)) facts.resolution = resolution;
     return Object.keys(facts).length ? facts : null;
   }
-  const maxSeconds = model === "seedance-2-5-official" ? 30 : 15;
   const rawDuration = source.seconds !== undefined ? source.seconds : source.duration;
-  if (typeof rawDuration === "number" && Number.isInteger(rawDuration) && rawDuration >= 1 && rawDuration <= maxSeconds) {
+  if (typeof rawDuration === "number" && Number.isInteger(rawDuration) && rawDuration >= 1 && rawDuration <= MAX_SECONDS) {
     return { seconds: floorSeconds(rawDuration) };
   }
   return null;

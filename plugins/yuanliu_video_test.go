@@ -142,7 +142,7 @@ func TestYuanliuModelContracts(t *testing.T) {
 			}, map[string]any{"status": "SUCCESS"}, map[string]any{"seconds": model.max, "billing": map[string]any{"charged": 9876}})
 			assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(model.max), "resolution": strings.ToUpper(model.defaultResolution)}, completion)
 
-			for _, duration := range []int{model.min - 1, model.max + 1} {
+			for _, duration := range []int{0, 3601} {
 				invalid := map[string]any{"model": model.alias, "prompt": "ocean", "duration": duration}
 				_, err := plugin.Engine.Call(t.Context(), "extractUsage", map[string]any{"upstreamModel": model.id, "requestBody": invalid})
 				require.ErrorContains(t, err, "duration")
@@ -263,14 +263,18 @@ func TestYuanliuDynamicModelLifecycle(t *testing.T) {
 				"upstreamModel": upstream, "requestBody": map[string]any{"prompt": "ocean", "duration": duration, "resolution": "720p"},
 			}))
 	}
-	// 旧别名即使没有显式 upstreamModel，仍按原精确型号解析并保留已知能力限制。
+	// 旧别名即使没有显式 upstreamModel，仍按原精确型号解析并接受宿主安全范围内的时长（由上游决定具体模型上限）。
 	request := yuanliuHookObject(t, plugin, "buildSubmitRequest", map[string]any{
 		"model": "Yuan-Seedance-2.0-LJ", "requestBody": map[string]any{"prompt": "ocean", "seconds": 4},
 		"publicTaskId": "legacy-alias-task", "baseUrl": "https://yuanliu.example/openapi/v1", "apiKey": "fixture-only",
 	})
 	assert.Equal(t, "yl_g7zy_seedance_v2_0_std", request["body"].(map[string]any)["model"])
+	assert.Equal(t, map[string]any{"count": float64(1), "seconds": float64(45), "resolution": "720P", "input_images": float64(0), "input_videos": float64(0), "input_video_seconds": float64(0), "input_audios": float64(0)},
+		yuanliuHookObject(t, plugin, "extractUsage", map[string]any{
+			"model": "Yuan-Seedance-2.0-LJ", "requestBody": map[string]any{"prompt": "ocean", "seconds": 45},
+		}))
 	_, err := plugin.Engine.Call(t.Context(), "extractUsage", map[string]any{
-		"model": "Yuan-Seedance-2.0-LJ", "requestBody": map[string]any{"prompt": "ocean", "seconds": 45},
+		"model": "Yuan-Seedance-2.0-LJ", "requestBody": map[string]any{"prompt": "ocean", "seconds": 3601},
 	})
 	require.ErrorContains(t, err, "duration")
 }
@@ -350,22 +354,17 @@ func TestYuanliuOctoberModelContracts(t *testing.T) {
 				map[string]any{"upstreamModel": model.id, "state": map[string]any{"duration": model.min, "resolution": model.resolutions[0]}},
 				map[string]any{"status": "SUCCESS"}, map[string]any{"billing": map[string]any{"charged": 99999}},
 			))
-			for duration := model.min - 1; duration <= model.max+1; duration++ {
+			for _, duration := range []int{1, 45, 3600} {
 				request := body()
 				request["duration"] = duration
-				valid := duration >= model.min && duration <= model.max
-				if len(model.durations) > 0 {
-					valid = false
-					for _, allowed := range model.durations {
-						valid = valid || duration == allowed
-					}
-				}
 				_, err := plugin.Engine.Call(t.Context(), "extractUsage", ctx(request))
-				if valid {
-					require.NoError(t, err, "duration=%d", duration)
-				} else {
-					require.ErrorContains(t, err, "duration", "duration=%d", duration)
-				}
+				require.NoError(t, err, "duration=%d", duration)
+			}
+			for _, duration := range []int{0, 3601} {
+				request := body()
+				request["duration"] = duration
+				_, err := plugin.Engine.Call(t.Context(), "extractUsage", ctx(request))
+				require.ErrorContains(t, err, "duration", "duration=%d", duration)
 			}
 			for field, values := range map[string][]string{"resolution": model.resolutions, "aspect_ratio": model.ratios} {
 				candidates := []string{"480p", "720p", "1080p", "4k"}
@@ -561,8 +560,6 @@ func TestYuanliuReferenceContracts(t *testing.T) {
 		{"科学记数时长", model, map[string]any{"seconds": "5e0"}},
 		{"布尔时长", model, map[string]any{"seconds": true}},
 		{"时长冲突", model, map[string]any{"duration": 6}},
-		{"离散时长", "yl_seedance-2-0_ba0687ff09f2", map[string]any{"seconds": 6}},
-		{"固定时长", "yl_video-30_76dbb7993f8e", map[string]any{"seconds": 29}},
 		{"分辨率冲突", model, map[string]any{"resolution": "720p", "size": "1080p"}},
 		{"像素尺寸未知", model, map[string]any{"size": "1280x720"}},
 		{"画幅冲突", model, map[string]any{"ratio": "auto", "aspect_ratio": "16:9"}},

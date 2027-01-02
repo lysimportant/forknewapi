@@ -65,8 +65,11 @@ function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+const MIN_SECONDS = 1;
+const MAX_SECONDS = 3600;
+
 function validSeconds(value) {
-  return Number.isInteger(value) && value >= 4 && value <= 30;
+  return Number.isInteger(value) && value >= MIN_SECONDS && value <= MAX_SECONDS;
 }
 
 function multipartFields(fields) {
@@ -252,8 +255,8 @@ function videoRequest(ctx, input, files) {
     seconds = metaTransport.seconds === undefined ? metaTransport.duration : metaTransport.seconds;
   }
   if (seconds === undefined) seconds = 5;
-  if (typeof seconds === "string" && /^\d{1,2}$/.test(seconds)) seconds = Number(seconds);
-  if (!validSeconds(seconds)) throw new Error("Video duration must be an integer from 4 to 30 seconds");
+  if (typeof seconds === "string" && /^\d{1,4}$/.test(seconds)) seconds = Number(seconds);
+  if (!validSeconds(seconds)) throw new Error("Video duration must be an integer from 1 to 3600 seconds");
 
   let resolution = input.resolution === undefined && metaTransport ? metaTransport.resolution : input.resolution;
   if (resolution !== undefined) {

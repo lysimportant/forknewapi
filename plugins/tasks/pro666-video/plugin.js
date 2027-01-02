@@ -276,13 +276,6 @@ function normalizeRequest(input) {
 }
 
 function validateModelOptions(body, settings) {
-  if (settings?.durationRange && body.duration !== undefined) {
-    const [minimum, maximum] = settings.durationRange;
-    if (body.duration < minimum || body.duration > maximum) {
-      if (minimum === maximum) throw new Error("This video model requires a duration of " + minimum + " seconds");
-      throw new Error("This video model requires a duration between " + minimum + " and " + maximum + " seconds");
-    }
-  }
   if (settings?.fixedResolution && body.resolution && billingResolution(body.resolution) !== settings.fixedResolution) {
     throw new Error("This video model requires " + settings.fixedResolution + " resolution");
   }

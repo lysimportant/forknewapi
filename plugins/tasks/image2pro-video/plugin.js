@@ -448,8 +448,10 @@ function normalizeRequest(request, model, publicTaskId) {
     if (numbers.some((value) => !Number.isSafeInteger(value)) || numbers.some((value) => value !== numbers[0])) throw new Error("duration aliases conflict or are invalid");
     duration = numbers[0];
   }
-  if (model === MAX_MODEL && (duration === undefined || duration < 4 || duration > 12)) throw new Error("无限制-MAX-Video duration must be an integer between 4 and 12");
-  if (model === SEEDANCE_MODEL && duration !== undefined && duration <= 0) throw new Error("Seedance2.0 duration must be a positive integer");
+  if (model === MAX_MODEL && (duration === undefined || duration < 1 || duration > 3600))
+    throw new Error("无限制-MAX-Video duration must be an integer between 1 and 3600");
+  if (duration !== undefined && (duration < 1 || duration > 3600))
+    throw new Error("duration must be an integer between 1 and 3600");
 
   const ratioValues = ["ratio", "aspect_ratio", "aspectRatio"].map((key) => metadataValue(request, metadata, key)).filter((value) => value !== undefined);
   let ratio;
@@ -685,12 +687,11 @@ export function extractUsage(ctx) {
   return facts;
 }
 
-function completedDuration(body, model) {
+function completedDuration(body) {
   const value = body && body.duration;
   if ((typeof value !== "number" && typeof value !== "string") || String(value).trim() === "") return undefined;
   const seconds = Number(value);
-  const catalogModel = typeof model === "string" && model !== "" && !MODELS.has(model);
-  return Number.isSafeInteger(seconds) && seconds >= (catalogModel ? 1 : 4) && seconds <= (catalogModel ? 3600 : 12) ? seconds : undefined;
+  return Number.isSafeInteger(seconds) && seconds >= 1 && seconds <= 3600 ? seconds : undefined;
 }
 
 export function extractUsageOnComplete(task, result, body) {

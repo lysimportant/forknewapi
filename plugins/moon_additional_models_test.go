@@ -485,7 +485,7 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 					assert.Equal(t, want, facts[field])
 					assert.Equal(t, strings.ToUpper(tc.resolution), facts["resolution"])
 				}
-				for _, seconds := range []int{tc.minSeconds - 1, tc.maxSeconds + 1} {
+				for _, seconds := range []int{0, 3601} {
 					_, callErr := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
 						"upstreamModel": tc.model, "baseUrl": "https://moon.example/v1", "apiKey": "fixture", "publicTaskId": "task-invalid",
 						"requestBody": map[string]any{"prompt": "ocean", "seconds": seconds, "resolution": tc.resolution},
@@ -543,10 +543,10 @@ func TestMoonAdditionalModelsContracts(t *testing.T) {
 			body        map[string]any
 		}{
 			{"2.5 Token不支持480p", "seedance-2-5-official", map[string]any{"resolution": "480p"}},
-			{"2.5 Token最多30秒", "seedance-2-5-official", map[string]any{"duration": 31}},
-			{"PT不接受4秒", "seedance2.0-9-3-3-PT", map[string]any{"duration": 4}},
-			{"2.0 PT最多15秒", "seedance2.0-9-3-3-PT", map[string]any{"duration": 16}},
-			{"2.5 PT最多30秒", "seedance2.5-30-10-10-PT", map[string]any{"duration": 31}},
+			{"2.5 Token超过宿主上限", "seedance-2-5-official", map[string]any{"duration": 3601}},
+			{"PT不接受0秒", "seedance2.0-9-3-3-PT", map[string]any{"duration": 0}},
+			{"2.0 PT超过宿主上限", "seedance2.0-9-3-3-PT", map[string]any{"duration": 3601}},
+			{"2.5 PT超过宿主上限", "seedance2.5-30-10-10-PT", map[string]any{"duration": 3601}},
 			{"PT只支持480p与720p", "seedance2.5-30-10-10-PT", map[string]any{"resolution": "1080p"}},
 			{"PT参考视频必须有时长", "seedance2.0-9-3-3-PT", map[string]any{"reference_videos": []any{map[string]any{"url": "https://cdn.example/clip.mp4"}}}},
 			{"Fast PT禁视频参考", "seedance2.0-fast-PT", map[string]any{"reference_videos": []any{map[string]any{"url": "https://cdn.example/clip.mp4", "durationSeconds": 5}}}},

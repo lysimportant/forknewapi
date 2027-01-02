@@ -258,8 +258,8 @@ function billingResolution(value) {
   }
 }
 
-function validDuration(value, spec) {
-  return Number.isInteger(value) && value >= spec.duration[0] && value <= spec.duration[1] && (!spec.seconds || spec.seconds.includes(value));
+function validDuration(value) {
+  return Number.isInteger(value) && value >= 1 && value <= HOST_MAX_TASK_DURATION_SECONDS;
 }
 
 function normalizeMediaRef(rawRef, spec, fieldName) {

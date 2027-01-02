@@ -134,11 +134,12 @@ func TestKlongPartnerExactUpstreamModel(t *testing.T) {
 	for _, tc := range []struct {
 		model   string
 		seconds int
+		wantErr string
 	}{
-		{"MiniMax-H3", 2}, {"Future-MiX", 3601},
+		{"MiniMax-H3", 0, "positive integer"}, {"Future-MiX", 3601, "seconds must be between"},
 	} {
 		_, err := plugin.Engine.Call(t.Context(), "extractUsage", map[string]any{"model": "alias", "upstreamModel": tc.model, "requestBody": map[string]any{"seconds": tc.seconds}})
-		require.ErrorContains(t, err, "seconds must be between")
+		require.ErrorContains(t, err, tc.wantErr)
 	}
 }
 

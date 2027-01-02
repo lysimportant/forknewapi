@@ -386,12 +386,12 @@ function modelSpec(model) {
 }
 
 /** 验证整秒范围和离散档位；数字字符串只用于 multipart/seconds 兼容，不接受自动时长。 */
-function validDuration(value, spec) {
+function validDuration(value) {
   if ((typeof value !== "number" && typeof value !== "string") || (typeof value === "string" && !/^\d+$/.test(value)))
-    throw new Error("duration must be an integer in the model range");
+    throw new Error("duration must be an integer between 1 and 3600");
   const duration = Number(value);
-  if (!Number.isSafeInteger(duration) || duration < spec.min || duration > spec.max || (spec.durations && !spec.durations.includes(duration)))
-    throw new Error("duration must be an integer in the model range");
+  if (!Number.isSafeInteger(duration) || duration < 1 || duration > 3600)
+    throw new Error("duration must be an integer between 1 and 3600");
   return duration;
 }
 

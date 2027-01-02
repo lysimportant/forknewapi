@@ -157,7 +157,7 @@ func TestNSKevenVideoBuildRequests(t *testing.T) {
 		{"missing prompt", "sd-2-E5", map[string]any{}, "prompt is required"},
 		{"negative prompt", "sd-2-E5", map[string]any{"prompt": "x", "negative_prompt": "blur"}, "negative_prompt is not supported"},
 		{"bad seconds", "sd-2-E5", map[string]any{"prompt": "x", "seconds": true}, "seconds must be"},
-		{"too large seconds", "sd-2-E5", map[string]any{"prompt": "x", "duration": 16}, "between 4 and 15"},
+		{"too large seconds", "sd-2-E5", map[string]any{"prompt": "x", "duration": 3601}, "between 1 and 3600"},
 		{"doubao frame limit", "doubao-seedance-2-0-260128", map[string]any{"prompt": "x", "first_frame_url": "https://cdn.example/a.png", "last_frame_url": "https://cdn.example/b.png", "images": []any{"https://cdn.example/c.png"}}, "at most 2 images"},
 		{"doubao frame with reference video", "doubao-seedance-2-0-260128", map[string]any{"prompt": "x", "first_frame_url": "https://cdn.example/a.png", "videos": []any{"https://cdn.example/v.mp4"}}, "cannot combine reference videos"},
 		{"express image limit", "sd-2-E5", map[string]any{"prompt": "x", "images": []any{"https://cdn.example/1.png", "https://cdn.example/2.png", "https://cdn.example/3.png", "https://cdn.example/4.png", "https://cdn.example/5.png", "https://cdn.example/6.png", "https://cdn.example/7.png", "https://cdn.example/8.png", "https://cdn.example/9.png", "https://cdn.example/10.png"}}, "at most 9 reference images"},

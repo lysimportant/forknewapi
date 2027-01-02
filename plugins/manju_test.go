@@ -139,8 +139,10 @@ func TestManjuVideo(t *testing.T) {
 		seconds float64
 	}{
 		{"defaults", nil, 5},
-		{"minimum", map[string]any{"seconds": 4}, 4},
-		{"maximum via duration", map[string]any{"duration": 30}, 30},
+		{"minimum", map[string]any{"seconds": 1}, 1},
+		{"happywan 38s via duration", map[string]any{"duration": 38}, 38},
+		{"happywan 45s via string seconds", map[string]any{"seconds": "45"}, 45},
+		{"host maximum via duration", map[string]any{"duration": 3600}, 3600},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, err := decode(t, tc.fields)
@@ -161,8 +163,8 @@ func TestManjuVideo(t *testing.T) {
 		name   string
 		fields map[string]any
 	}{
-		{"below minimum", map[string]any{"seconds": 3}},
-		{"above maximum", map[string]any{"duration": 31}},
+		{"negative duration", map[string]any{"seconds": -1}},
+		{"above host maximum", map[string]any{"duration": 3601}},
 		{"fractional duration", map[string]any{"duration": 5.5}},
 		{"explicit zero", map[string]any{"seconds": 0}},
 		{"unsupported resolution", map[string]any{"resolution": "4k"}},

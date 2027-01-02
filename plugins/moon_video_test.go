@@ -388,7 +388,7 @@ func TestMoonVideoContracts(t *testing.T) {
 		name, model string
 		fields      map[string]any
 	}{
-		{name: "超长视频", model: tokenModel, fields: map[string]any{"duration": 16}},
+		{name: "超长视频", model: tokenModel, fields: map[string]any{"duration": 3601}},
 		{name: "布尔时长", model: tokenModel, fields: map[string]any{"duration": true}},
 		{name: "空时长", model: tokenModel, fields: map[string]any{"duration": nil}},
 		{name: "小数时长", model: tokenModel, fields: map[string]any{"duration": 4.5}},
@@ -415,7 +415,7 @@ func TestMoonVideoContracts(t *testing.T) {
 		{name: "Wan参考视频总时长越界", model: wanModel, fields: map[string]any{"reference_videos": []any{map[string]any{"url": "https://cdn.example/one.mp4", "duration": 8}, map[string]any{"url": "https://cdn.example/two.mp4", "duration": 8}}}},
 		{name: "Wan引用地址与文件互斥", model: wanModel, fields: map[string]any{"reference_images": []any{map[string]any{"url": "https://cdn.example/ref.jpg", "file_id": "file-fixture"}}}},
 		{name: "H3量化不能参考视频", model: "minimax-h3", fields: map[string]any{"workflow_id": "lh-multi-reference", "size": "1376x768", "seconds": 6, "images": []any{"https://cdn.example/ref.jpg"}, "reference_video": "https://cdn.example/ref.mp4"}},
-		{name: "H3量化时长越界", model: "minimax-h3", fields: map[string]any{"workflow_id": "lh-multi-reference", "size": "1376x768", "seconds": 11, "images": []any{"https://cdn.example/ref.jpg"}}},
+		{name: "H3量化时长越界", model: "minimax-h3", fields: map[string]any{"workflow_id": "lh-multi-reference", "size": "1376x768", "seconds": 3601, "images": []any{"https://cdn.example/ref.jpg"}}},
 		{name: "H3超分缺少比例", model: "minimax-h3", fields: map[string]any{"workflow_id": "cf-multi-reference", "size": "4K", "seconds": 6, "images": []any{"https://cdn.example/ref.jpg"}}},
 		{name: "H3首尾帧超数量", model: "minimax-h3", fields: map[string]any{"workflow_id": "fl2v", "size": "1376x768", "seconds": 6, "images": []any{"https://cdn.example/one.jpg", "https://cdn.example/two.jpg", "https://cdn.example/three.jpg"}}},
 		{name: "H3单复数视频字段互斥", model: "minimax-h3", fields: map[string]any{"workflow_id": "multi-reference", "size": "1376x768", "seconds": 6, "reference_video": "https://cdn.example/one.mp4", "reference_videos": []any{"https://cdn.example/two.mp4"}}},
@@ -729,8 +729,8 @@ func TestMoonLatestVideoContracts(t *testing.T) {
 			fields map[string]any
 		}{
 			{name: "不支持自动时长", fields: map[string]any{"duration": -1}},
-			{name: "超短时长", fields: map[string]any{"duration": 3}},
-			{name: "超长时长", fields: map[string]any{"duration": 16}},
+			{name: "超短时长", fields: map[string]any{"duration": 0}},
+			{name: "超长时长", fields: map[string]any{"duration": 3601}},
 			{name: "小数时长", fields: map[string]any{"duration": 4.5}},
 			{name: "空时长", fields: map[string]any{"seconds": nil}},
 			{name: "布尔时长", fields: map[string]any{"seconds": true}},

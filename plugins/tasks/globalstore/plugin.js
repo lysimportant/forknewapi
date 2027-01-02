@@ -500,10 +500,7 @@ function normalizeVideoRequest(request, metadata, modelId) {
     { name: "duration", value: normalizeDurationAlias(parameter(request, metadata, "duration")), conflict: "seconds" },
   ]);
   const duration = rawDuration === undefined ? spec.defaultDuration : asInteger(rawDuration, "duration");
-  if (spec.duration.only !== undefined && duration !== spec.duration.only) throw new Error("duration must be " + spec.duration.only + " for " + modelId);
-  if (spec.duration.min !== undefined && (duration < spec.duration.min || duration > spec.duration.max)) {
-    throw new Error("duration must be an integer between " + spec.duration.min + " and " + spec.duration.max + " for " + modelId);
-  }
+  if (duration < 1 || duration > 3600) throw new Error("duration must be between 1 and 3600 seconds");
 
   const rawSize = trimmed(parameter(request, metadata, "size"));
   const rawResolution = parameter(request, metadata, "resolution");

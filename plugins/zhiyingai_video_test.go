@@ -340,8 +340,8 @@ func TestZhiyingVideo(t *testing.T) {
 			{"31 combined refs", map[string]any{"reference_images": fileIDs("image", 21), "reference_videos": fileIDs("video", 5), "reference_audios": fileIDs("audio", 5)}},
 			{"generate_audio false", map[string]any{"generate_audio": false}},
 			{"unsupported 480p", map[string]any{"resolution": "480p"}},
-			{"duration below 4", map[string]any{"duration": 3}},
-			{"duration above 30", map[string]any{"duration": 31}},
+			{"duration zero", map[string]any{"duration": 0}},
+			{"duration above host maximum", map[string]any{"duration": relaycommon.MaxTaskDurationSeconds + 1}},
 		} {
 			bad.body["model"] = model
 			if _, ok := bad.body["prompt"]; !ok {
@@ -788,16 +788,15 @@ func TestZhiyingVideo(t *testing.T) {
 			{"URL instead of file ID", line2, map[string]any{"reference_images": []any{"https://media.example/image.png"}}},
 			{"unsupported aspect ratio", line2, map[string]any{"aspect_ratio": "4:3"}},
 			{"unsupported resolution", line2, map[string]any{"resolution": "4k"}},
-			{"duration above maximum", line2, map[string]any{"metadata": map[string]any{"duration": 31}}},
-			{"nonstandard muse duration", "muse", map[string]any{"seconds": 6}},
+			{"duration above host maximum", line2, map[string]any{"metadata": map[string]any{"duration": relaycommon.MaxTaskDurationSeconds + 1}}},
 			{"images only", "seedance-2.0-fast-discount", map[string]any{"reference_videos": fileIDs("video", 1)}},
 			{"combined limit", "seedance-2.0-official", map[string]any{"reference_images": fileIDs("image", 9), "reference_videos": fileIDs("video", 3), "reference_audios": fileIDs("audio", 1)}},
 			{"channel duration overflow", "NewModel", map[string]any{"metadata": map[string]any{"seconds": relaycommon.MaxTaskDurationSeconds + 1}}},
 			{"channel invalid output count", "NewModel", map[string]any{"n": 2}},
 			{"channel frame input", "NewModel", map[string]any{"first_frame": "file_image_1234567890"}},
 			{"kling 4.5 unsupported 720p", "kling-4.5", map[string]any{"resolution": "720p"}},
-			{"kling 4.5 duration below minimum", "kling-4.5", map[string]any{"duration": 2}},
-			{"kling 4.5 duration above maximum", "kling-4.5", map[string]any{"duration": 46}},
+			{"kling 4.5 duration zero", "kling-4.5", map[string]any{"duration": 0}},
+			{"kling 4.5 duration above host maximum", "kling-4.5", map[string]any{"duration": relaycommon.MaxTaskDurationSeconds + 1}},
 			{"kling 4.5 too many images", "kling-4.5", map[string]any{"reference_images": fileIDs("image", 7)}},
 			{"kling 4.5 rejects reference videos", "kling-4.5", map[string]any{"reference_videos": fileIDs("video", 1)}},
 			{"kling 4.5 rejects reference audios", "kling-4.5", map[string]any{"reference_audios": fileIDs("audio", 1)}},
@@ -812,8 +811,8 @@ func TestZhiyingVideo(t *testing.T) {
 			}},
 			{"sd26 line1 rejects generate_audio false", "seedance-2.6-line1", map[string]any{"generate_audio": false}},
 			{"sd26 line1 unsupported 1080p", "seedance-2.6-line1", map[string]any{"resolution": "1080p"}},
-			{"sd26 line1 duration below minimum", "seedance-2.6-line1", map[string]any{"duration": 3}},
-			{"sd26 line1 duration above maximum", "seedance-2.6-line1", map[string]any{"duration": 31}},
+			{"sd26 line1 duration zero", "seedance-2.6-line1", map[string]any{"duration": 0}},
+			{"sd26 line1 duration above host maximum", "seedance-2.6-line1", map[string]any{"duration": relaycommon.MaxTaskDurationSeconds + 1}},
 			{"sd26 line1 unsupported auto ratio", "seedance-2.6-line1", map[string]any{"aspect_ratio": "auto"}},
 			{"sd26 line1 rejects direct mode", "seedance-2.6-line1", map[string]any{"reference_mode": "multi_reference"}},
 			{"sd26 line1 rejects first frame", "seedance-2.6-line1", map[string]any{"first_frame": "https://media.example/first.png"}},
@@ -947,7 +946,7 @@ func TestZhiyingVideo(t *testing.T) {
 		assert.Equal(t, float64(12), measured["seconds"])
 		assert.Equal(t, "1080P", measured["resolution"])
 		assert.NotContains(t, measured, "input_video_seconds")
-		invalid := zhiyingCall(t, plugin, "extractUsageOnComplete", ctx, result, map[string]any{"duration": 31, "resolution": "4k"})
+		invalid := zhiyingCall(t, plugin, "extractUsageOnComplete", ctx, result, map[string]any{"duration": relaycommon.MaxTaskDurationSeconds + 1, "resolution": "4k"})
 		assert.NotContains(t, invalid, "seconds")
 		assert.NotContains(t, invalid, "resolution")
 

@@ -283,13 +283,13 @@ func TestImage2ProVideoUsage(t *testing.T) {
 	ratioContext := image2ProSubmitContext("Seedance2.0", map[string]any{"prompt": "x"})
 	ratioContext["usagePurpose"] = "billing_ratios"
 	assert.Empty(t, image2ProCallObject(t, plugin, "extractUsage", ratioContext))
-	for _, duration := range []any{nil, true, []any{8}, "", 0, 3, 13, 8.5, 1e20} {
+	for _, duration := range []any{nil, true, []any{8}, "", 0, 3601, 8.5, 1e20} {
 		_, err := plugin.Engine.Call(t.Context(), "extractUsage", image2ProSubmitContext("无限制-MAX-Video", map[string]any{"prompt": "x", "duration": duration}))
 		require.Error(t, err, "duration: %v", duration)
 	}
 	_, err := plugin.Engine.Call(t.Context(), "extractUsage", image2ProSubmitContext("无限制-MAX-Video", map[string]any{"prompt": "x"}))
 	require.Error(t, err)
-	for _, duration := range []any{nil, true, false, []any{8}, map[string]any{"duration": 8}, "", " \t ", 0, -1, 3, 13, 8.5, 1e20} {
+	for _, duration := range []any{nil, true, false, []any{8}, map[string]any{"duration": 8}, "", " \t ", 0, -1, 3601, 8.5, 1e20} {
 		assert.Nil(t, image2ProCall(t, plugin, "extractUsageOnComplete", map[string]any{"state": map[string]any{"model": "无限制-MAX-Video"}}, map[string]any{"status": "SUCCESS"}, map[string]any{"duration": duration}))
 		rendered, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "render"}, map[string]any{}, map[string]any{"task_id": "task_fixture", "status": "SUCCESS", "data": map[string]any{"duration": duration}})
 		require.NoError(t, err)

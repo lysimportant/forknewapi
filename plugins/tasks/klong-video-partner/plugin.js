@@ -709,7 +709,6 @@ function sanitizeAndNormalizeRequest(rawBody, modelValue) {
     if (!ALLOWED_FIELDS.has(key)) throw new Error("Unsupported field: " + key);
   }
   const model = requiredString(modelValue || rawBody.model, "model");
-  const spec = modelSpec(model);
 
   const payload = {};
   for (const [k, v] of Object.entries(rawBody)) {
@@ -724,8 +723,8 @@ function sanitizeAndNormalizeRequest(rawBody, modelValue) {
   const rawSec = payload.seconds !== undefined ? payload.seconds : payload.duration;
   if (rawSec !== undefined) {
     const sec = parsePositiveInt(rawSec, "seconds");
-    if (sec < spec.minSeconds || sec > spec.maxSeconds) {
-      throw new Error("seconds must be between " + spec.minSeconds + " and " + spec.maxSeconds + " for " + model);
+    if (sec < 1 || sec > MAX_SECONDS) {
+      throw new Error("seconds must be between 1 and " + MAX_SECONDS + " for " + model);
     }
     payload.seconds = sec;
   }
@@ -1097,7 +1096,7 @@ export function extractUsageOnComplete(task, result, data) {
     ? body.usage : {};
   const rawSeconds = usage.seconds ?? body?.seconds;
   const seconds = typeof rawSeconds === "string" ? Number(rawSeconds) : rawSeconds;
-  const limit = saved?.billing === "channel" ? MAX_SECONDS : 60;
+  const limit = MAX_SECONDS;
   const measured = usage.reference_video_seconds ?? usage.input_video_seconds ?? usage.input_seconds;
   let inputVideoSeconds = saved?.input_video_seconds ?? 0;
   if (Number.isFinite(measured) && measured >= 0 && measured <= MAX_SECONDS) {

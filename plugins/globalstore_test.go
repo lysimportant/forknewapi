@@ -328,10 +328,9 @@ func TestGlobalstoreVideoValidation(t *testing.T) {
 	}{
 		"missing prompt":               {"sd_2.0_discount", map[string]any{"seconds": 5}},
 		"blank prompt":                 {"sd_2.0_discount", map[string]any{"prompt": "  ", "seconds": 5}},
-		"duration below minimum":       {"sd_2.0_discount", map[string]any{"prompt": "flower", "seconds": 4}},
-		"duration above maximum":       {"sd_2.0_discount", map[string]any{"prompt": "flower", "seconds": 16}},
+		"duration below minimum":       {"sd_2.0_discount", map[string]any{"prompt": "flower", "seconds": 0}},
+		"duration above maximum":       {"sd_2.0_discount", map[string]any{"prompt": "flower", "seconds": 3601}},
 		"duration not an integer":      {"sd_2.0_discount", map[string]any{"prompt": "flower", "seconds": 5.5}},
-		"fixed duration mismatch":      {"veo3.1-fast", map[string]any{"prompt": "flower", "seconds": 5}},
 		"unsupported resolution":       {"sd_2.0_discount", map[string]any{"prompt": "flower", "resolution": "2k"}},
 		"unsupported ratio":            {"sd_2.0_discount", map[string]any{"prompt": "flower", "ratio": "5:7"}},
 		"unknown pixel size":           {"sd_2.0_discount", map[string]any{"prompt": "flower", "size": "640x360"}},

@@ -597,8 +597,6 @@ function normalizeRequest(request, model) {
   } else {
     seconds = durationRule ? durationRule.fallback : DEFAULT_SECONDS;
   }
-  if (durationRule && (seconds < durationRule.min || seconds > durationRule.max))
-    fail("seconds must be between " + durationRule.min + " and " + durationRule.max + " for model " + upstreamModel);
 
   let generateAudio;
   if (request.generate_audio !== undefined) {

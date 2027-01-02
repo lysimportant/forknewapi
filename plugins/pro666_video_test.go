@@ -191,8 +191,7 @@ func TestPro666VideoRequestsAndBilling(t *testing.T) {
 	}{
 		{"negative duration", pro666Model, map[string]any{"duration": -1}},
 		{"duration beyond host limit in metadata", pro666Model, map[string]any{"metadata": map[string]any{"seconds": 3601}}},
-		{"duration beyond the provider range", "sd2.5-720p", map[string]any{"duration": 31}},
-		{"duration outside the provider fixed value", "sd2-903-720p", map[string]any{"seconds": 5}},
+		{"duration beyond host range", "sd2.5-720p", map[string]any{"duration": 3601}},
 		{"reference count beyond host limit", pro666Model, map[string]any{"reference_images": tooMany}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

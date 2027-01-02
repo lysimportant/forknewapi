@@ -121,13 +121,17 @@ func TestMetasoH3NativeExample(t *testing.T) {
 func TestMetasoMultiModelSpecs(t *testing.T) {
 	plugin := loadMetasoPlugin(t)
 
-	// MiniMax-H3 1080p 支持 30 秒，2K 最长 15 秒
+	// MiniMax-H3 1080p 与 2K 均允许宿主安全范围内时长（由上游决定具体模型上限）
 	req30 := metasoHookObject(t, plugin, "buildSubmitRequest", metasoModelContext("MiniMax-H3", map[string]any{
 		"prompt": "epic", "seconds": 30, "resolution": "1080p",
 	}))
 	assert.Equal(t, float64(30), req30["body"].(map[string]any)["duration"])
+	req45 := metasoHookObject(t, plugin, "buildSubmitRequest", metasoModelContext("MiniMax-H3", map[string]any{
+		"prompt": "epic", "seconds": 45, "resolution": "2K",
+	}))
+	assert.Equal(t, float64(45), req45["body"].(map[string]any)["duration"])
 	_, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", metasoModelContext("MiniMax-H3", map[string]any{
-		"prompt": "epic", "seconds": 16, "resolution": "2K",
+		"prompt": "epic", "seconds": 3601, "resolution": "2K",
 	}))
 	require.Error(t, err)
 
@@ -299,8 +303,8 @@ func TestMetasoH3LegacyAndCanvasInputs(t *testing.T) {
 func TestMetasoH3Validation(t *testing.T) {
 	plugin := loadMetasoPlugin(t)
 	for name, fields := range map[string]map[string]any{
-		"unsupported size": {"size": "720p"}, "too short": {"seconds": 3}, "too long": {"seconds": 31}, "fraction": {"seconds": 5.5},
-		"high resolution long video": {"seconds": 16, "size": "2K"}, "duration conflict": {"duration": 6},
+		"unsupported size": {"size": "720p"}, "too short": {"seconds": 0}, "too long": {"seconds": 3601}, "fraction": {"seconds": 5.5},
+		"duration conflict":   {"duration": 6},
 		"resolution conflict": {"size": "768p", "resolution": "2K"}, "bad boolean": {"fast_mode": 0}, "null boolean": {"fast_mode": nil},
 		"metadata conflict": {"fast_mode": false, "metadata": map[string]any{"fast_mode": true}},
 		"invalid metadata":  {"metadata": "not-json"}, "metadata array": {"metadata": []any{}},
@@ -309,7 +313,7 @@ func TestMetasoH3Validation(t *testing.T) {
 		"duplicate first frame": {"content": []any{metasoMedia("image_url", "first_frame", "https://cdn.example/a.png"), metasoMedia("image_url", "first_frame", "https://cdn.example/b.png")}},
 		"nonpublic image":       {"image": "data:image/png;base64,abc"}, "invalid ratio": {"ratio": "5:7"}, "adaptive without visual": {"ratio": "adaptive"},
 		"ratio conflict": {"ratio": "16:9", "aspect_ratio": "9:16"}, "no text": {"prompt": ""},
-		"frame video mix": {"first_frame": "https://cdn.example/a.png", "reference_videos": []any{"https://cdn.example/v.mp4"}},
+		"frame video mix":  {"first_frame": "https://cdn.example/a.png", "reference_videos": []any{"https://cdn.example/v.mp4"}},
 		"callback mm_file": {"callback_url": "mm_file://12345"},
 	} {
 		t.Run(name, func(t *testing.T) {
