@@ -95,6 +95,15 @@ function renderDetails(
   return queryClient
 }
 
+async function renderBillingDetails(
+  other: LogOtherData,
+  promptTokens = 0
+): Promise<QueryClient> {
+  const queryClient = renderDetails(other, promptTokens)
+  await userEvent.click(screen.getByRole('tab', { name: 'Billing Details' }))
+  return queryClient
+}
+
 function rowValue(label: string): string | null {
   return screen.getByText(label).nextElementSibling?.textContent ?? null
 }
@@ -135,8 +144,8 @@ test.each([true, false])(
   }
 )
 
-test('splits OpenAI cache writes into 30-minute and 12-hour rows with their prices', () => {
-  const queryClient = renderDetails(
+test('splits OpenAI cache writes into 30-minute and 12-hour rows with their prices', async () => {
+  const queryClient = await renderBillingDetails(
     {
       model_ratio: 5,
       completion_ratio: 4,
@@ -166,8 +175,8 @@ test('splits OpenAI cache writes into 30-minute and 12-hour rows with their pric
   queryClient.clear()
 })
 
-test('keeps one cache write row and no cache prices for OpenAI logs without 12-hour writes', () => {
-  const queryClient = renderDetails(
+test('keeps one cache write row and no cache prices for OpenAI logs without 12-hour writes', async () => {
+  const queryClient = await renderBillingDetails(
     {
       model_ratio: 5,
       completion_ratio: 4,
@@ -186,8 +195,8 @@ test('keeps one cache write row and no cache prices for OpenAI logs without 12-h
   queryClient.clear()
 })
 
-test('shows matching GPT cache duration labels in billing details and the tier table', () => {
-  const queryClient = renderDetails(
+test('shows matching GPT cache duration labels in billing details and the tier table', async () => {
+  const queryClient = await renderBillingDetails(
     {
       billing_mode: 'tiered_expr',
       expr_b64: btoa(
@@ -223,8 +232,8 @@ test('shows matching GPT cache duration labels in billing details and the tier t
   queryClient.clear()
 })
 
-test('shows explicitly free cache writes as zero in the tier table', () => {
-  const queryClient = renderDetails(
+test('shows explicitly free cache writes as zero in the tier table', async () => {
+  const queryClient = await renderBillingDetails(
     {
       billing_mode: 'tiered_expr',
       expr_b64: btoa('tier("base", p * 4 + c * 20 + cc * 0 + cc12h * 0)'),
@@ -248,8 +257,8 @@ test('shows explicitly free cache writes as zero in the tier table', () => {
 })
 
 describe('usage facts billing details', () => {
-  test('shows the settled image count and a per-image price', () => {
-    const queryClient = renderDetails({
+  test('shows the settled image count and a per-image price', async () => {
+    const queryClient = await renderBillingDetails({
       billing_mode: 'tiered_expr',
       expr_b64: btoa('tier("image", fixed(0.04)) * image_count'),
       billing_unit: 'request',
@@ -265,9 +274,9 @@ describe('usage facts billing details', () => {
   })
   const queryClients: QueryClient[] = []
 
-  test('shows actual billable image and cache tokens while retaining the aggregate cache count', () => {
+  test('shows actual billable image and cache tokens while retaining the aggregate cache count', async () => {
     queryClients.push(
-      renderDetails(
+      await renderBillingDetails(
         {
           billing_mode: 'tiered_expr',
           expr_b64: btoa(
@@ -314,10 +323,10 @@ describe('usage facts billing details', () => {
     queryClients.length = 0
   })
 
-  test('renders one raw-key row per usage fact before total cost', () => {
+  test('renders one raw-key row per usage fact before total cost', async () => {
     const expression = 'tier("720P", u("seconds") * 5)'
     queryClients.push(
-      renderDetails({
+      await renderBillingDetails({
         group_ratio: 1,
         billing_mode: 'tiered_expr',
         expr_b64: Buffer.from(expression, 'utf8').toString('base64'),
@@ -343,9 +352,9 @@ describe('usage facts billing details', () => {
     ).toBeTruthy()
   })
 
-  test('does not render usage parameter rows when usage_facts is absent', () => {
+  test('does not render usage parameter rows when usage_facts is absent', async () => {
     queryClients.push(
-      renderDetails({
+      await renderBillingDetails({
         group_ratio: 1,
       })
     )
@@ -356,9 +365,9 @@ describe('usage facts billing details', () => {
     expect(screen.getByText('Total Cost')).toBeInTheDocument()
   })
 
-  test('does not render usage parameter rows when usage_facts is empty', () => {
+  test('does not render usage parameter rows when usage_facts is empty', async () => {
     queryClients.push(
-      renderDetails({
+      await renderBillingDetails({
         group_ratio: 1,
         usage_facts: {},
       })

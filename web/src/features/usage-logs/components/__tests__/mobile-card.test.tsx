@@ -138,7 +138,9 @@ it.each([true, false])(
     )
     if (admin) {
       const dialog = await screen.findByRole('dialog', { name: 'Model' })
-      expect(within(dialog).getByText(longName, { selector: 'p' })).toBeVisible()
+      expect(
+        within(dialog).getByText(longName, { selector: 'p' })
+      ).toBeVisible()
       expect(within(dialog).getByText('mapped-model')).toBeVisible()
       expect(within(dialog).getByText('unexpected-model')).toBeVisible()
       expect(
